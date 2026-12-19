@@ -25,8 +25,9 @@ public final class PageSlot: ObservableObject {
 /// priority queue pruning, 4-entry raw-bytes LRU, and sliding-window memory eviction.
 @MainActor
 public final class ChapterImageCache: ObservableObject {
-    public static let parallelLoads = 2
-    public static let maxRawBytesEntries = 4
+    public static let parallelLoads = 4
+    public static let maxRawBytesTotal = 64 * 1024 * 1024
+    public static let maxRetainedBitmaps = 120
 
     public let chapter: any ChapterContent
     public let slots: [PageSlot]
@@ -41,11 +42,13 @@ public final class ChapterImageCache: ObservableObject {
     private var queue: [Int] = []
     private var rawBytes: [Int: Data] = [:]
     private var rawBytesOrder: [Int] = []
+    private var rawBytesTotal = 0
     private var activeLoads = 0
     private var focusIndex = 0
     private var preparingAll = false
     private var isDisposed = false
     private var drainScheduled = false
+    private var memoryWarningObserver: NSObjectProtocol?
 
     public var pageCount: Int { slots.count }
 
@@ -64,6 +67,15 @@ public final class ChapterImageCache: ObservableObject {
         self.comicId = comicId
         self.chapterId = chapterId
         self.slots = (0..<max(0, chapter.pageCount)).map { _ in PageSlot() }
+        self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleMemoryWarning()
+            }
+        }
     }
 
     public subscript(index: Int) -> PageSlot {
@@ -85,12 +97,18 @@ public final class ChapterImageCache: ObservableObject {
 
     private func rememberRawBytes(_ index: Int, data: Data) {
         guard !isDisposed else { return }
+        if let existing = rawBytes[index] {
+            rawBytesTotal -= existing.count
+        }
         rawBytes[index] = data
+        rawBytesTotal += data.count
         rawBytesOrder.removeAll { $0 == index }
         rawBytesOrder.append(index)
-        while rawBytesOrder.count > Self.maxRawBytesEntries {
+        while rawBytesTotal > Self.maxRawBytesTotal && rawBytesOrder.count > 4 {
             let evicted = rawBytesOrder.removeFirst()
-            rawBytes.removeValue(forKey: evicted)
+            if let removed = rawBytes.removeValue(forKey: evicted) {
+                rawBytesTotal -= removed.count
+            }
         }
     }
 
@@ -99,13 +117,13 @@ public final class ChapterImageCache: ObservableObject {
         focus(index)
     }
 
-    /// Loads the visible page with priority, then queues `ahead` following pages in logical order.
+    /// Loads the visible page with priority, then queues nearby pages ahead and behind.
     public func focus(_ index: Int) {
         guard !isDisposed, pageCount > 0 else { return }
         focusIndex = min(max(index, 0), pageCount - 1)
         if !preparingAll {
             pruneStaleQueue(center: focusIndex)
-            evictDistantPages(center: focusIndex)
+            evictDistantPages(center: focusIndex, limit: Self.maxRetainedBitmaps)
         }
         load(focusIndex)
         if ahead > 0 {
@@ -114,6 +132,13 @@ public final class ChapterImageCache: ObservableObject {
                 for next in (focusIndex + 1)...end {
                     enqueue(next, priority: false)
                 }
+            }
+        }
+        let behindCount = min(max(ahead, 2), 4)
+        let start = max(0, focusIndex - behindCount)
+        if start < focusIndex {
+            for prev in stride(from: focusIndex - 1, through: start, by: -1) {
+                enqueue(prev, priority: false)
             }
         }
     }
@@ -150,9 +175,14 @@ public final class ChapterImageCache: ObservableObject {
     public func dispose() {
         guard !isDisposed else { return }
         isDisposed = true
+        if let observer = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(observer)
+            memoryWarningObserver = nil
+        }
         queue.removeAll()
         rawBytes.removeAll()
         rawBytesOrder.removeAll()
+        rawBytesTotal = 0
         for slot in slots {
             slot.activeTask?.cancel()
             slot.activeTask = nil
@@ -226,11 +256,17 @@ public final class ChapterImageCache: ObservableObject {
     private func startLoad(_ index: Int) {
         let slot = slots[index]
         let chapterRef = chapter
+        let cachedBytes = rawBytes[index]
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             let result: Result<(Data, UIImage), Error> = await Task.detached(priority: .userInitiated) {
                 do {
-                    let bytes = try await chapterRef.readPage(index)
+                    let bytes: Data
+                    if let cachedBytes {
+                        bytes = cachedBytes
+                    } else {
+                        bytes = try await chapterRef.readPage(index)
+                    }
                     try Task.checkCancellation()
                     guard let decoded = UIImage(data: bytes) else {
                         throw LibraryValidationError("无法解码图片数据")
@@ -289,17 +325,22 @@ public final class ChapterImageCache: ObservableObject {
             slot.resolveWaiters()
 
             if !self.preparingAll {
-                self.evictDistantPages(center: self.focusIndex)
+                self.evictDistantPages(center: self.focusIndex, limit: Self.maxRetainedBitmaps)
             }
             self.scheduleDrain()
         }
         slot.activeTask = task
     }
 
+    private func handleMemoryWarning() {
+        guard !isDisposed, !preparingAll else { return }
+        evictDistantPages(center: focusIndex, limit: max(ahead + 16, 20))
+    }
+
     private func pruneStaleQueue(center: Int) {
         guard !queue.isEmpty else { return }
-        let minKeep = max(0, center - 2)
-        let maxKeep = min(pageCount - 1, center + max(ahead, 2))
+        let minKeep = max(0, center - 4)
+        let maxKeep = min(pageCount - 1, center + max(ahead + 2, 6))
         var kept: [Int] = []
         kept.reserveCapacity(queue.count)
         for queued in queue {
@@ -316,25 +357,23 @@ public final class ChapterImageCache: ObservableObject {
         queue = kept
     }
 
-    private func evictDistantPages(center: Int) {
-        let behind = 8
-        let forward = max(ahead + 8, 12)
-        let maxRetained = behind + forward + 4
-        var retained = 0
-        for slot in slots where slot.image != nil {
-            retained += 1
+    private func evictDistantPages(center: Int, limit maxRetained: Int) {
+        var loadedIndices: [Int] = []
+        loadedIndices.reserveCapacity(slots.count)
+        for i in 0..<slots.count where slots[i].image != nil {
+            loadedIndices.append(i)
         }
-        guard retained > maxRetained else { return }
+        guard loadedIndices.count > maxRetained else { return }
 
-        let minKeep = max(0, center - behind)
-        let maxKeep = min(pageCount - 1, center + forward)
-        for i in 0..<slots.count where retained > maxRetained {
-            if i >= minKeep && i <= maxKeep { continue }
+        // Evict furthest pages from `center` first so nearby pages stay instant.
+        let sortedByDistance = loadedIndices.sorted { abs($0 - center) > abs($1 - center) }
+        var remaining = loadedIndices.count
+        for i in sortedByDistance where remaining > maxRetained {
             let slot = slots[i]
             guard slot.image != nil else { continue }
             slot.image = nil
             slot.isQueuedOrLoading = false
-            retained -= 1
+            remaining -= 1
         }
     }
 }

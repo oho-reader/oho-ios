@@ -213,11 +213,12 @@ public final class ReaderViewportController: UIViewController {
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: flowLayout)
         collectionView.backgroundColor = .black
         collectionView.dataSource = self
+        collectionView.prefetchDataSource = self
         collectionView.delegate = self
         collectionView.showsVerticalScrollIndicator = false
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.contentInsetAdjustmentBehavior = .never
-        collectionView.isPrefetchingEnabled = false
+        collectionView.isPrefetchingEnabled = true
         collectionView.register(ReaderPageCollectionCell.self, forCellWithReuseIdentifier: ReaderPageCollectionCell.reuseID)
         configureScrollBehavior()
         zoomContainerView.addSubview(collectionView)
@@ -787,7 +788,16 @@ public final class ReaderViewportController: UIViewController {
 
 // MARK: - UICollectionViewDataSource & DelegateFlowLayout
 
-extension ReaderViewportController: UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+extension ReaderViewportController: UICollectionViewDataSource, UICollectionViewDelegateFlowLayout,
+    UICollectionViewDataSourcePrefetching
+{
+    public func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+        for indexPath in indexPaths {
+            let logical = logicalIndex(forDisplay: indexPath.item)
+            cache.load(logical)
+        }
+    }
+
     public func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         cache.pageCount
     }
@@ -1037,7 +1047,6 @@ private final class ReaderPageCollectionCell: UICollectionViewCell {
         slot.$image
             .combineLatest(slot.$error)
             .dropFirst()
-            .receive(on: DispatchQueue.main)
             .sink { [weak self] image, error in
                 self?.apply(image: image, error: error)
             }
