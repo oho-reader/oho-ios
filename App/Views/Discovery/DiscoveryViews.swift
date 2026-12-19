@@ -98,7 +98,7 @@ public struct ExploreView: View {
         .task {
             await bootstrap()
             let stream = await container.preferencesStore.changes(for: [
-                .exploreOrder, .exploreDisabled, .searchFilters,
+                .exploreOrder, .exploreDisabled, .searchSettings,
             ])
             for await _ in stream {
                 await bootstrap()

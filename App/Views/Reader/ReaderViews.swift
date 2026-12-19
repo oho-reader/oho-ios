@@ -444,8 +444,8 @@ public struct ReaderView: View {
         pageOffset = await vm.pageOffset
         sliderValue = Double(pageIndex)
         settings = await vm.settings
-        canChooseChapters = vm.canChooseChapters
-        canSwitchAdjacent = vm.canSwitchAdjacent
+        canChooseChapters = await vm.canChooseChapters
+        canSwitchAdjacent = await vm.canSwitchAdjacent
         hasPreviousChapter = await vm.hasPreviousChapterState
         hasNextChapter = await vm.hasNextChapterState
         previousChapterTitle = await vm.previousChapterTitle

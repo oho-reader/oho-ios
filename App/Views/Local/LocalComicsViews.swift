@@ -580,7 +580,7 @@ public struct LocalChaptersView: View {
     private func deleteSelectedChapters() async {
         let ids = Array(selectedIds)
         guard !ids.isEmpty else { return }
-        let deletedAll = ids.count >= item.chapters.count
+        let deletedAll = ids.count >= chapterRows.count
         do {
             switch item {
             case .imported(let comic):

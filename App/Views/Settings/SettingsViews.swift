@@ -1074,7 +1074,25 @@ public struct DownloadSettingsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("下载与缓存")
         .navigationBarTitleDisplayMode(.inline)
-        .transientToast($toastMessage)
+        .overlay(alignment: .bottom) {
+            if let toastMessage {
+                Text(toastMessage)
+                    .font(.subheadline)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .task(id: toastMessage) {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        if self.toastMessage == toastMessage {
+                            withAnimation {
+                                self.toastMessage = nil
+                            }
+                        }
+                    }
+            }
+        }
         .task {
             if viewModel == nil {
                 viewModel = makeSettingsViewModel(from: container)
