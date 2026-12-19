@@ -258,6 +258,7 @@ public actor SourceInstance {
     public let runtime: any JSRuntime
     public let host: SourceHost
     public let budget: SourceCallBudget
+    public private(set) var isClosed: Bool = false
 
     public init(
         manifest: SourceManifest,
@@ -280,8 +281,9 @@ public actor SourceInstance {
         script: String,
         runtimeFactory: any JSRuntimeFactory,
         host: SourceHost,
-        budget: SourceCallBudget = SourceCallBudget()
+        budget: SourceCallBudget? = nil
     ) async throws -> SourceInstance {
+        let effectiveBudget = budget ?? host.budget
         let runtime = try await runtimeFactory.start(sourceId: manifest.id)
         await host.setLoading(true)
         do {
@@ -295,7 +297,7 @@ public actor SourceInstance {
                 descriptor: descriptor,
                 runtime: runtime,
                 host: host,
-                budget: budget
+                budget: effectiveBudget
             )
         } catch {
             await runtime.close()
@@ -308,6 +310,7 @@ public actor SourceInstance {
     }
 
     public func close() async {
+        isClosed = true
         await runtime.close()
     }
 
@@ -340,6 +343,7 @@ public actor SourceInstance {
             }
         } catch let error as SourceException {
             if error.code == "timeout" {
+                isClosed = true
                 await runtime.close()
             }
             let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)

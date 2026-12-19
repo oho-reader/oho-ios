@@ -406,7 +406,10 @@ public actor SourceRepository {
     public func load(sourceId: String) async throws -> SourceInstance {
         try await initialize()
         if let existing = instances[sourceId] {
-            return existing
+            if await !existing.isClosed {
+                return existing
+            }
+            instances.removeValue(forKey: sourceId)
         }
         guard let record = try await registry.findSource(id: sourceId) else {
             throw SourceException(code: "notFound", message: "Source not installed: \(sourceId)")
@@ -431,7 +434,8 @@ public actor SourceRepository {
             manifest: manifest,
             script: script,
             runtimeFactory: runtimeFactory,
-            host: host
+            host: host,
+            budget: host.budget
         )
         try await registry.saveDisplay(sourceId: sourceId, display: instance.descriptor.display)
         instances[sourceId] = instance
@@ -556,9 +560,10 @@ public actor SourceRepository {
     public func settingDeclarations(sourceId: String) async throws -> [[String: JSONValue]] {
         try await initialize()
         let instance: SourceInstance
-        if let existing = instances[sourceId] {
+        if let existing = instances[sourceId], await !existing.isClosed {
             instance = existing
         } else {
+            instances.removeValue(forKey: sourceId)
             guard let record = try await registry.findSource(id: sourceId), record.enabled else {
                 return []
             }
