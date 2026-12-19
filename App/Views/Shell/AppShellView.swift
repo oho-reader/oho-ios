@@ -105,55 +105,58 @@ struct AppShellView: View {
 
     @ViewBuilder
     private func destinationView(for route: OhoRoute) -> some View {
-        switch route {
-        case .comicDetail(let comic):
-            ComicDetailView(identity: comic.identity, initialSummary: comic)
-        case .comicCover(let comic):
-            ComicCoverView(comic: comic)
-        case .comicComments(let comic):
-            ComicCommentsView(identity: comic.identity, title: comic.title)
-        case .reader(let payload):
-            ReaderRouteHostView(
-                comic: payload.comic,
-                initialChapterId: payload.initialChapterId,
-                initialPageIndex: payload.initialPageIndex
-            )
-        case .search(let payload):
-            SearchView(initialQuery: payload.query, initialSourceId: payload.sourceId)
-        case .settings:
-            SettingsView()
-        case .homeDestination(let card):
-            switch card {
-            case .following:
-                FollowingView()
-            case .imageFavorites:
-                ImageFavoritesView()
-            case .history:
-                HistoryView()
-            case .readLater:
-                ReadLaterView()
-            case .localComics:
-                LocalComicsView()
+        Group {
+            switch route {
+            case .comicDetail(let comic):
+                ComicDetailView(identity: comic.identity, initialSummary: comic)
+            case .comicCover(let comic):
+                ComicCoverView(comic: comic)
+            case .comicComments(let comic):
+                ComicCommentsView(identity: comic.identity, title: comic.title)
+            case .reader(let payload):
+                ReaderRouteHostView(
+                    comic: payload.comic,
+                    initialChapterId: payload.initialChapterId,
+                    initialPageIndex: payload.initialPageIndex
+                )
+            case .search(let payload):
+                SearchView(initialQuery: payload.query, initialSourceId: payload.sourceId)
+            case .settings:
+                SettingsView()
+            case .homeDestination(let card):
+                switch card {
+                case .following:
+                    FollowingView()
+                case .imageFavorites:
+                    ImageFavoritesView()
+                case .history:
+                    HistoryView()
+                case .readLater:
+                    ReadLaterView()
+                case .localComics:
+                    LocalComicsView()
+                }
+            case .downloads(let filterIdentity):
+                DownloadsView(
+                    comic: filterIdentity.map { ComicSummary(sourceId: $0.source, id: $0.id, title: "") }
+                )
+            case .localChapters(let identity):
+                LocalChaptersRouteHostView(identity: identity)
+            case .categoryList(let entry):
+                CategoryListView(entry: entry)
+            case .sourceLogin(let sourceId):
+                SourceLoginRouteHostView(sourceId: sourceId)
+            case .chapterDownload(let details):
+                ChapterDownloadView(comic: details.summary, chapters: details.chapters)
+            case .sources:
+                SourcesView()
+            case .backup:
+                BackupView()
+            case .diagnostics:
+                DiagnosticsView()
             }
-        case .downloads(let filterIdentity):
-            DownloadsView(
-                comic: filterIdentity.map { ComicSummary(sourceId: $0.source, id: $0.id, title: "") }
-            )
-        case .localChapters(let identity):
-            LocalChaptersRouteHostView(identity: identity)
-        case .categoryList(let entry):
-            CategoryListView(entry: entry)
-        case .sourceLogin(let sourceId):
-            SourceLoginRouteHostView(sourceId: sourceId)
-        case .chapterDownload(let details):
-            ChapterDownloadView(comic: details.summary, chapters: details.chapters)
-        case .sources:
-            SourcesView()
-        case .backup:
-            BackupView()
-        case .diagnostics:
-            DiagnosticsView()
         }
+        .toolbar(.hidden, for: .tabBar)
     }
 }
 
