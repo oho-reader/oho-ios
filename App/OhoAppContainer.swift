@@ -357,7 +357,7 @@ public final class OhoAppContainer: ObservableObject {
             return
         }
         if let instance = try? await sourceRepository.load(sourceId: sourceId) {
-            sourceDisplays[sourceId] = instance.descriptor.display
+            sourceDisplays[sourceId] = await instance.descriptor.display
         }
     }
 

@@ -152,7 +152,7 @@ public struct DiagnosticsView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard !Task.isCancelled, let viewModel else { break }
-                await viewModel.checkForUpdates()
+                await viewModel.load(forceRefresh: true)
                 await syncState()
             }
         }
