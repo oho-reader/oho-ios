@@ -12,9 +12,11 @@ public struct SourcesView: View {
     @State private var viewModel: SourcesViewModel?
     @State private var sources: [InstalledSource] = []
     @State private var expandedSourceIds: Set<String> = []
+    @State private var sourceSettingDeclarations: [String: [[String: JSONValue]]] = [:]
     @State private var sourceSettings: [String: [String: JSONValue]] = [:]
     @State private var errorMessage: String?
     @State private var statusMessage: String?
+    @State private var statusToastTask: Task<Void, Never>?
     @State private var isLoading: Bool = false
 
     @State private var showFileImporter: Bool = false
@@ -30,14 +32,6 @@ public struct SourcesView: View {
 
     public var body: some View {
         List {
-            if let statusMessage {
-                Section {
-                    Label(statusMessage, systemImage: "checkmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
             if let errorMessage {
                 Section {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -64,6 +58,33 @@ public struct SourcesView: View {
                     description: Text("点击右上角导入 .js 格式的漫画源脚本。")
                 )
             }
+        }
+        .overlay(alignment: .bottom) {
+            if let statusMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.tint)
+                    Text(statusMessage)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(color: Color.black.opacity(0.16), radius: 8, y: 4)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .onTapGesture {
+                    dismissStatusToast()
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: statusMessage)
+        .onDisappear {
+            statusToastTask?.cancel()
+            statusToastTask = nil
         }
         .navigationTitle("漫画源")
         .toolbar {
@@ -195,6 +216,7 @@ public struct SourcesView: View {
             if isExpanded {
                 SourceSettingsSection(
                     source: source,
+                    declarations: sourceSettingDeclarations[sourceId] ?? [],
                     values: sourceSettings[sourceId] ?? [:],
                     onSaveSetting: { key, value in
                         Task { await saveSetting(sourceId: sourceId, key: key, value: value) }
@@ -233,7 +255,9 @@ public struct SourcesView: View {
         guard let viewModel else { return }
         do {
             try await viewModel.loadSettings(sourceId: sourceId)
+            sourceSettingDeclarations[sourceId] = await viewModel.selectedSettingDeclarations
             sourceSettings[sourceId] = await viewModel.selectedSettings
+            errorMessage = nil
         } catch {
             errorMessage = "\(error)"
         }
@@ -244,6 +268,11 @@ public struct SourcesView: View {
         do {
             try await viewModel.setEnabled(sourceId: sourceId, enabled: enabled)
             sources = await viewModel.sources
+            if expandedSourceIds.contains(sourceId) {
+                try? await viewModel.loadSettings(sourceId: sourceId)
+                sourceSettingDeclarations[sourceId] = await viewModel.selectedSettingDeclarations
+                sourceSettings[sourceId] = await viewModel.selectedSettings
+            }
         } catch {
             errorMessage = "\(error)"
         }
@@ -264,9 +293,10 @@ public struct SourcesView: View {
         do {
             try await viewModel.remove(sourceId: sourceId)
             expandedSourceIds.remove(sourceId)
+            sourceSettingDeclarations.removeValue(forKey: sourceId)
             sourceSettings.removeValue(forKey: sourceId)
             sources = await viewModel.sources
-            statusMessage = "已删除漫画源"
+            showStatus("已删除漫画源")
         } catch {
             errorMessage = "\(error)"
         }
@@ -277,7 +307,8 @@ public struct SourcesView: View {
         do {
             try await viewModel.saveSetting(sourceId: sourceId, key: key, value: value)
             sourceSettings[sourceId] = await viewModel.selectedSettings
-            statusMessage = "设置已保存"
+            errorMessage = nil
+            showStatus("设置已保存")
         } catch {
             errorMessage = "\(error)"
         }
@@ -286,10 +317,16 @@ public struct SourcesView: View {
     private func runAction(sourceId: String, key: String, values: [String: JSONValue]) async {
         guard let viewModel else { return }
         do {
-            _ = try await viewModel.runAction(sourceId: sourceId, key: key, values: values)
+            let result = try await viewModel.runAction(sourceId: sourceId, key: key, values: values)
             try await viewModel.loadSettings(sourceId: sourceId)
+            sourceSettingDeclarations[sourceId] = await viewModel.selectedSettingDeclarations
             sourceSettings[sourceId] = await viewModel.selectedSettings
-            statusMessage = "操作已完成"
+            errorMessage = nil
+            let message =
+                result.objectValue?["message"]?.stringValue
+                ?? result.stringValue
+                ?? "操作已完成"
+            showStatus(message)
         } catch {
             errorMessage = "\(error)"
         }
@@ -326,19 +363,36 @@ public struct SourcesView: View {
         do {
             let manifest = try await viewModel.install(scriptData: data, replaceExisting: replaceExisting)
             sources = await viewModel.sources
-            statusMessage = "已安装「\(manifest.name)」v\(manifest.version)"
+            showStatus("已安装「\(manifest.name)」v\(manifest.version)")
             errorMessage = nil
         } catch {
             errorMessage = "\(error)"
         }
     }
+
+    private func showStatus(_ message: String) {
+        statusToastTask?.cancel()
+        statusMessage = message
+        statusToastTask = Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            statusMessage = nil
+        }
+    }
+
+    private func dismissStatusToast() {
+        statusToastTask?.cancel()
+        statusToastTask = nil
+        statusMessage = nil
+    }
 }
 
 // MARK: - SourceSettingsSection
 
-/// Renders inline manifest-defined settings (`textfield`, `secret`, `switch`, `dropdown`, `button`).
+/// Renders inline runtime-declared settings (`textfield`, `secret`, `switch`, `dropdown`, `button`).
 public struct SourceSettingsSection: View {
     public let source: InstalledSource
+    public let declarations: [[String: JSONValue]]
     public let values: [String: JSONValue]
     public let onSaveSetting: (String, JSONValue?) -> Void
     public let onRunAction: (String, [String: JSONValue]) -> Void
@@ -347,23 +401,32 @@ public struct SourceSettingsSection: View {
 
     public init(
         source: InstalledSource,
+        declarations: [[String: JSONValue]] = [],
         values: [String: JSONValue],
         onSaveSetting: @escaping (String, JSONValue?) -> Void,
         onRunAction: @escaping (String, [String: JSONValue]) -> Void
     ) {
         self.source = source
+        self.declarations = declarations
         self.values = values
         self.onSaveSetting = onSaveSetting
         self.onRunAction = onRunAction
     }
 
     private var entries: [[String: JSONValue]] {
-        source.manifest.json["settings"]?.arrayValue?.compactMap(\.objectValue) ?? []
+        if !declarations.isEmpty {
+            return declarations
+        }
+        return source.manifest.json["settings"]?.arrayValue?.compactMap(\.objectValue) ?? []
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if entries.isEmpty {
+            if !source.enabled && entries.isEmpty {
+                Text("启用漫画源后可查看和修改设置")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if entries.isEmpty {
                 Text("此漫画源无额外设置")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -382,6 +445,8 @@ public struct SourceSettingsSection: View {
         let key = entry["key"]?.stringValue ?? ""
         let label = entry["label"]?.stringValue ?? key
         let type = entry["type"]?.stringValue ?? "textfield"
+        let isSecret = type == "secret" || (entry["secret"]?.boolValue == true)
+        let isAddress = entry["address"] != nil
 
         switch type {
         case "switch", "toggle":
@@ -411,35 +476,46 @@ public struct SourceSettingsSection: View {
             }
             .font(.subheadline)
 
-        case "secret":
-            HStack(spacing: 8) {
-                SecureField(label, text: textBinding(for: key))
-                    .textFieldStyle(.roundedBorder)
+        case "button", "action":
+            let actionLabel = entry["actionLabel"]?.stringValue ?? label
+            HStack {
+                Text(label)
                     .font(.subheadline)
-                Button("保存") {
-                    onSaveSetting(key, .string(draftText[key] ?? ""))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Button(actionLabel) {
+                    onRunAction(key, values)
                 }
                 .font(.caption.weight(.medium))
                 .buttonStyle(.bordered)
             }
-
-        case "button", "action":
-            Button(label) {
-                onRunAction(key, values)
-            }
-            .font(.subheadline.weight(.medium))
-            .buttonStyle(.bordered)
 
         default:
-            HStack(spacing: 8) {
-                TextField(label, text: textBinding(for: key))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.subheadline)
-                Button("保存") {
-                    onSaveSetting(key, .string(draftText[key] ?? ""))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    if isSecret {
+                        SecureField(label, text: textBinding(for: key))
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.subheadline)
+                    } else {
+                        TextField(label, text: textBinding(for: key))
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(isAddress ? .URL : .default)
+                            .font(.subheadline)
+                    }
+                    Button("保存") {
+                        onSaveSetting(key, .string(draftText[key] ?? values[key]?.stringValue ?? ""))
+                    }
+                    .font(.caption.weight(.medium))
+                    .buttonStyle(.bordered)
                 }
-                .font(.caption.weight(.medium))
-                .buttonStyle(.bordered)
             }
         }
     }

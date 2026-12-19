@@ -103,7 +103,7 @@ public struct ExploreView: View {
     private var exploreTabStrip: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 8) {
+                HStack(spacing: 8) {
                     ForEach(entries, id: \.key) { entry in
                         let isSelected = entry.key == selectedKey
                         Button {
@@ -128,6 +128,7 @@ public struct ExploreView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .onChange(of: selectedKey) { _, newValue in
                 if let newValue {
                     withAnimation(.easeInOut(duration: 0.2)) {
@@ -150,6 +151,7 @@ public struct ExploreView: View {
                 systemImage: "safari",
                 description: Text(errorMessage ?? "请先在设置中安装并启用支持发现的漫画源")
             )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let entry = selectedEntry, entry.hasHome {
             homeSectionsView(entry: entry)
         } else {
@@ -161,6 +163,7 @@ public struct ExploreView: View {
         ScrollView {
             if isLoading && sections.isEmpty {
                 ProgressView("加载中...")
+                    .frame(maxWidth: .infinity)
                     .padding(.top, 48)
             } else if let errorMessage, sections.isEmpty {
                 ContentUnavailableView(
@@ -168,6 +171,7 @@ public struct ExploreView: View {
                     systemImage: "exclamationmark.triangle",
                     description: Text(errorMessage)
                 )
+                .frame(maxWidth: .infinity)
                 .padding(.top, 32)
             } else {
                 LazyVStack(alignment: .leading, spacing: 20) {
@@ -400,10 +404,12 @@ public struct CategoryView: View {
                     systemImage: "square.grid.2x2",
                     description: Text(errorMessage ?? "请先安装并启用支持分类的漫画源")
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     if isLoading && groups.isEmpty {
                         ProgressView("加载分类...")
+                            .frame(maxWidth: .infinity)
                             .padding(.top, 48)
                     } else if let errorMessage, groups.isEmpty {
                         ContentUnavailableView(
@@ -411,12 +417,14 @@ public struct CategoryView: View {
                             systemImage: "exclamationmark.triangle",
                             description: Text(errorMessage)
                         )
+                        .frame(maxWidth: .infinity)
                         .padding(.top, 32)
                     } else if groups.isEmpty {
                         ContentUnavailableView(
                             "该源暂无分类",
                             systemImage: "tray"
                         )
+                        .frame(maxWidth: .infinity)
                         .padding(.top, 32)
                     } else {
                         LazyVStack(alignment: .leading, spacing: 20) {
@@ -475,7 +483,7 @@ public struct CategoryView: View {
 
     private var sourceTabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 8) {
+            HStack(spacing: 8) {
                 ForEach(sources, id: \.id) { source in
                     let isSelected = source.id == selectedSourceId
                     Button {
@@ -499,6 +507,7 @@ public struct CategoryView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .background(Color(.systemBackground))
     }
 
@@ -736,7 +745,6 @@ public struct SearchView: View {
     @State private var suggestions: [TagSuggestion] = []
     @State private var inputSuggestions: [ComicInputSuggestion] = []
     @State private var showClearHistoryConfirm = false
-    @State private var showFilterSheet = false
 
     @State private var submittedSearch: SearchNavigationTarget?
     @State private var selectedComic: ComicSummary?
@@ -757,152 +765,38 @@ public struct SearchView: View {
             searchInputBar
             Divider()
 
-            List {
-                if !sources.isEmpty {
-                    Section("搜索来源") {
-                        sourceChipsRow
-                            .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if !inputSuggestions.isEmpty {
+                        inputSuggestionsSection
                     }
-                }
 
-                if let source = selectedSource, !source.filters.isEmpty {
-                    Section("筛选条件") {
-                        Button {
-                            showFilterSheet = true
-                        } label: {
-                            HStack {
-                                Label("配置来源筛选", systemImage: "line.3.horizontal.decrease.circle")
-                                Spacer()
-                                Text(filterValues.isEmpty ? "默认" : "已选 \(filterValues.count) 项")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
-                            }
+                    if !suggestions.isEmpty {
+                        tagSuggestionsSection
+                    }
+
+                    if !sources.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("漫画源")
+                                .font(.headline)
+                            sourceChipsView
                         }
                     }
-                }
 
-                if !inputSuggestions.isEmpty {
-                    Section("直达漫画") {
-                        ForEach(inputSuggestions, id: \.comic.identity.key) { item in
-                            Button {
-                                selectedComic = item.comic
-                            } label: {
-                                HStack(spacing: 12) {
-                                    ComicCoverImageView(comic: item.comic)
-                                        .frame(width: 40, height: 56)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.comic.title)
-                                            .font(.subheadline.weight(.medium))
-                                            .lineLimit(2)
-                                        Text("\(item.sourceName) · \(item.comic.id)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "arrow.up.right.square")
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .buttonStyle(.plain)
+                    if let source = selectedSource, !source.filters.isEmpty {
+                        ForEach(source.filters, id: \.key) { filter in
+                            filterGroupView(filter)
                         }
                     }
-                }
 
-                if !suggestions.isEmpty {
-                    Section("标签补全") {
-                        ForEach(Array(suggestions.enumerated()), id: \.offset) { _, suggestion in
-                            HStack(spacing: 8) {
-                                Button {
-                                    applySuggestion(suggestion, exclude: false)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(suggestion.translation.isEmpty ? suggestion.name : suggestion.translation)
-                                            .font(.subheadline)
-                                        Text("\(suggestion.namespace):\(suggestion.name)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    applySuggestion(suggestion, exclude: true)
-                                } label: {
-                                    Text("-排除")
-                                        .font(.caption.weight(.medium))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(Capsule().fill(Color(.secondarySystemFill)))
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
+                    searchHistorySection
                 }
-
-                if !history.isEmpty {
-                    Section {
-                        ForEach(history, id: \.self) { item in
-                            Button {
-                                query = item
-                                submitSearch(item)
-                            } label: {
-                                HStack {
-                                    Image(systemName: "clock.arrow.circlepath")
-                                        .foregroundStyle(.secondary)
-                                    Text(item)
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                }
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    Task {
-                                        guard let vm = viewModel else { return }
-                                        await vm.removeHistory(item)
-                                        history = await vm.history
-                                    }
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            }
-                            .contextMenu {
-                                Button {
-                                    copyToPasteboard(item)
-                                } label: {
-                                    Label("复制", systemImage: "doc.on.doc")
-                                }
-                                Button(role: .destructive) {
-                                    Task {
-                                        guard let vm = viewModel else { return }
-                                        await vm.removeHistory(item)
-                                        history = await vm.history
-                                    }
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            }
-                        }
-                    } header: {
-                        HStack {
-                            Text("搜索历史")
-                            Spacer()
-                            Button("清空全部", role: .destructive) {
-                                showClearHistoryConfirm = true
-                            }
-                            .font(.caption)
-                        }
-                    }
-                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .listStyle(.insetGrouped)
+            .scrollDismissesKeyboard(.interactively)
         }
+        .background(Color(.systemBackground))
         .navigationTitle("搜索")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("确定清空全部搜索历史？", isPresented: $showClearHistoryConfirm, titleVisibility: .visible) {
@@ -914,22 +808,6 @@ public struct SearchView: View {
                 }
             }
             Button("取消", role: .cancel) {}
-        }
-        .sheet(isPresented: $showFilterSheet) {
-            if let source = selectedSource {
-                SourceFilterSheet(
-                    title: "\(source.name) 搜索筛选",
-                    filters: source.filters,
-                    values: filterValues,
-                    onApply: { updated in
-                        Task {
-                            guard let vm = viewModel else { return }
-                            await vm.setFilterValues(updated)
-                            filterValues = await vm.filterValues
-                        }
-                    }
-                )
-            }
         }
         .navigationDestination(item: $submittedSearch) { target in
             SearchResultsView(initialQuery: target.query, initialSourceId: target.sourceId)
@@ -949,12 +827,251 @@ public struct SearchView: View {
         }
     }
 
+    private var inputSuggestionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("直达漫画")
+                .font(.headline)
+            VStack(spacing: 8) {
+                ForEach(inputSuggestions, id: \.comic.identity.key) { item in
+                    Button {
+                        selectedComic = item.comic
+                    } label: {
+                        HStack(spacing: 12) {
+                            ComicCoverImageView(comic: item.comic, width: 40, height: 56, cornerRadius: 6)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.comic.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                Text("\(item.sourceName) · \(item.comic.id)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.up.right.square")
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color(.secondarySystemGroupedBackground))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var tagSuggestionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("标签补全")
+                .font(.headline)
+            VStack(spacing: 0) {
+                ForEach(Array(suggestions.enumerated()), id: \.offset) { index, suggestion in
+                    HStack(spacing: 8) {
+                        Button {
+                            applySuggestion(suggestion, exclude: false)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(suggestion.translation.isEmpty ? suggestion.name : suggestion.translation)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                Text("\(suggestion.namespace):\(suggestion.name)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            applySuggestion(suggestion, exclude: true)
+                        } label: {
+                            Text("-排除")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(Color(.secondarySystemFill)))
+                                .foregroundStyle(.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 8)
+                    if index < suggestions.count - 1 {
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+
+    private var sourceChipsView: some View {
+        JustifiedFlowLayout(spacing: 8) {
+            ForEach(sources, id: \.id) { source in
+                let isSelected = source.id == selectedSourceId
+                Button {
+                    Task {
+                        guard let vm = viewModel else { return }
+                        await vm.selectSource(source.id)
+                        selectedSourceId = await vm.selectedSourceId
+                        filterValues = await vm.filterValues
+                        if !query.isEmpty {
+                            _ = await vm.resolveInput(query)
+                            inputSuggestions = await vm.inputSuggestions
+                        }
+                    }
+                } label: {
+                    Text(source.name)
+                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .frame(minWidth: 0, maxWidth: .infinity)
+                        .background(
+                            Capsule()
+                                .fill(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color(.secondarySystemFill)))
+                        )
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func filterGroupView(_ filter: SearchFilter) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(filter.label)
+                .font(.headline)
+            JustifiedFlowLayout(spacing: 8) {
+                ForEach(filter.options, id: \.value) { option in
+                    let isSelected = isFilterOptionSelected(filter: filter, optionValue: option.value)
+                    Button {
+                        toggleFilterOption(filter: filter, optionValue: option.value)
+                    } label: {
+                        Text(option.label)
+                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .frame(minWidth: 0, maxWidth: .infinity)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color(.secondarySystemFill)))
+                            )
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!filter.enabled)
+                    .opacity(filter.enabled ? 1 : 0.5)
+                }
+            }
+        }
+    }
+
+    private func isFilterOptionSelected(filter: SearchFilter, optionValue: String) -> Bool {
+        if filter.multiple {
+            let current = (filterValues[filter.key] ?? filter.defaultValue)?.arrayValue?.compactMap(\.stringValue) ?? []
+            return current.contains(optionValue)
+        } else {
+            let current = (filterValues[filter.key] ?? filter.defaultValue)?.stringValue
+            return current == optionValue
+        }
+    }
+
+    private func toggleFilterOption(filter: SearchFilter, optionValue: String) {
+        var updated = filterValues
+        if filter.multiple {
+            var current = (updated[filter.key] ?? filter.defaultValue)?.arrayValue?.compactMap(\.stringValue) ?? []
+            if let index = current.firstIndex(of: optionValue) {
+                current.remove(at: index)
+            } else {
+                current.append(optionValue)
+            }
+            updated[filter.key] = .array(current.map { .string($0) })
+        } else {
+            updated[filter.key] = .string(optionValue)
+        }
+        filterValues = updated
+        Task {
+            guard let vm = viewModel else { return }
+            await vm.setFilterValues(updated)
+            filterValues = await vm.filterValues
+        }
+    }
+
+    private var searchHistorySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("搜索历史")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    showClearHistoryConfirm = true
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.subheadline)
+                        .foregroundStyle(history.isEmpty ? AnyShapeStyle(Color.secondary.opacity(0.4)) : AnyShapeStyle(Color.secondary))
+                }
+                .buttonStyle(.plain)
+                .disabled(history.isEmpty)
+                .accessibilityLabel("清空全部")
+            }
+
+            if !history.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(history.enumerated()), id: \.element) { index, item in
+                        Button {
+                            query = item
+                            submitSearch(item)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                Text(item)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                copyToPasteboard(item)
+                            } label: {
+                                Label("复制", systemImage: "doc.on.doc")
+                            }
+                            Button(role: .destructive) {
+                                Task {
+                                    guard let vm = viewModel else { return }
+                                    await vm.removeHistory(item)
+                                    history = await vm.history
+                                }
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+
+                        if index < history.count - 1 {
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var searchInputBar: some View {
         HStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("搜索漫画、作者、标签或粘贴链接", text: $query)
+                TextField("搜索漫画", text: $query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
@@ -980,9 +1097,9 @@ public struct SearchView: View {
                     .accessibilityLabel("清除")
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemFill)))
+            .background(Capsule().fill(Color(.secondarySystemFill)))
 
             Button("搜索") {
                 submitSearch(query)
@@ -993,39 +1110,6 @@ public struct SearchView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color(.systemBackground))
-    }
-
-    private var sourceChipsRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(sources, id: \.id) { source in
-                    let isSelected = source.id == selectedSourceId
-                    Button {
-                        Task {
-                            guard let vm = viewModel else { return }
-                            await vm.selectSource(source.id)
-                            selectedSourceId = await vm.selectedSourceId
-                            filterValues = await vm.filterValues
-                            if !query.isEmpty {
-                                _ = await vm.resolveInput(query)
-                                inputSuggestions = await vm.inputSuggestions
-                            }
-                        }
-                    } label: {
-                        Text(source.name)
-                            .font(.caption.weight(isSelected ? .semibold : .regular))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color(.secondarySystemFill)))
-                            )
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
     }
 
     private func bootstrap() async {
@@ -1092,6 +1176,78 @@ private struct SearchNavigationTarget: Identifiable, Hashable {
     var id: String { "\(sourceId ?? "")|\(query)" }
     let query: String
     let sourceId: String?
+}
+
+/// Wraps capsule choice chips at natural width and justifies full rows like Flutter's `JustifiedChoices`.
+private struct JustifiedFlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
+        let totalHeight = rows.reduce(CGFloat(0)) { partial, row in
+            partial + row.height
+        } + CGFloat(max(0, rows.count - 1)) * spacing
+        let widestRow = rows.map(\.usedWidth).max() ?? 0
+        let finalWidth = maxWidth.isFinite ? maxWidth : widestRow
+        return CGSize(width: finalWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for (rowIndex, row) in rows.enumerated() {
+            let isLastRow = rowIndex == rows.count - 1
+            let extraPerItem: CGFloat = (!isLastRow && row.items.count > 1)
+                ? max(0, bounds.width - row.usedWidth) / CGFloat(row.items.count)
+                : 0
+            var x = bounds.minX
+            for item in row.items {
+                let width = item.width + extraPerItem
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: width, height: row.height)
+                )
+                x += width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct RowItem {
+        let index: Int
+        let width: CGFloat
+    }
+
+    private struct Row {
+        var items: [RowItem] = []
+        var usedWidth: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+
+        for (index, subview) in subviews.enumerated() {
+            let measured = subview.sizeThatFits(.unspecified)
+            let itemWidth = min(measured.width, maxWidth)
+            let nextWidth = current.items.isEmpty ? itemWidth : current.usedWidth + spacing + itemWidth
+            if !current.items.isEmpty && nextWidth > maxWidth {
+                rows.append(current)
+                current = Row()
+            }
+            current.usedWidth = current.items.isEmpty ? itemWidth : current.usedWidth + spacing + itemWidth
+            current.height = max(current.height, measured.height)
+            current.items.append(RowItem(index: index, width: itemWidth))
+        }
+
+        if !current.items.isEmpty {
+            rows.append(current)
+        }
+        return rows
+    }
 }
 
 // MARK: - SearchResultsView

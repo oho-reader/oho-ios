@@ -406,6 +406,7 @@ public actor SourcesViewModel {
 
     public private(set) var sources: [InstalledSource] = []
     public private(set) var selectedSourceId: String?
+    public private(set) var selectedSettingDeclarations: [[String: JSONValue]] = []
     public private(set) var selectedSettings: [String: JSONValue] = [:]
     public private(set) var lastActionResult: JSONValue?
     public private(set) var isBusy: Bool = false
@@ -453,6 +454,7 @@ public actor SourcesViewModel {
         try await sourceRepository.remove(sourceId: sourceId)
         if selectedSourceId == sourceId {
             selectedSourceId = nil
+            selectedSettingDeclarations = []
             selectedSettings = [:]
         }
         await load()
@@ -460,6 +462,7 @@ public actor SourcesViewModel {
 
     public func loadSettings(sourceId: String) async throws {
         selectedSourceId = sourceId
+        selectedSettingDeclarations = try await sourceRepository.settingDeclarations(sourceId: sourceId)
         selectedSettings = try await sourceRepository.settings(sourceId: sourceId)
     }
 

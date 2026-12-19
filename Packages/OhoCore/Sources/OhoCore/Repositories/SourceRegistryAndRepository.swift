@@ -541,6 +541,21 @@ public actor SourceRepository {
         return try await registry.loadSettings(sourceId: sourceId)
     }
 
+    public func settingDeclarations(sourceId: String) async throws -> [[String: JSONValue]] {
+        try await initialize()
+        if let instance = instances[sourceId] {
+            return instance.descriptor.settings.compactMap(\.objectValue)
+        }
+        guard let record = try await registry.findSource(id: sourceId) else {
+            return []
+        }
+        guard record.enabled else {
+            return []
+        }
+        let instance = try await load(sourceId: sourceId)
+        return instance.descriptor.settings.compactMap(\.objectValue)
+    }
+
     public func setSetting(sourceId: String, key: String, value: JSONValue?) async throws {
         try await initialize()
         let declarations: [JSONValue]
