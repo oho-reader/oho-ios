@@ -97,6 +97,19 @@ public struct ExploreView: View {
         }
         .task {
             await bootstrap()
+            let stream = await container.preferencesStore.changes(for: [
+                .exploreOrder, .exploreDisabled, .searchFilters,
+            ])
+            for await _ in stream {
+                await bootstrap()
+            }
+        }
+        .onAppear {
+            Task {
+                if viewModel != nil {
+                    await bootstrap()
+                }
+            }
         }
     }
 
@@ -166,11 +179,16 @@ public struct ExploreView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 48)
             } else if let errorMessage, sections.isEmpty {
-                ContentUnavailableView(
-                    "加载失败",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(errorMessage)
-                )
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("重试") {
+                        Task { await loadSelected(forceRefresh: true) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 32)
             } else {
@@ -240,11 +258,16 @@ public struct ExploreView: View {
                     }
                     .listRowSeparator(.hidden)
                 } else if let errorMessage, items.isEmpty {
-                    ContentUnavailableView(
-                        "加载失败",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(errorMessage)
-                    )
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(errorMessage)
+                    } actions: {
+                        Button("重试") {
+                            Task { await loadSelected(forceRefresh: true) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                     .listRowSeparator(.hidden)
                 } else if items.isEmpty {
                     ContentUnavailableView(
@@ -412,11 +435,16 @@ public struct CategoryView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 48)
                     } else if let errorMessage, groups.isEmpty {
-                        ContentUnavailableView(
-                            "加载失败",
-                            systemImage: "exclamationmark.triangle",
-                            description: Text(errorMessage)
-                        )
+                        ContentUnavailableView {
+                            Label("加载失败", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(errorMessage)
+                        } actions: {
+                            Button("重试") {
+                                Task { await reloadCategories() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 32)
                     } else if groups.isEmpty {
@@ -473,6 +501,19 @@ public struct CategoryView: View {
         }
         .task {
             await bootstrap()
+            let stream = await container.preferencesStore.changes(for: [
+                .categoryOrder, .categoryDisabled,
+            ])
+            for await _ in stream {
+                await bootstrap()
+            }
+        }
+        .onAppear {
+            Task {
+                if viewModel != nil {
+                    await bootstrap()
+                }
+            }
         }
     }
 
@@ -573,11 +614,16 @@ public struct CategoryListView: View {
                     }
                     .listRowSeparator(.hidden)
                 } else if let errorMessage, items.isEmpty {
-                    ContentUnavailableView(
-                        "加载失败",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(errorMessage)
-                    )
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(errorMessage)
+                    } actions: {
+                        Button("重试") {
+                            Task { await refresh() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                     .listRowSeparator(.hidden)
                 } else if items.isEmpty {
                     ContentUnavailableView(
@@ -621,6 +667,7 @@ public struct CategoryListView: View {
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                 }
+                .disabled(pagination.isLoading)
                 .accessibilityLabel("筛选")
 
                 Menu {
@@ -672,7 +719,7 @@ public struct CategoryListView: View {
             ComicDetailView(identity: comic.identity, initialSummary: comic)
         }
         .navigationDestination(item: $openSearchQuery) { query in
-            SearchResultsView(initialQuery: query, initialSourceId: entry.source.id)
+            SearchView(initialQuery: query, initialSourceId: entry.source.id)
         }
         .task {
             await bootstrap()
@@ -1251,11 +1298,16 @@ public struct SearchResultsView: View {
                     }
                     .listRowSeparator(.hidden)
                 } else if let errorMessage, results.isEmpty {
-                    ContentUnavailableView(
-                        "搜索失败",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(errorMessage)
-                    )
+                    ContentUnavailableView {
+                        Label("搜索失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(errorMessage)
+                    } actions: {
+                        Button("重试") {
+                            Task { await runSearch() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                     .listRowSeparator(.hidden)
                 } else if results.isEmpty {
                     ContentUnavailableView(
@@ -1298,15 +1350,23 @@ public struct SearchResultsView: View {
                 selectedSourceId: $selectedSourceId,
                 filterValues: $filterValues,
                 applyLocalFilters: $applyLocalFilters,
+                canSubmit: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 onApply: {
                     Task {
                         guard let vm = viewModel else { return }
+                        let prevSourceId = await vm.selectedSourceId
+                        let prevFilters = await vm.filterValues
+                        let sourceOrFiltersChanged = (prevSourceId != selectedSourceId) || (prevFilters != filterValues)
                         if let sid = selectedSourceId {
                             await vm.selectSource(sid)
                         }
                         await vm.setFilterValues(filterValues)
                         await vm.setApplyLocalFilters(applyLocalFilters)
-                        await runSearch()
+                        if sourceOrFiltersChanged {
+                            await runSearch()
+                        } else {
+                            await syncState(from: vm)
+                        }
                     }
                 }
             )
@@ -1390,6 +1450,7 @@ public struct SearchConditionsSheet: View {
     @Binding public var selectedSourceId: String?
     @Binding public var filterValues: [String: JSONValue]
     @Binding public var applyLocalFilters: Bool
+    public let canSubmit: Bool
     public let onApply: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -1399,12 +1460,14 @@ public struct SearchConditionsSheet: View {
         selectedSourceId: Binding<String?>,
         filterValues: Binding<[String: JSONValue]>,
         applyLocalFilters: Binding<Bool>,
+        canSubmit: Bool = true,
         onApply: @escaping () -> Void
     ) {
         self.sources = sources
         _selectedSourceId = selectedSourceId
         _filterValues = filterValues
         _applyLocalFilters = applyLocalFilters
+        self.canSubmit = canSubmit
         self.onApply = onApply
     }
 
@@ -1495,6 +1558,7 @@ public struct SearchConditionsSheet: View {
                         onApply()
                         dismiss()
                     }
+                    .disabled(!canSubmit)
                 }
             }
         }

@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var localComicCount = 0
     @State private var activeDownloadCount = 0
     @State private var showImportSheet = false
+    @State private var viewingImageIndex: Int?
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -49,6 +50,30 @@ struct HomeView: View {
         }
         .task {
             await load()
+            let stream = await container.preferencesStore.changes(for: [.homeSettings])
+            for await _ in stream {
+                await load()
+            }
+        }
+        .onAppear {
+            Task { await load() }
+        }
+        .fullScreenCover(
+            isPresented: Binding(
+                get: { viewingImageIndex != nil },
+                set: { if !$0 { viewingImageIndex = nil } }
+            )
+        ) {
+            if let index = viewingImageIndex, !previews.imageFavorites.isEmpty {
+                FavoriteImageViewer(
+                    items: previews.imageFavorites,
+                    initialIndex: min(index, previews.imageFavorites.count - 1),
+                    onRemoved: {
+                        Task { await load() }
+                    }
+                )
+                .environmentObject(container)
+            }
         }
         .sheet(
             isPresented: $showImportSheet,
@@ -170,8 +195,11 @@ struct HomeView: View {
             if !previews.imageFavorites.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
-                        ForEach(Array(previews.imageFavorites.prefix(10)), id: \.key) { item in
-                            NavigationLink(value: OhoRoute.homeDestination(.imageFavorites)) {
+                        let previewItems = Array(previews.imageFavorites.prefix(10))
+                        ForEach(Array(previewItems.enumerated()), id: \.element.key) { index, item in
+                            Button {
+                                viewingImageIndex = index
+                            } label: {
                                 FavoriteImageThumbnailView(item: item, width: 96, height: 128, cornerRadius: 6)
                             }
                             .buttonStyle(.plain)
@@ -210,7 +238,7 @@ struct HomeView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
                         ForEach(Array(previews.localComics.prefix(10)), id: \.id) { comic in
-                            NavigationLink(value: OhoRoute.localChapters(.local(comic.id))) {
+                            NavigationLink(value: OhoRoute.reader(ReaderRoutePayload(comic: comic.summary))) {
                                 HomePreviewThumbnail(comic: comic.summary)
                             }
                             .buttonStyle(.plain)
