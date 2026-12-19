@@ -359,10 +359,7 @@ public struct ReorderableToggleSettingsView: View {
 
     public var body: some View {
         List {
-            if items.isEmpty {
-                ContentUnavailableView(emptyMessage, systemImage: "tray")
-                    .listRowBackground(Color.clear)
-            } else {
+            if !items.isEmpty {
                 Section {
                     ForEach($items) { $item in
                         Toggle(
@@ -666,40 +663,31 @@ public struct SearchFilterSettingsView: View {
 
     public var body: some View {
         List {
-            if rules.isEmpty {
-                ContentUnavailableView(
-                    "暂无搜索过滤规则",
-                    systemImage: "line.3.horizontal.decrease.circle",
-                    description: Text("添加关键词规则以在搜索结果中隐藏匹配漫画。")
-                )
-                .listRowBackground(Color.clear)
-            } else {
-                ForEach(Array(rules.enumerated()), id: \.offset) { index, rule in
-                    Button {
-                        editingIndex = index
-                        draftKeyword = rule.keyword
-                        draftScope = rule.scope
-                        draftMatch = rule.match
-                        showEditorSheet = true
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(rule.keyword)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Text("\(rule.scope.label) · \(rule.match.label)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+            ForEach(Array(rules.enumerated()), id: \.offset) { index, rule in
+                Button {
+                    editingIndex = index
+                    draftKeyword = rule.keyword
+                    draftScope = rule.scope
+                    draftMatch = rule.match
+                    showEditorSheet = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(rule.keyword)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        Text("\(rule.scope.label) · \(rule.match.label)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .onDelete { offsets in
-                    rules.remove(atOffsets: offsets)
-                    Task { try? await container.searchFilterPreferences.saveRules(rules) }
-                }
-                .onMove { source, destination in
-                    rules.move(fromOffsets: source, toOffset: destination)
-                    Task { try? await container.searchFilterPreferences.saveRules(rules) }
-                }
+            }
+            .onDelete { offsets in
+                rules.remove(atOffsets: offsets)
+                Task { try? await container.searchFilterPreferences.saveRules(rules) }
+            }
+            .onMove { source, destination in
+                rules.move(fromOffsets: source, toOffset: destination)
+                Task { try? await container.searchFilterPreferences.saveRules(rules) }
             }
         }
         .listStyle(.insetGrouped)
@@ -780,24 +768,16 @@ public struct CommentFilterSettingsView: View {
 
     public var body: some View {
         List {
-            if keywords.isEmpty {
-                ContentUnavailableView(
-                    "暂无评论过滤关键词",
-                    systemImage: "text.badge.minus",
-                    description: Text("点击右上角 + 添加需要屏蔽的评论关键词。")
-                )
-            } else {
-                ForEach(Array(keywords.enumerated()), id: \.offset) { _, word in
-                    Text(word)
-                }
-                .onDelete { offsets in
-                    keywords.remove(atOffsets: offsets)
-                    Task { try? await prefs?.setKeywords(keywords) }
-                }
-                .onMove { source, destination in
-                    keywords.move(fromOffsets: source, toOffset: destination)
-                    Task { try? await prefs?.setKeywords(keywords) }
-                }
+            ForEach(Array(keywords.enumerated()), id: \.offset) { _, word in
+                Text(word)
+            }
+            .onDelete { offsets in
+                keywords.remove(atOffsets: offsets)
+                Task { try? await prefs?.setKeywords(keywords) }
+            }
+            .onMove { source, destination in
+                keywords.move(fromOffsets: source, toOffset: destination)
+                Task { try? await prefs?.setKeywords(keywords) }
             }
         }
         .listStyle(.insetGrouped)

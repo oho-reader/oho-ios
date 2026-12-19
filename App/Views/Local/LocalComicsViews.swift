@@ -69,15 +69,6 @@ public struct LocalComicsView: View {
                 }
             }
             .listStyle(.plain)
-            .overlay {
-                if items.isEmpty && !isLoading {
-                    ContentUnavailableView(
-                        "暂无本地漫画",
-                        systemImage: "tray",
-                        description: Text("导入压缩包或目录，或从漫画详情页下载章节。")
-                    )
-                }
-            }
         }
         .overlay(alignment: .bottom) {
             if let statusBanner {

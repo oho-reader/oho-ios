@@ -45,15 +45,6 @@ public struct DiagnosticsView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .overlay {
-                if entries.isEmpty {
-                    ContentUnavailableView(
-                        "暂无日志记录",
-                        systemImage: "doc.text.magnifyingglass",
-                        description: Text("请尝试调整筛选条件或刷新。")
-                    )
-                }
-            }
 
             if pendingNewCount > 0 {
                 Button {

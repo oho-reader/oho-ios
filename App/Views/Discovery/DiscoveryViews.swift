@@ -161,12 +161,17 @@ public struct ExploreView: View {
             ProgressView("加载发现源...")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if entries.isEmpty {
-            ContentUnavailableView(
-                "暂无发现内容",
-                systemImage: "safari",
-                description: Text(errorMessage ?? "请先在设置中安装并启用支持发现的漫画源")
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let errorMessage {
+                ContentUnavailableView(
+                    "加载失败",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(errorMessage)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         } else if let entry = selectedEntry, entry.hasHome {
             homeSectionsView(entry: entry)
         } else {
@@ -269,12 +274,6 @@ public struct ExploreView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
-                .listRowSeparator(.hidden)
-            } else if items.isEmpty {
-                ContentUnavailableView(
-                    "暂无漫画",
-                    systemImage: "books.vertical"
-                )
                 .listRowSeparator(.hidden)
             } else {
                 ForEach(items, id: \.identity.key) { comic in
@@ -435,12 +434,17 @@ public struct CategoryView: View {
                 ProgressView("加载分类源...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if sources.isEmpty {
-                ContentUnavailableView(
-                    "暂无分类源",
-                    systemImage: "square.grid.2x2",
-                    description: Text(errorMessage ?? "请先安装并启用支持分类的漫画源")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let errorMessage {
+                    ContentUnavailableView(
+                        "加载失败",
+                        systemImage: "exclamationmark.triangle",
+                        description: Text(errorMessage)
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 ScrollView {
                     if isLoading && groups.isEmpty {
@@ -458,13 +462,6 @@ public struct CategoryView: View {
                             }
                             .buttonStyle(.borderedProminent)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 32)
-                    } else if groups.isEmpty {
-                        ContentUnavailableView(
-                            "该源暂无分类",
-                            systemImage: "tray"
-                        )
                         .frame(maxWidth: .infinity)
                         .padding(.top, 32)
                     } else {
@@ -639,12 +636,6 @@ public struct CategoryListView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
-                .listRowSeparator(.hidden)
-            } else if items.isEmpty {
-                ContentUnavailableView(
-                    "暂无漫画",
-                    systemImage: "books.vertical"
-                )
                 .listRowSeparator(.hidden)
             } else {
                 ForEach(items, id: \.identity.key) { comic in
@@ -1376,12 +1367,6 @@ public struct SearchResultsView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
-                    .listRowSeparator(.hidden)
-                } else if results.isEmpty {
-                    ContentUnavailableView(
-                        "无匹配结果",
-                        systemImage: "magnifyingglass"
-                    )
                     .listRowSeparator(.hidden)
                 } else {
                     ForEach(results, id: \.identity.key) { comic in

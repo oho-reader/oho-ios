@@ -321,12 +321,6 @@ struct FavoritesView: View {
             if displayedLocal.isEmpty && (!hasLoadedLocal || isLoading) {
                 ProgressView("加载中...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if displayedLocal.isEmpty {
-                ContentUnavailableView(
-                    "暂无收藏",
-                    systemImage: "bookmark",
-                    description: Text("在漫画详情页点击收藏即可添加到这里")
-                )
             } else {
                 List(displayedLocal, id: \.identity.key) { item in
                     let summary = snapshot.summary(for: item)
@@ -352,12 +346,6 @@ struct FavoritesView: View {
                     .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if filtered.isEmpty {
-                ContentUnavailableView(
-                    "暂无网络收藏",
-                    systemImage: "icloud",
-                    description: Text("当前网络收藏夹为空")
-                )
             } else {
                 List {
                     ForEach(filtered, id: \.key) { item in
@@ -448,7 +436,6 @@ struct FavoritesView: View {
             comic: item.summary,
             scene: .source,
             sourceBadge: sourceNames[item.summary.sourceId] ?? item.summary.sourceId,
-            isFavorited: true,
             isSelecting: isSelecting,
             isSelected: selectedKeys.contains(item.key)
         )

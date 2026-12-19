@@ -155,17 +155,12 @@ public struct ComicDetailView: View {
             FavoriteSelectionView(comic: summary)
         }
         .sheet(isPresented: $showChapterDownloads) {
-            if let directory {
+            if details != nil || directory != nil {
                 NavigationStack {
                     ChapterDownloadView(
                         comic: summary,
                         chapters: details?.chapters ?? visibleChapters,
-                        groups: chapterGroups,
-                        hasMore: canExpandChapters,
-                        onLoadMore: {
-                            try? await directory.loadNext()
-                            return await directory.items
-                        }
+                        groups: chapterGroups
                     )
                 }
             }
@@ -671,8 +666,6 @@ public struct ComicDetailView: View {
                     } label: {
                         VStack(spacing: 4) {
                             ThumbnailTileView(comic: summary, target: target)
-                                .aspectRatio(0.72, contentMode: .fill)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
                             Text("P\(target.pageIndex + 1)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -905,24 +898,32 @@ private struct ThumbnailTileView: View {
     var body: some View {
         let resolvedImage = (loadedKey == cacheKey ? image : nil) ?? CoverMemoryCache.shared.image(forKey: cacheKey)
 
-        ZStack {
-            Color(.tertiarySystemFill)
-            if let resolvedImage {
-                Image(uiImage: resolvedImage)
-                    .resizable()
-                    .scaledToFill()
-            } else if isLoading {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Image(systemName: "photo")
-                    .font(.title3)
-                    .foregroundStyle(.tertiary)
+        Color(.tertiarySystemFill)
+            .aspectRatio(0.7, contentMode: .fit)
+            .overlay {
+                if let resolvedImage {
+                    Image(uiImage: resolvedImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "photo")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                }
             }
-        }
-        .task(id: cacheKey) {
-            await loadThumbnail(for: cacheKey)
-        }
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color(.separator).opacity(0.4), lineWidth: 0.5)
+            }
+            .contentShape(Rectangle())
+            .task(id: cacheKey) {
+                await loadThumbnail(for: cacheKey)
+            }
     }
 
     private func loadThumbnail(for key: String) async {
@@ -1098,12 +1099,6 @@ public struct ComicCommentsView: View {
                     description: Text(errorMessage)
                 )
                 .listRowSeparator(.hidden)
-            } else if comments.isEmpty {
-                ContentUnavailableView(
-                    "暂无评论",
-                    systemImage: "bubble.left.and.bubble.right"
-                )
-                .listRowSeparator(.hidden)
             } else {
                 ForEach(comments, id: \.id) { comment in
                     VStack(alignment: .leading, spacing: 6) {
@@ -1234,11 +1229,8 @@ public struct ComicCommentsView: View {
                     }
                 }
 
-                Section("已屏蔽关键词 (\(keywords.count))") {
-                    if keywords.isEmpty {
-                        Text("暂无屏蔽关键词")
-                            .foregroundStyle(.secondary)
-                    } else {
+                if !keywords.isEmpty {
+                    Section("已屏蔽关键词 (\(keywords.count))") {
                         ForEach(keywords, id: \.self) { keyword in
                             Text(keyword)
                                 .swipeActions(edge: .trailing) {

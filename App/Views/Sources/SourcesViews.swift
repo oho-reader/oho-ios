@@ -61,15 +61,6 @@ public struct SourcesView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .overlay {
-            if sources.isEmpty && !isLoading {
-                ContentUnavailableView(
-                    "尚未安装漫画源",
-                    systemImage: "puzzlepiece.extension",
-                    description: Text("点击右上角导入 .js 格式的漫画源脚本。")
-                )
-            }
-        }
         .overlay(alignment: .bottom) {
             if let toast = statusToast {
                 HStack(spacing: 8) {
