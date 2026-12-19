@@ -434,7 +434,10 @@ struct FollowingCheckCoordinatorTests {
             handlers: [
                 "alpha": { method, args in
                     if method == "getComic" {
-                        let id = args.objectValue?["id"]?.stringValue ?? "c1"
+                        let id =
+                            args.objectValue?["comicId"]?.stringValue
+                            ?? args.objectValue?["id"]?.stringValue
+                            ?? "c1"
                         return .object([
                             "id": .string(id),
                             "title": .string("Comic \(id)"),
