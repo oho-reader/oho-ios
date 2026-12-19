@@ -235,6 +235,49 @@ public actor ComicRepository {
         return data
     }
 
+    /// Fetches a comic preview thumbnail using the source's HTTP client (preserving cookies and declared headers).
+    public func thumbnailImage(for comic: ComicSummary, target: ComicThumbnailTarget) async throws -> Data? {
+        guard let urlString = target.image["url"]?.stringValue,
+            let url = URL(string: urlString)
+        else {
+            return nil
+        }
+
+        var headers: [String: String] = [:]
+        if let rawHeaders = target.image["headers"]?.objectValue {
+            for (key, value) in rawHeaders {
+                if let str = value.stringValue {
+                    headers[key] = str
+                } else if let first = value.arrayValue?.first?.stringValue {
+                    headers[key] = first
+                }
+            }
+        }
+
+        let request = HTTPRequestOptions(
+            url: url,
+            method: "GET",
+            headers: headers,
+            maxResponseBytes: HTTPRequestOptions.maxBinaryResponseBytes
+        )
+
+        if let sourceRepository, let instance = try? await sourceRepository.load(sourceId: comic.sourceId) {
+            let response = try await instance.host.httpClient.send(request)
+            guard (200...299).contains(response.statusCode) else {
+                throw SourceException.imageHttp(response.statusCode)
+            }
+            return response.body
+        }
+        if let httpTransport {
+            let response = try await httpTransport.send(request)
+            guard (200...299).contains(response.statusCode) else {
+                throw SourceException.imageHttp(response.statusCode)
+            }
+            return response.body
+        }
+        return nil
+    }
+
     public func directory(for comic: ComicSummary, details: ComicDetails? = nil) async throws -> ChapterDirectory {
         if comic.sourceId == "local" {
             let localDetails = try await loadLocalDetails(comicId: comic.id)

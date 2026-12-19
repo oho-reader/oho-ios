@@ -207,6 +207,7 @@ public struct LocalComicsView: View {
     private func row(for item: LocalComicItem) -> some View {
         let rowContent = ComicRowView(
             comic: item.summary,
+            scene: .library,
             sourceBadge: item.isImported ? "Local" : item.summary.sourceId,
             isSelecting: isSelecting,
             isSelected: selectedIds.contains(item.id)
@@ -222,11 +223,11 @@ public struct LocalComicsView: View {
                 }
                 .buttonStyle(.plain)
             } else if item.isImported {
-                NavigationLink(value: OhoRoute.comicDetail(item.summary)) {
+                ChevronlessNavigationRow(value: OhoRoute.comicDetail(item.summary)) {
                     rowContent
                 }
             } else {
-                NavigationLink(
+                ChevronlessNavigationRow(
                     value: OhoRoute.reader(
                         ReaderRoutePayload(comic: item.summary, isOffline: true)
                     )

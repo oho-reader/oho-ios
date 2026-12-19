@@ -31,6 +31,28 @@ public enum TagDictionaryError: Error, Sendable, Equatable, CustomStringConverti
     }
 }
 
+/// Pre-indexed tag entry avoiding per-keystroke sorting and lowercasing.
+public struct IndexedTagRecord: Sendable {
+    public let name: String
+    public let lowerName: String
+    public let lowerLastWord: String?
+    public let translated: String
+    public let lowerTranslated: String
+
+    public init(name: String, translated: String) {
+        self.name = name
+        let lowerName = name.lowercased()
+        self.lowerName = lowerName
+        if let space = lowerName.lastIndex(of: " ") {
+            self.lowerLastWord = String(lowerName[lowerName.index(after: space)...])
+        } else {
+            self.lowerLastWord = nil
+        }
+        self.translated = translated
+        self.lowerTranslated = translated.lowercased()
+    }
+}
+
 /// Parses EhTagTranslation `db.text.json` v7 format and provides fast lookup.
 public struct TagDictionary: Sendable {
     public static let sourceURL = "https://github.com/EhTagTranslation/Database"
@@ -39,6 +61,7 @@ public struct TagDictionary: Sendable {
     public let headSHA: String?
     public let groupNames: [String: String]
     public let entries: [String: [String: TagTranslationRecord]]
+    public let searchIndex: [String: [IndexedTagRecord]]
 
     public var totalEntryCount: Int {
         entries.values.reduce(0) { $0 + $1.count }
@@ -52,6 +75,20 @@ public struct TagDictionary: Sendable {
         self.headSHA = headSHA
         self.groupNames = groupNames
         self.entries = entries
+        var index: [String: [IndexedTagRecord]] = [:]
+        index.reserveCapacity(entries.count)
+        for (namespace, records) in entries {
+            let sortedKeys = records.keys.sorted()
+            var bucket: [IndexedTagRecord] = []
+            bucket.reserveCapacity(sortedKeys.count)
+            for key in sortedKeys {
+                if let record = records[key] {
+                    bucket.append(IndexedTagRecord(name: record.name, translated: record.translated))
+                }
+            }
+            index[namespace] = bucket
+        }
+        self.searchIndex = index
     }
 
     public static func verifySHA256(_ data: Data, expectedHex: String) -> Bool {
@@ -227,22 +264,16 @@ public struct TagSuggestionEngine: Sendable {
         }
 
         var results: [TagSuggestion] = []
+        results.reserveCapacity(min(limit, 64))
         for group in Self.searchOrder {
             if let namespace, namespace != group { continue }
-            guard let records = dictionary.entries[group] else { continue }
-            for key in records.keys.sorted() {
-                guard let record = records[key] else { continue }
-                let lowerKey = key.lowercased()
+            guard let records = dictionary.searchIndex[group] else { continue }
+            for record in records {
+                let lowerKey = record.lowerName
                 let paired = namespace == nil && !excluded && (pairNeedle.map { lowerKey.hasPrefix($0) } ?? false)
                 if !paired && !lowerKey.hasPrefix(needle) {
-                    let wordMatches: Bool
-                    if let space = lowerKey.lastIndex(of: " ") {
-                        let nextWord = lowerKey[lowerKey.index(after: space)...]
-                        wordMatches = nextWord.hasPrefix(needle)
-                    } else {
-                        wordMatches = false
-                    }
-                    if !wordMatches && !record.translated.lowercased().contains(needle) {
+                    let wordMatches = record.lowerLastWord?.hasPrefix(needle) ?? false
+                    if !wordMatches && !record.lowerTranslated.contains(needle) {
                         continue
                     }
                 }

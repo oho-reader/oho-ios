@@ -475,9 +475,24 @@ public actor SearchViewModel {
         history = []
     }
 
-    public func updateSuggestions(for input: String) async {
+    public func updateSuggestions(for input: String, limit: Int = 200) async {
         query = input
-        suggestions = await searchRepository.tagSuggestions(query: input)
+        suggestions = await searchRepository.tagSuggestions(query: input, limit: limit)
+    }
+
+    public func formatTagQuery(for suggestion: TagSuggestion, exclude: Bool = false) async throws -> String {
+        guard let sourceId = selectedSourceId else {
+            throw SourceException(code: "notFound", message: "漫画源已更改或不可用")
+        }
+        var formatted = try await searchRepository.tagQuery(
+            sourceId: sourceId,
+            namespace: suggestion.namespace,
+            name: suggestion.name
+        )
+        if exclude || suggestion.excluded {
+            formatted = "-\(formatted)"
+        }
+        return formatted
     }
 
     @discardableResult

@@ -60,6 +60,10 @@ public final class OhoAppContainer: ObservableObject {
 
     @Published public private(set) var isReady = false
     @Published public private(set) var startupError: String?
+    @Published public private(set) var sourceDisplays: [String: SourceDisplay] = [:]
+    @Published public private(set) var tagTranslationEnabled: Bool = false
+    @Published public private(set) var tagDictionary: TagDictionary?
+    private var loadingDisplayIds: Set<String> = []
 
     public init(baseDirectory: URL? = nil) throws {
         let fm = FileManager.default
@@ -288,6 +292,7 @@ public final class OhoAppContainer: ObservableObject {
             try await sourceRepository.initialize()
             try await downloadRepository.initialize()
             await tagTranslationRepository.restore()
+            await refreshDisplayMetadata()
             try? await comicCacheRetention.sync()
 
             let downloads = self.downloadRepository
@@ -295,7 +300,18 @@ public final class OhoAppContainer: ObservableObject {
             await networkMonitor.start { connectivity in
                 Task {
                     await downloads.updateNetwork(connectivity)
-                    _ = try? await tags.checkForUpdates(connectivity: connectivity)
+                    let updated = (try? await tags.checkForUpdates(connectivity: connectivity)) ?? false
+                    if updated {
+                        await self.refreshDisplayMetadata()
+                    }
+                }
+            }
+
+            Task { [weak self] in
+                guard let self else { return }
+                let stream = await self.preferencesStore.changes(for: [.tagTranslationEnabled])
+                for await _ in stream {
+                    await self.refreshDisplayMetadata()
                 }
             }
 
@@ -311,5 +327,57 @@ public final class OhoAppContainer: ObservableObject {
     /// Tears down all app-owned resources in LIFO order.
     public func shutdown() async {
         try? await resources.close()
+    }
+
+    // MARK: - Display & Tag Translation Cache
+
+    public func refreshDisplayMetadata() async {
+        let displays = (try? await sourceRegistry.loadAllDisplays()) ?? [:]
+        sourceDisplays = displays
+        let tagSnap = await tagTranslationRepository.snapshot()
+        tagTranslationEnabled = tagSnap.enabled
+        tagDictionary = tagSnap.dictionary
+    }
+
+    public func display(for sourceId: String) -> SourceDisplay? {
+        if sourceId == "local" {
+            return importedComicDisplay
+        }
+        return sourceDisplays[sourceId]
+    }
+
+    public func ensureDisplayLoaded(for sourceId: String) async {
+        guard sourceId != "local", sourceDisplays[sourceId] == nil, !loadingDisplayIds.contains(sourceId) else {
+            return
+        }
+        loadingDisplayIds.insert(sourceId)
+        defer { loadingDisplayIds.remove(sourceId) }
+        if let saved = try? await sourceRegistry.loadDisplay(sourceId: sourceId) {
+            sourceDisplays[sourceId] = saved
+            return
+        }
+        if let instance = try? await sourceRepository.load(sourceId: sourceId) {
+            sourceDisplays[sourceId] = instance.descriptor.display
+        }
+    }
+
+    public func displayLabel(for item: ComicDisplayItem) -> String {
+        if tagTranslationEnabled,
+            let translation = item.translation,
+            let translated = tagDictionary?.translate(namespace: translation.namespace, name: translation.name),
+            !translated.isEmpty
+        {
+            return translated
+        }
+        return item.text ?? ""
+    }
+
+    public func displayLabel(for item: ResolvedComicDisplayItem) -> String {
+        displayLabel(for: item.item)
+    }
+
+    public func translateGroupLabel(_ label: String, fieldId: String) -> String {
+        guard tagTranslationEnabled, let dict = tagDictionary else { return label }
+        return dict.translateGroup(label) ?? dict.translateGroup(fieldId) ?? label
     }
 }

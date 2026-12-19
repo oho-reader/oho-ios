@@ -98,6 +98,10 @@ public actor TagTranslationRepository {
         return TagSuggestionEngine(dictionary: dictionary).suggest(input: query, limit: limit)
     }
 
+    public func snapshot() -> (enabled: Bool, dictionary: TagDictionary?) {
+        (enabled, dictionary)
+    }
+
     @discardableResult
     public func checkForUpdates(
         connectivity: NetworkConnectivity,

@@ -158,6 +158,7 @@ struct FollowingView: View {
             : "已读至最新"
         let row = ComicRowView(
             comic: entry.comic,
+            scene: .library,
             footer: footerText,
             sourceBadge: sourceNames[entry.comic.sourceId] ?? entry.comic.sourceId,
             progressBadge: entry.hasUpdates ? "\(entry.unread.count) 新" : nil,
@@ -177,7 +178,7 @@ struct FollowingView: View {
             }
             .buttonStyle(.plain)
         } else {
-            NavigationLink(value: OhoRoute.comicDetail(entry.comic)) {
+            ChevronlessNavigationRow(value: OhoRoute.comicDetail(entry.comic)) {
                 row
             }
             .swipeActions(edge: .trailing) {
@@ -275,6 +276,7 @@ struct HistoryView: View {
                     let key = entry.identity.key
                     let row = ComicRowView(
                         comic: entry.summary,
+                        scene: .library,
                         footer: "第 \(entry.chapterNumber) 章 - 第 \(entry.pageIndex + 1) 页",
                         sourceBadge: sourceNames[entry.source] ?? entry.source,
                         progressBadge: entry.progressLabel,
@@ -290,7 +292,7 @@ struct HistoryView: View {
                         }
                         .buttonStyle(.plain)
                     } else {
-                        NavigationLink(value: OhoRoute.comicDetail(entry.summary)) {
+                        ChevronlessNavigationRow(value: OhoRoute.comicDetail(entry.summary)) {
                             row
                         }
                         .contextMenu {
@@ -463,6 +465,7 @@ struct ReadLaterView: View {
                     let key = entry.identity.key
                     let row = ComicRowView(
                         comic: entry.summary,
+                        scene: .library,
                         sourceBadge: sourceNames[entry.identity.source] ?? entry.identity.source,
                         isSelecting: isSelecting,
                         isSelected: selectedKeys.contains(key)
@@ -480,7 +483,7 @@ struct ReadLaterView: View {
                         }
                         .buttonStyle(.plain)
                     } else {
-                        NavigationLink(value: OhoRoute.comicDetail(entry.summary)) {
+                        ChevronlessNavigationRow(value: OhoRoute.comicDetail(entry.summary)) {
                             row
                         }
                         .swipeActions(edge: .trailing) {

@@ -293,7 +293,7 @@ final class CoverMemoryCache {
 }
 
 /// Off-main-thread downsampled cover decoder matching Flutter's `ResizeImage` / `decodeComicThumbnail`.
-private func decodeCoverThumbnail(data: Data, maxPixelSize: CGFloat) async -> UIImage? {
+func decodeCoverThumbnail(data: Data, maxPixelSize: CGFloat) async -> UIImage? {
     let targetPixels = max(128, min(maxPixelSize, 2048))
     return await Task.detached(priority: .utility) {
         let options: [CFString: Any] = [
@@ -319,14 +319,20 @@ private func decodeCoverThumbnail(data: Data, maxPixelSize: CGFloat) async -> UI
 /// Wraps chips at natural width and optionally justifies full rows (matching Flutter's `JustifiedChoices`).
 struct JustifiedFlowLayout: Layout {
     var spacing: CGFloat = 8
+    var runSpacing: CGFloat? = nil
     var justifyRows: Bool = true
+    var maxLines: Int? = nil
+
+    private var verticalSpacing: CGFloat {
+        runSpacing ?? spacing
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
         let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
         let totalHeight = rows.reduce(CGFloat(0)) { partial, row in
             partial + row.height
-        } + CGFloat(max(0, rows.count - 1)) * spacing
+        } + CGFloat(max(0, rows.count - 1)) * verticalSpacing
         let widestRow = rows.map(\.usedWidth).max() ?? 0
         let finalWidth = maxWidth.isFinite ? maxWidth : widestRow
         return CGSize(width: finalWidth, height: totalHeight)
@@ -334,6 +340,7 @@ struct JustifiedFlowLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
+        var placedIndices: Set<Int> = []
         var y = bounds.minY
         for (rowIndex, row) in rows.enumerated() {
             let isLastRow = rowIndex == rows.count - 1
@@ -342,6 +349,7 @@ struct JustifiedFlowLayout: Layout {
                 : 0
             var x = bounds.minX
             for item in row.items {
+                placedIndices.insert(item.index)
                 let width = item.width + extraPerItem
                 subviews[item.index].place(
                     at: CGPoint(x: x, y: y),
@@ -350,7 +358,17 @@ struct JustifiedFlowLayout: Layout {
                 )
                 x += width + spacing
             }
-            y += row.height + spacing
+            y += row.height + verticalSpacing
+        }
+        // Hide any overflow subviews when maxLines is capped.
+        if maxLines != nil {
+            for index in subviews.indices where !placedIndices.contains(index) {
+                subviews[index].place(
+                    at: CGPoint(x: bounds.minX, y: bounds.maxY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: 0, height: 0)
+                )
+            }
         }
     }
 
@@ -375,6 +393,9 @@ struct JustifiedFlowLayout: Layout {
             let nextWidth = current.items.isEmpty ? itemWidth : current.usedWidth + spacing + itemWidth
             if !current.items.isEmpty && nextWidth > maxWidth {
                 rows.append(current)
+                if let maxLines, rows.count >= maxLines {
+                    return rows
+                }
                 current = Row()
             }
             current.usedWidth = current.items.isEmpty ? itemWidth : current.usedWidth + spacing + itemWidth
@@ -459,11 +480,37 @@ struct ComicCoverImageView: View {
     }
 }
 
+// MARK: - Chevronless Navigation Row
+
+/// Wraps a `List` row with `NavigationLink(value:)` while hiding the trailing disclosure chevron.
+struct ChevronlessNavigationRow<Value: Hashable, Content: View>: View {
+    let value: Value
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .background {
+                NavigationLink(value: value) {
+                    EmptyView()
+                }
+                .opacity(0)
+            }
+    }
+}
+
 // MARK: - Comic Row View
 
-/// Standard 96×128 comic list row matching `oho`'s layout with corner badges, tags, rating, and source badge.
+enum ComicRowScene {
+    case source
+    case library
+}
+
+/// Standard 96×128 comic list row matching `oho`'s `ComicListItemContent` using `SourceDisplay` + `ComicProjection`.
 struct ComicRowView: View {
+    @EnvironmentObject private var container: OhoAppContainer
+
     let comic: ComicSummary
+    var scene: ComicRowScene = .source
     var subtitle: String? = nil
     var tags: [String] = []
     var rating: ComicRating? = nil
@@ -476,7 +523,30 @@ struct ComicRowView: View {
     var isSelecting: Bool = false
     var isSelected: Bool = false
 
+    private var projection: ComicProjection? {
+        guard let display = container.display(for: comic.sourceId) else { return nil }
+        let enabled = container.tagTranslationEnabled
+        let dict = container.tagDictionary
+        return ComicProjection(summary: comic, display: display) { item in
+            if enabled,
+                let translation = item.item.translation,
+                let translated = dict?.translate(namespace: translation.namespace, name: translation.name),
+                !translated.isEmpty
+            {
+                return translated
+            }
+            return item.text ?? ""
+        }
+    }
+
     var body: some View {
+        let proj = projection
+        let resolvedSubtitle = nonEmpty(subtitle) ?? nonEmpty(proj?.subtitle) ?? nonEmpty(fallbackAuthorText)
+        let resolvedFooter = nonEmpty(scene == .source ? (proj?.stats ?? footer) : footer)
+        let resolvedBadge = nonEmpty(scene == .source ? proj?.badge : sourceBadge)
+        let resolvedRating = rating ?? proj?.rating ?? fallbackRating
+        let resolvedTagItems = buildTagPills(projection: proj)
+
         HStack(alignment: .top, spacing: 12) {
             if isSelecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -487,53 +557,54 @@ struct ComicRowView: View {
 
             coverWithBadges
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(comic.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
 
-                if let resolvedSubtitle = subtitle ?? firstAuthorText, !resolvedSubtitle.isEmpty {
+                if let resolvedSubtitle {
                     Text(resolvedSubtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
 
-                let displayTags = tags.isEmpty ? extractedTags : tags
-                if !displayTags.isEmpty {
-                    adaptiveTagRow(displayTags)
+                if !resolvedTagItems.isEmpty {
+                    adaptiveTagRow(resolvedTagItems)
                 }
 
-                if let rating = rating ?? extractedRating {
-                    ratingView(rating)
+                if let resolvedRating {
+                    ratingView(resolvedRating)
                 }
 
                 Spacer(minLength: 0)
 
-                HStack(alignment: .center, spacing: 6) {
-                    if let footer, !footer.isEmpty {
-                        Text(footer)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    Spacer(minLength: 4)
-                    if let sourceBadge, !sourceBadge.isEmpty {
-                        Text(sourceBadge)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tint)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                TintShapeStyle.tint.opacity(0.14),
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                            .lineLimit(1)
+                if resolvedFooter != nil || resolvedBadge != nil {
+                    HStack(alignment: .bottom, spacing: 6) {
+                        if let resolvedFooter {
+                            Text(resolvedFooter)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 4)
+                        if let resolvedBadge {
+                            Text(resolvedBadge)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tint)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    TintShapeStyle.tint.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .lineLimit(1)
+                        }
                     }
                 }
             }
-            .frame(minHeight: 128, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
         }
         .padding(.vertical, 4)
         .background(
@@ -543,6 +614,51 @@ struct ComicRowView: View {
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
         .contentShape(Rectangle())
+        .task(id: comic.sourceId) {
+            await container.ensureDisplayLoaded(for: comic.sourceId)
+        }
+    }
+
+    private struct TagPillData: Identifiable {
+        let id: Int
+        let label: String
+        let groupIndex: Int
+    }
+
+    private func buildTagPills(projection: ComicProjection?) -> [TagPillData] {
+        if !tags.isEmpty {
+            return tags.prefix(12).enumerated().map { TagPillData(id: $0.offset, label: $0.element, groupIndex: 0) }
+        }
+        if let projTags = projection?.tags, !projTags.isEmpty {
+            var groupOrder: [String: Int] = [:]
+            var pills: [TagPillData] = []
+            pills.reserveCapacity(min(projTags.count, 16))
+            for (idx, item) in projTags.prefix(16).enumerated() {
+                let text = container.displayLabel(for: item)
+                guard !text.isEmpty else { continue }
+                let groupIdx: Int
+                if let existing = groupOrder[item.fieldId] {
+                    groupIdx = existing
+                } else {
+                    groupIdx = groupOrder.count
+                    groupOrder[item.fieldId] = groupIdx
+                }
+                pills.append(TagPillData(id: idx, label: text, groupIndex: groupIdx))
+            }
+            return pills
+        }
+        return fallbackTags.prefix(12).enumerated().map { TagPillData(id: $0.offset, label: $0.element, groupIndex: 0) }
+    }
+
+    private func tagColors(for groupIndex: Int) -> (background: AnyShapeStyle, foreground: AnyShapeStyle) {
+        switch groupIndex % 3 {
+        case 0:
+            return (AnyShapeStyle(TintShapeStyle.tint.opacity(0.14)), AnyShapeStyle(TintShapeStyle.tint))
+        case 1:
+            return (AnyShapeStyle(Color.purple.opacity(0.14)), AnyShapeStyle(Color.purple))
+        default:
+            return (AnyShapeStyle(Color.teal.opacity(0.14)), AnyShapeStyle(Color.teal))
+        }
     }
 
     private var coverWithBadges: some View {
@@ -582,23 +698,20 @@ struct ComicRowView: View {
         .frame(width: 96, height: 128)
     }
 
-    private func adaptiveTagRow(_ items: [String]) -> some View {
-        HStack(spacing: 4) {
-            ForEach(Array(items.prefix(4).enumerated()), id: \.offset) { _, tag in
-                Text(tag)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
+    private func adaptiveTagRow(_ items: [TagPillData]) -> some View {
+        JustifiedFlowLayout(spacing: 4, runSpacing: 4, justifyRows: false, maxLines: 2) {
+            ForEach(items) { pill in
+                let colors = tagColors(for: pill.groupIndex)
+                Text(pill.label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(colors.foreground)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4))
+                    .background(colors.background, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .lineLimit(1)
             }
-            if items.count > 4 {
-                Text("+\(items.count - 4)")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-            }
         }
+        .clipped()
     }
 
     private func starSymbol(index: Int, normalized: Double) -> String {
@@ -630,25 +743,46 @@ struct ComicRowView: View {
         }
     }
 
-    private var firstAuthorText: String? {
-        guard let field = comic.fields["authors"], !field.items.isEmpty else { return nil }
-        let names = field.items.compactMap(\.text)
-        return names.isEmpty ? nil : names.joined(separator: ", ")
+    private func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
-    private var extractedTags: [String] {
+    private var fallbackAuthorText: String? {
+        guard let field = comic.fields["authors"] ?? comic.fields["author"], !field.items.isEmpty else { return nil }
+        let names = field.items.compactMap(\.text)
+        return names.isEmpty ? nil : names.joined(separator: " / ")
+    }
+
+    private var fallbackTags: [String] {
         guard let field = comic.fields["tags"], !field.items.isEmpty else { return [] }
         return field.items.compactMap(\.text)
     }
 
-    private var extractedRating: ComicRating? {
+    private var fallbackRating: ComicRating? {
         comic.fields["rating"]?.items.compactMap(\.rating).first
     }
 }
 
 // MARK: - Pagination Bar
 
-/// Prev / Page-jump or Cursor-seek trigger / Next pagination bar.
+extension PaginationCursorState {
+    /// Matches original `oho`: hide pagination bar while loading or when there is only a single page.
+    var shouldShowPaginationBar: Bool {
+        if isLoading { return false }
+        if pagination == "cursor" {
+            return prevCursor != nil || nextCursor != nil || seek != nil || page > 1
+        }
+        if let totalPages {
+            return totalPages > 1
+        }
+        return page > 1 || hasMore
+    }
+}
+
+/// Prev / Page-jump or Cursor-seek trigger / Next pagination bar matching original `oho` style.
 struct ComicPaginationBarView: View {
     let pagination: PaginationCursorState
     let onPrevious: () -> Void
@@ -701,17 +835,30 @@ struct ComicPaginationBarView: View {
         return isCursorMode ? pagination.nextCursor != nil : pagination.hasMore
     }
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Button(action: onPrevious) {
-                Label("上一页", systemImage: "chevron.left")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 36, height: 32)
-            }
-            .buttonStyle(.bordered)
-            .disabled(!canGoPrevious)
+    private var canTapCenter: Bool {
+        if pagination.isLoading { return false }
+        if isCursorMode {
+            return pagination.seek != nil && onSeek != nil
+        }
+        return onJumpPage != nil
+    }
 
-            Spacer()
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: onPrevious) {
+                Text("上一页")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .foregroundStyle(canGoPrevious ? Color.white : Color(.tertiaryLabel))
+                    .background(
+                        Capsule()
+                            .fill(canGoPrevious ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color(.secondarySystemFill)))
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canGoPrevious)
+            .layoutPriority(0)
 
             Button {
                 if isCursorMode {
@@ -721,44 +868,41 @@ struct ComicPaginationBarView: View {
                     showJumpAlert = true
                 }
             } label: {
-                HStack(spacing: 6) {
-                    if pagination.isLoading {
-                        ProgressView()
-                            .controlSize(.mini)
-                    }
-                    Text(centerLabel)
-                        .font(.subheadline.monospacedDigit())
-                    if isCursorMode && pagination.seek != nil && onSeek != nil {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.caption)
-                    } else if !isCursorMode && onJumpPage != nil {
-                        Image(systemName: "arrow.turn.down.right")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text(centerLabel)
+                    .font(.subheadline.weight(.medium).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .foregroundStyle(Color.primary)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color(.secondarySystemFill))
+                    )
             }
             .buttonStyle(.plain)
-            .disabled(pagination.isLoading || (isCursorMode && (pagination.seek == nil || onSeek == nil)))
-
-            Spacer()
+            .disabled(!canTapCenter)
+            .layoutPriority(1)
 
             Button(action: onNext) {
-                Label("下一页", systemImage: "chevron.right")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 36, height: 32)
+                Text("下一页")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .foregroundStyle(canGoNext ? Color.white : Color(.tertiaryLabel))
+                    .background(
+                        Capsule()
+                            .fill(canGoNext ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color(.secondarySystemFill)))
+                    )
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
             .disabled(!canGoNext)
+            .layoutPriority(0)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.bar)
-        .overlay(alignment: .top) {
-            Divider()
-        }
-        .alert("跳转到页码", isPresented: $showJumpAlert) {
-            TextField("页码", text: $jumpText)
+        .alert("跳转到指定页", isPresented: $showJumpAlert) {
+            TextField("目标页数", text: $jumpText)
                 .keyboardType(.numberPad)
             Button("取消", role: .cancel) {}
             Button("跳转") {
@@ -768,21 +912,118 @@ struct ComicPaginationBarView: View {
             }
         } message: {
             if let total = pagination.totalPages {
-                Text("请输入 1 到 \(total) 之间的页码")
+                Text("共\(total)页")
             } else {
-                Text("请输入目标页码")
+                Text("请输入目标页数")
             }
         }
     }
 
     private var centerLabel: String {
-        if isCursorMode {
-            return pagination.position ?? "第 \(pagination.page) 页"
+        if isCursorMode && pagination.seek != nil {
+            return "跳转"
         }
         if let total = pagination.totalPages {
-            return "\(pagination.page) / \(total)"
+            return "第\(pagination.page)/\(total)页"
         }
-        return "第 \(pagination.page) 页"
+        return "第\(pagination.page)页"
+    }
+}
+
+/// Tracks scroll direction (hide floating bar on scroll down, show on scroll up) and overlays a floating
+/// `ComicPaginationBarView` only when the inline bottom bar is off-screen.
+struct SmartFloatingPaginationModifier: ViewModifier {
+    let pagination: PaginationCursorState
+    let isInlineBarVisible: Bool
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+    var onJumpPage: ((Int) -> Void)? = nil
+    var onSeek: (() -> Void)? = nil
+
+    @State private var isFloatingAllowed = true
+    @State private var lastScrollY: CGFloat = 0
+
+    private var showFloating: Bool {
+        pagination.shouldShowPaginationBar && !isInlineBarVisible && isFloatingAllowed
+    }
+
+    func body(content: Content) -> some View {
+        trackedContent(content)
+            .onChange(of: pagination.page) { _, _ in
+                isFloatingAllowed = true
+            }
+            .overlay(alignment: .bottom) {
+                if showFloating {
+                    ComicPaginationBarView(
+                        pagination: pagination,
+                        onPrevious: onPrevious,
+                        onNext: onNext,
+                        onJumpPage: onJumpPage,
+                        onSeek: onSeek
+                    )
+                    .background(.ultraThinMaterial)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: showFloating)
+    }
+
+    @ViewBuilder
+    private func trackedContent(_ content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y
+            } action: { oldY, newY in
+                let delta = newY - oldY
+                if delta > 8 && newY > 12 {
+                    if isFloatingAllowed {
+                        isFloatingAllowed = false
+                    }
+                } else if delta < -8 {
+                    if !isFloatingAllowed {
+                        isFloatingAllowed = true
+                    }
+                }
+                lastScrollY = newY
+            }
+        } else {
+            content.simultaneousGesture(
+                DragGesture(minimumDistance: 10)
+                    .onChanged { value in
+                        if value.translation.height < -14 {
+                            if isFloatingAllowed {
+                                isFloatingAllowed = false
+                            }
+                        } else if value.translation.height > 14 {
+                            if !isFloatingAllowed {
+                                isFloatingAllowed = true
+                            }
+                        }
+                    }
+            )
+        }
+    }
+}
+
+extension View {
+    func smartFloatingPagination(
+        pagination: PaginationCursorState,
+        isInlineBarVisible: Bool,
+        onPrevious: @escaping () -> Void,
+        onNext: @escaping () -> Void,
+        onJumpPage: ((Int) -> Void)? = nil,
+        onSeek: (() -> Void)? = nil
+    ) -> some View {
+        modifier(
+            SmartFloatingPaginationModifier(
+                pagination: pagination,
+                isInlineBarVisible: isInlineBarVisible,
+                onPrevious: onPrevious,
+                onNext: onNext,
+                onJumpPage: onJumpPage,
+                onSeek: onSeek
+            )
+        )
     }
 }
 

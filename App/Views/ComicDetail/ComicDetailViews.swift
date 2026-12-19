@@ -496,42 +496,51 @@ public struct ComicDetailView: View {
                 sectionHeading("信息")
 
                 ForEach(groups) { group in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(group.label)
-                            .font(.caption.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(container.translateGroupLabel(group.label, fieldId: group.id))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
 
                         if group.type == "rating", let rating = group.items.compactMap(\.rating).first {
                             ComicRatingStars(rating: rating)
                         } else {
-                            JustifiedFlowLayout(spacing: 6, justifyRows: false) {
+                            JustifiedFlowLayout(spacing: 8, runSpacing: 8, justifyRows: false) {
                                 ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
-                                    if let text = item.text, !text.isEmpty {
-                                        let canSearch = group.action == "search" && (item.query != nil || !text.isEmpty)
+                                    let displayText = container.displayLabel(for: item)
+                                    if !displayText.isEmpty {
+                                        let canSearch = group.action == "search" && (item.query != nil || !displayText.isEmpty)
                                         if canSearch {
                                             Button {
-                                                tagSearchTarget = item.query ?? text
+                                                tagSearchTarget = item.query ?? item.text ?? displayText
                                             } label: {
-                                                Text(text)
-                                                    .font(.caption)
+                                                Text(displayText)
+                                                    .font(.subheadline)
                                                     .lineLimit(1)
-                                                    .padding(.horizontal, 10)
-                                                    .padding(.vertical, 5)
+                                                    .padding(.horizontal, 13)
+                                                    .padding(.vertical, 7)
                                                     .background(
-                                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                             .fill(TintShapeStyle.tint.opacity(0.14))
                                                     )
                                                     .foregroundStyle(.tint)
                                             }
                                             .buttonStyle(.plain)
+                                            .contextMenu {
+                                                Button {
+                                                    copyToPasteboard(item.text ?? displayText)
+                                                    toastMessage = "已复制"
+                                                } label: {
+                                                    Label("复制原标签", systemImage: "doc.on.doc")
+                                                }
+                                            }
                                         } else {
-                                            Text(text)
-                                                .font(.caption)
+                                            Text(displayText)
+                                                .font(.subheadline)
                                                 .lineLimit(1)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 5)
+                                                .padding(.horizontal, 13)
+                                                .padding(.vertical, 7)
                                                 .background(
-                                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                         .fill(Color(.secondarySystemFill))
                                                 )
                                                 .foregroundStyle(.primary)
@@ -545,11 +554,11 @@ public struct ComicDetailView: View {
 
                 if let statusText, !statusText.isEmpty {
                     Text(statusText)
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(Color(.secondarySystemFill))
                         )
                         .foregroundStyle(.primary)
@@ -885,35 +894,51 @@ private struct ThumbnailTileView: View {
     let comic: ComicSummary
     let target: ComicThumbnailTarget
 
-    @State private var imageData: Data?
+    @State private var image: UIImage?
+    @State private var loadedKey: String?
+    @State private var isLoading = false
+
+    private var cacheKey: String {
+        "thumb::\(comic.identity.key)::\(target.id)::\(target.image["url"]?.stringValue ?? "")"
+    }
 
     var body: some View {
+        let resolvedImage = (loadedKey == cacheKey ? image : nil) ?? CoverMemoryCache.shared.image(forKey: cacheKey)
+
         ZStack {
             Color(.tertiarySystemFill)
-            if let imageData, let uiImage = UIImage(data: imageData) {
-                Image(uiImage: uiImage)
+            if let resolvedImage {
+                Image(uiImage: resolvedImage)
                     .resizable()
                     .scaledToFill()
-            } else {
+            } else if isLoading {
                 ProgressView()
+                    .controlSize(.small)
+            } else {
+                Image(systemName: "photo")
+                    .font(.title3)
+                    .foregroundStyle(.tertiary)
             }
         }
-        .task {
-            if let urlString = target.image["url"]?.stringValue,
-                let url = URL(string: urlString),
-                let transport = await container.comicRepository.httpTransport
-            {
-                let response = try? await transport.send(
-                    HTTPRequestOptions(
-                        url: url,
-                        method: "GET",
-                        maxResponseBytes: HTTPRequestOptions.maxBinaryResponseBytes
-                    )
-                )
-                if let response, (200...299).contains(response.statusCode) {
-                    imageData = response.body
-                }
-            }
+        .task(id: cacheKey) {
+            await loadThumbnail(for: cacheKey)
+        }
+    }
+
+    private func loadThumbnail(for key: String) async {
+        if let cached = CoverMemoryCache.shared.image(forKey: key) {
+            image = cached
+            loadedKey = key
+            return
+        }
+        isLoading = true
+        defer { isLoading = false }
+        if let data = try? await container.comicRepository.thumbnailImage(for: comic, target: target),
+            let decoded = await decodeCoverThumbnail(data: data, maxPixelSize: 640)
+        {
+            CoverMemoryCache.shared.store(decoded, forKey: key)
+            image = decoded
+            loadedKey = key
         }
     }
 }

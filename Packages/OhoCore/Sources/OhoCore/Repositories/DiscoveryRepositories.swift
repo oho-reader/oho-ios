@@ -367,7 +367,8 @@ public actor SearchRepository {
                     name: source.manifest.name,
                     revision: source.manifest.version,
                     filters: instance.descriptor.searchFilters,
-                    pagination: instance.descriptor.pagination
+                    pagination: instance.descriptor.pagination,
+                    tagSystem: instance.descriptor.tagSystem?.stringValue
                 )
             )
         }
@@ -385,11 +386,17 @@ public actor SearchRepository {
             )
             return try await instance.formatTagQuery(tag: tag)
         }
-        return "\(namespace):\"\(name)\""
+        let needsQuotes = name.unicodeScalars.contains { scalar in
+            CharacterSet.whitespacesAndNewlines.contains(scalar) || scalar == "\"" || scalar == "\\"
+        }
+        if needsQuotes, let encoded = try? JSONValue.string(name).encodeString() {
+            return "\(namespace):\(encoded)"
+        }
+        return "\(namespace):\(name)"
     }
 
-    public func tagSuggestions(query: String) async -> [TagSuggestion] {
-        await tagTranslationRepository.suggestions(for: query)
+    public func tagSuggestions(query: String, limit: Int = 200) async -> [TagSuggestion] {
+        await tagTranslationRepository.suggestions(for: query, limit: limit)
     }
 
     public func getPage(

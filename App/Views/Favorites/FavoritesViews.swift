@@ -42,6 +42,7 @@ struct FavoritesView: View {
     @State private var statusToastTask: Task<Void, Never>?
     @State private var errorMessage: String?
     @State private var isLoading = false
+    @State private var isInlineNetworkPaginationVisible = false
 
     @State private var localVM: FavoritesViewModel?
 
@@ -85,15 +86,6 @@ struct FavoritesView: View {
 
             contentList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if case .network = mode {
-                ComicPaginationBarView(
-                    pagination: networkPagination,
-                    onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
-                    onNext: { Task { await loadNetworkPage(direction: .next) } },
-                    onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
-                )
-            }
 
             if isSelecting {
                 MultiSelectToolbar(
@@ -356,10 +348,33 @@ struct FavoritesView: View {
                     description: Text("当前网络收藏夹为空")
                 )
             } else {
-                List(filtered, id: \.key) { item in
-                    networkRow(item: item)
+                List {
+                    ForEach(filtered, id: \.key) { item in
+                        networkRow(item: item)
+                    }
+
+                    if networkPagination.shouldShowPaginationBar {
+                        ComicPaginationBarView(
+                            pagination: networkPagination,
+                            onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
+                            onNext: { Task { await loadNetworkPage(direction: .next) } },
+                            onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
+                        )
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear { isInlineNetworkPaginationVisible = true }
+                        .onDisappear { isInlineNetworkPaginationVisible = false }
+                    }
                 }
                 .listStyle(.plain)
+                .smartFloatingPagination(
+                    pagination: networkPagination,
+                    isInlineBarVisible: isInlineNetworkPaginationVisible,
+                    onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
+                    onNext: { Task { await loadNetworkPage(direction: .next) } },
+                    onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
+                )
             }
         }
     }
@@ -370,6 +385,7 @@ struct FavoritesView: View {
         let addedDateText = Self.formatAddedDate(item.addedAt)
         let row = ComicRowView(
             comic: summary,
+            scene: .library,
             footer: addedDateText,
             sourceBadge: sourceNames[summary.sourceId] ?? summary.sourceId,
             isFavorited: true,
@@ -386,7 +402,7 @@ struct FavoritesView: View {
             }
             .buttonStyle(.plain)
         } else {
-            NavigationLink(value: OhoRoute.comicDetail(summary)) { row }
+            ChevronlessNavigationRow(value: OhoRoute.comicDetail(summary)) { row }
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
                         Task {
@@ -419,6 +435,7 @@ struct FavoritesView: View {
     private func networkRow(item: NetworkFavoriteComic) -> some View {
         let row = ComicRowView(
             comic: item.summary,
+            scene: .source,
             sourceBadge: sourceNames[item.summary.sourceId] ?? item.summary.sourceId,
             isFavorited: true,
             isSelecting: isSelecting,
@@ -433,7 +450,7 @@ struct FavoritesView: View {
             }
             .buttonStyle(.plain)
         } else {
-            NavigationLink(value: OhoRoute.comicDetail(item.summary)) { row }
+            ChevronlessNavigationRow(value: OhoRoute.comicDetail(item.summary)) { row }
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
                         Task { await removeNetworkItems([item]) }

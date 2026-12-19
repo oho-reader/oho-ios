@@ -538,22 +538,51 @@ public actor SourceRepository {
 
     public func settings(sourceId: String) async throws -> [String: JSONValue] {
         try await initialize()
-        return try await registry.loadSettings(sourceId: sourceId)
+        var values = try await registry.loadSettings(sourceId: sourceId)
+        let declarations = (try? await settingDeclarations(sourceId: sourceId)) ?? []
+        for decl in declarations {
+            guard let key = decl["key"]?.stringValue,
+                values[key] == nil || values[key]?.isNull == true,
+                let defaultValue = decl["default"],
+                !defaultValue.isNull
+            else {
+                continue
+            }
+            values[key] = defaultValue
+        }
+        return values
     }
 
     public func settingDeclarations(sourceId: String) async throws -> [[String: JSONValue]] {
         try await initialize()
-        if let instance = instances[sourceId] {
-            return instance.descriptor.settings.compactMap(\.objectValue)
+        let instance: SourceInstance
+        if let existing = instances[sourceId] {
+            instance = existing
+        } else {
+            guard let record = try await registry.findSource(id: sourceId), record.enabled else {
+                return []
+            }
+            instance = try await load(sourceId: sourceId)
         }
-        guard let record = try await registry.findSource(id: sourceId) else {
-            return []
+        if await instance.supports(.getSettings) {
+            let live = try await instance.getSettings().compactMap(\.objectValue)
+            if !live.isEmpty {
+                return live
+            }
         }
-        guard record.enabled else {
-            return []
-        }
-        let instance = try await load(sourceId: sourceId)
         return instance.descriptor.settings.compactMap(\.objectValue)
+    }
+
+    private func defaultSettingValue(sourceId: String, key: String) -> JSONValue? {
+        guard let declarations = instances[sourceId]?.descriptor.settings else { return nil }
+        for raw in declarations {
+            guard let obj = raw.objectValue, obj["key"]?.stringValue == key else { continue }
+            if let def = obj["default"], !def.isNull {
+                return def
+            }
+            return nil
+        }
+        return nil
     }
 
     public func setSetting(sourceId: String, key: String, value: JSONValue?) async throws {
@@ -744,9 +773,12 @@ public actor SourceRepository {
             imageService: imageService,
             webViewService: webViewService,
             log: logRef,
-            settingsReader: { key in
+            settingsReader: { [weak self] key in
                 let all = try await registryRef.loadSettings(sourceId: sourceId)
-                return all[key]
+                if let saved = all[key], !saved.isNull {
+                    return saved
+                }
+                return await self?.defaultSettingValue(sourceId: sourceId, key: key)
             },
             logHandler: { message, fields in
                 let stringFields = fields.mapValues { value -> String in

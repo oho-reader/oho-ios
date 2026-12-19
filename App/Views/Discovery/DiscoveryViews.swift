@@ -24,6 +24,7 @@ public struct ExploreView: View {
 
     @State private var showFilterSheet = false
     @State private var showSeekSheet = false
+    @State private var isInlinePaginationVisible = false
     @State private var selectedCategoryEntry: CategoryEntry?
     @State private var selectedComic: ComicSummary?
 
@@ -248,60 +249,70 @@ public struct ExploreView: View {
     }
 
     private var listModeView: some View {
-        VStack(spacing: 0) {
-            List {
-                if pagination.isLoading && items.isEmpty {
-                    HStack {
-                        Spacer()
-                        ProgressView("加载中...")
-                        Spacer()
+        List {
+            if pagination.isLoading && items.isEmpty {
+                HStack {
+                    Spacer()
+                    ProgressView("加载中...")
+                    Spacer()
+                }
+                .listRowSeparator(.hidden)
+            } else if let errorMessage, items.isEmpty {
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("重试") {
+                        Task { await loadSelected(forceRefresh: true) }
                     }
-                    .listRowSeparator(.hidden)
-                } else if let errorMessage, items.isEmpty {
-                    ContentUnavailableView {
-                        Label("加载失败", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(errorMessage)
-                    } actions: {
-                        Button("重试") {
-                            Task { await loadSelected(forceRefresh: true) }
-                        }
-                        .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent)
+                }
+                .listRowSeparator(.hidden)
+            } else if items.isEmpty {
+                ContentUnavailableView(
+                    "暂无漫画",
+                    systemImage: "books.vertical"
+                )
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(items, id: \.identity.key) { comic in
+                    Button {
+                        selectedComic = comic
+                    } label: {
+                        ComicRowView(comic: comic)
                     }
-                    .listRowSeparator(.hidden)
-                } else if items.isEmpty {
-                    ContentUnavailableView(
-                        "暂无漫画",
-                        systemImage: "books.vertical"
+                    .buttonStyle(.plain)
+                }
+
+                if pagination.shouldShowPaginationBar {
+                    ComicPaginationBarView(
+                        state: pagination,
+                        onPrevious: { Task { await previousPage() } },
+                        onNext: { Task { await nextPage() } },
+                        onJumpToPage: { page in Task { await jumpToPage(page) } },
+                        onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
                     )
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowSeparator(.hidden)
-                } else {
-                    ForEach(items, id: \.identity.key) { comic in
-                        Button {
-                            selectedComic = comic
-                        } label: {
-                            ComicRowView(comic: comic, sourceBadge: selectedEntry?.manifest.name)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    .listRowBackground(Color.clear)
+                    .onAppear { isInlinePaginationVisible = true }
+                    .onDisappear { isInlinePaginationVisible = false }
                 }
             }
-            .listStyle(.plain)
-            .refreshable {
-                await loadSelected(forceRefresh: true)
-            }
-
-            if !items.isEmpty || pagination.page > 1 || pagination.hasMore {
-                Divider()
-                ComicPaginationBarView(
-                    state: pagination,
-                    onPrevious: { Task { await previousPage() } },
-                    onNext: { Task { await nextPage() } },
-                    onJumpToPage: { page in Task { await jumpToPage(page) } },
-                    onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
-                )
-            }
         }
+        .listStyle(.plain)
+        .refreshable {
+            await loadSelected(forceRefresh: true)
+        }
+        .smartFloatingPagination(
+            pagination: pagination,
+            isInlineBarVisible: isInlinePaginationVisible,
+            onPrevious: { Task { await previousPage() } },
+            onNext: { Task { await nextPage() } },
+            onJumpPage: { page in Task { await jumpToPage(page) } },
+            onSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
+        )
     }
 
     private func bootstrap() async {
@@ -596,6 +607,7 @@ public struct CategoryListView: View {
 
     @State private var showFilterSheet = false
     @State private var showSeekSheet = false
+    @State private var isInlinePaginationVisible = false
     @State private var selectedComic: ComicSummary?
     @State private var openSearchQuery: String?
 
@@ -604,60 +616,70 @@ public struct CategoryListView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            List {
-                if pagination.isLoading && items.isEmpty {
-                    HStack {
-                        Spacer()
-                        ProgressView("加载中...")
-                        Spacer()
+        List {
+            if pagination.isLoading && items.isEmpty {
+                HStack {
+                    Spacer()
+                    ProgressView("加载中...")
+                    Spacer()
+                }
+                .listRowSeparator(.hidden)
+            } else if let errorMessage, items.isEmpty {
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("重试") {
+                        Task { await refresh() }
                     }
-                    .listRowSeparator(.hidden)
-                } else if let errorMessage, items.isEmpty {
-                    ContentUnavailableView {
-                        Label("加载失败", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(errorMessage)
-                    } actions: {
-                        Button("重试") {
-                            Task { await refresh() }
-                        }
-                        .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent)
+                }
+                .listRowSeparator(.hidden)
+            } else if items.isEmpty {
+                ContentUnavailableView(
+                    "暂无漫画",
+                    systemImage: "books.vertical"
+                )
+                .listRowSeparator(.hidden)
+            } else {
+                ForEach(items, id: \.identity.key) { comic in
+                    Button {
+                        selectedComic = comic
+                    } label: {
+                        ComicRowView(comic: comic)
                     }
-                    .listRowSeparator(.hidden)
-                } else if items.isEmpty {
-                    ContentUnavailableView(
-                        "暂无漫画",
-                        systemImage: "books.vertical"
+                    .buttonStyle(.plain)
+                }
+
+                if pagination.shouldShowPaginationBar {
+                    ComicPaginationBarView(
+                        state: pagination,
+                        onPrevious: { Task { await previousPage() } },
+                        onNext: { Task { await nextPage() } },
+                        onJumpToPage: { page in Task { await jumpToPage(page) } },
+                        onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
                     )
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowSeparator(.hidden)
-                } else {
-                    ForEach(items, id: \.identity.key) { comic in
-                        Button {
-                            selectedComic = comic
-                        } label: {
-                            ComicRowView(comic: comic, sourceBadge: entry.source.name)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    .listRowBackground(Color.clear)
+                    .onAppear { isInlinePaginationVisible = true }
+                    .onDisappear { isInlinePaginationVisible = false }
                 }
             }
-            .listStyle(.plain)
-            .refreshable {
-                await refresh()
-            }
-
-            if !items.isEmpty || pagination.page > 1 || pagination.hasMore {
-                Divider()
-                ComicPaginationBarView(
-                    state: pagination,
-                    onPrevious: { Task { await previousPage() } },
-                    onNext: { Task { await nextPage() } },
-                    onJumpToPage: { page in Task { await jumpToPage(page) } },
-                    onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
-                )
-            }
         }
+        .listStyle(.plain)
+        .refreshable {
+            await refresh()
+        }
+        .smartFloatingPagination(
+            pagination: pagination,
+            isInlineBarVisible: isInlinePaginationVisible,
+            onPrevious: { Task { await previousPage() } },
+            onNext: { Task { await nextPage() } },
+            onJumpPage: { page in Task { await jumpToPage(page) } },
+            onSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
+        )
         .navigationTitle(entry.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -786,6 +808,9 @@ public struct SearchView: View {
     @State private var history: [String] = []
     @State private var suggestions: [TagSuggestion] = []
     @State private var inputSuggestions: [ComicInputSuggestion] = []
+    @State private var suggestionTask: Task<Void, Never>?
+    @State private var resolveInputTask: Task<Void, Never>?
+    @State private var isInsertingSuggestion = false
     @State private var showClearHistoryConfirm = false
 
     @State private var submittedSearch: SearchNavigationTarget?
@@ -909,24 +934,27 @@ public struct SearchView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("标签补全")
                 .font(.headline)
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(Array(suggestions.enumerated()), id: \.offset) { index, suggestion in
                     HStack(spacing: 8) {
                         Button {
                             applySuggestion(suggestion, exclude: false)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(suggestion.translation.isEmpty ? suggestion.name : suggestion.translation)
+                                Text("\(suggestion.namespace):\(suggestion.name)")
                                     .font(.subheadline)
                                     .foregroundStyle(.primary)
-                                Text("\(suggestion.namespace):\(suggestion.name)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                if !suggestion.translation.isEmpty && suggestion.translation != suggestion.name {
+                                    Text(suggestion.translation)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(isInsertingSuggestion)
 
                         Button {
                             applySuggestion(suggestion, exclude: true)
@@ -939,6 +967,7 @@ public struct SearchView: View {
                                 .foregroundStyle(.primary)
                         }
                         .buttonStyle(.plain)
+                        .disabled(isInsertingSuggestion)
                     }
                     .padding(.vertical, 8)
                     if index < suggestions.count - 1 {
@@ -953,18 +982,15 @@ public struct SearchView: View {
         JustifiedFlowLayout(spacing: 8) {
             ForEach(sources, id: \.id) { source in
                 let isSelected = source.id == selectedSourceId
-                Button {
-                    Task {
-                        guard let vm = viewModel else { return }
-                        await vm.selectSource(source.id)
-                        selectedSourceId = await vm.selectedSourceId
-                        filterValues = await vm.filterValues
-                        if !query.isEmpty {
-                            _ = await vm.resolveInput(query)
-                            inputSuggestions = await vm.inputSuggestions
+                    Button {
+                        Task {
+                            guard let vm = viewModel else { return }
+                            await vm.selectSource(source.id)
+                            selectedSourceId = await vm.selectedSourceId
+                            filterValues = await vm.filterValues
+                            scheduleSuggestions(for: query)
                         }
-                    }
-                } label: {
+                    } label: {
                     Text(source.name)
                         .font(.subheadline.weight(isSelected ? .semibold : .regular))
                         .lineLimit(1)
@@ -1122,9 +1148,7 @@ public struct SearchView: View {
                         submitSearch(query)
                     }
                     .onChange(of: query) { _, newValue in
-                        Task {
-                            await onQueryChanged(newValue)
-                        }
+                        scheduleSuggestions(for: newValue)
                     }
                 if !query.isEmpty {
                     Button {
@@ -1170,27 +1194,58 @@ public struct SearchView: View {
         history = await vm.history
     }
 
-    private func onQueryChanged(_ value: String) async {
-        guard let vm = viewModel else { return }
-        await vm.updateSuggestions(for: value)
-        suggestions = await vm.suggestions
+    private func scheduleSuggestions(for value: String) {
+        suggestionTask?.cancel()
+        resolveInputTask?.cancel()
+
+        let supportsEhTag = selectedSource?.tagSystem == "ehtag"
+        if supportsEhTag && !value.isEmpty {
+            suggestionTask = Task {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard !Task.isCancelled, let vm = viewModel else { return }
+                await vm.updateSuggestions(for: value, limit: 60)
+                guard !Task.isCancelled else { return }
+                suggestions = await vm.suggestions
+            }
+        } else {
+            suggestions = []
+        }
+
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             inputSuggestions = []
         } else {
-            inputSuggestions = await vm.resolveInput(trimmed)
+            resolveInputTask = Task {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled, let vm = viewModel else { return }
+                let resolved = await vm.resolveInput(trimmed)
+                guard !Task.isCancelled else { return }
+                inputSuggestions = resolved
+            }
         }
     }
 
     private func applySuggestion(_ suggestion: TagSuggestion, exclude: Bool) {
-        let prefix = exclude ? "-" : ""
-        let token = "\(prefix)\(suggestion.namespace):\"\(suggestion.name)$\" "
-        let chars = Array(query)
-        let start = max(0, min(suggestion.start, chars.count))
-        let end = max(start, min(suggestion.end, chars.count))
-        let leading = String(chars[..<start])
-        let trailing = String(chars[end...])
-        query = leading + token + trailing
+        guard !isInsertingSuggestion, let vm = viewModel else { return }
+        let beforeQuery = query
+        let activeSourceId = selectedSourceId
+        isInsertingSuggestion = true
+        Task {
+            defer { isInsertingSuggestion = false }
+            guard let formatted = try? await vm.formatTagQuery(for: suggestion, exclude: exclude) else {
+                return
+            }
+            guard query == beforeQuery, selectedSourceId == activeSourceId else { return }
+            let chars = Array(beforeQuery)
+            let start = max(0, min(suggestion.start, chars.count))
+            let end = max(start, min(suggestion.end, chars.count))
+            let leading = String(chars[..<start])
+            let trailing = String(chars[end...])
+            let trailingStartsWithSpace = trailing.first?.isWhitespace == true
+            let replacement = formatted + (trailingStartsWithSpace ? "" : " ")
+            query = leading + replacement + trailing
+            suggestions = []
+        }
     }
 
     private func submitSearch(_ raw: String) {
@@ -1240,6 +1295,7 @@ public struct SearchResultsView: View {
 
     @State private var showConditionsSheet = false
     @State private var showSeekSheet = false
+    @State private var isInlinePaginationVisible = false
     @State private var selectedComic: ComicSummary?
 
     public init(initialQuery: String, initialSourceId: String? = nil) {
@@ -1324,23 +1380,35 @@ public struct SearchResultsView: View {
                         }
                         .buttonStyle(.plain)
                     }
+
+                    if pagination.shouldShowPaginationBar {
+                        ComicPaginationBarView(
+                            state: pagination,
+                            onPrevious: { Task { await previousPage() } },
+                            onNext: { Task { await nextPage() } },
+                            onJumpToPage: { page in Task { await jumpToPage(page) } },
+                            onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
+                        )
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear { isInlinePaginationVisible = true }
+                        .onDisappear { isInlinePaginationVisible = false }
+                    }
                 }
             }
             .listStyle(.plain)
             .refreshable {
                 await runSearch()
             }
-
-            if !results.isEmpty || pagination.page > 1 || pagination.hasMore {
-                Divider()
-                ComicPaginationBarView(
-                    state: pagination,
-                    onPrevious: { Task { await previousPage() } },
-                    onNext: { Task { await nextPage() } },
-                    onJumpToPage: { page in Task { await jumpToPage(page) } },
-                    onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
-                )
-            }
+            .smartFloatingPagination(
+                pagination: pagination,
+                isInlineBarVisible: isInlinePaginationVisible,
+                onPrevious: { Task { await previousPage() } },
+                onNext: { Task { await nextPage() } },
+                onJumpPage: { page in Task { await jumpToPage(page) } },
+                onSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
+            )
         }
         .navigationTitle("搜索结果")
         .navigationBarTitleDisplayMode(.inline)

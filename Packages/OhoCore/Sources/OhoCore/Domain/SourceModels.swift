@@ -205,19 +205,22 @@ public struct SearchSource: Sendable, Codable, Equatable, Hashable {
     public let revision: String
     public let filters: [SearchFilter]
     public let pagination: String
+    public let tagSystem: String?
 
     public init(
         id: String,
         name: String,
         revision: String,
         filters: [SearchFilter] = [],
-        pagination: String = "page"
+        pagination: String = "page",
+        tagSystem: String? = nil
     ) {
         self.id = id
         self.name = name
         self.revision = revision
         self.filters = filters
         self.pagination = pagination
+        self.tagSystem = tagSystem
     }
 }
 
