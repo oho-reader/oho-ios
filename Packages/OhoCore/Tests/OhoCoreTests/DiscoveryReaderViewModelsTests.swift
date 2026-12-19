@@ -1,0 +1,818 @@
+import Foundation
+import Testing
+@testable import OhoCore
+
+// MARK: - Test Helpers
+
+private func makeTempDir(_ prefix: String) throws -> URL {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("oho-vm-\(prefix)-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+private func makeScriptData(id: String, name: String, version: String = "1.0.0") -> Data {
+    let script = """
+    /* @oho-source
+    {
+      "id": "\(id)",
+      "name": "\(name)",
+      "version": "\(version)",
+      "apiVersion": 1
+    }
+    */
+    """
+    return Data(script.utf8)
+}
+
+private final class StubHTTPTransport: HTTPTransport, @unchecked Sendable {
+    private let handler: @Sendable (HTTPRequestOptions) async throws -> HTTPResponseData
+
+    init(_ handler: @escaping @Sendable (HTTPRequestOptions) async throws -> HTTPResponseData) {
+        self.handler = handler
+    }
+
+    func send(_ request: HTTPRequestOptions) async throws -> HTTPResponseData {
+        try await handler(request)
+    }
+}
+
+private actor ScriptedJSRuntime: JSRuntime {
+    typealias InvokeHandler = @Sendable (String, JSONValue) async throws -> JSONValue
+
+    private let descriptor: JSONValue
+    private let invokeHandler: InvokeHandler
+
+    init(descriptor: JSONValue, invokeHandler: @escaping InvokeHandler) {
+        self.descriptor = descriptor
+        self.invokeHandler = invokeHandler
+    }
+
+    func load(script: String, host: @escaping SourceHostHandler) async throws -> JSONValue {
+        descriptor
+    }
+
+    func invoke(method: String, args: SourceHostBridgeValue) async throws -> SourceHostBridgeValue {
+        let payload = args.jsonValue ?? .null
+        let result = try await invokeHandler(method, payload)
+        return .json(result)
+    }
+
+    var isClosed = false
+
+    func close() async {
+        isClosed = true
+    }
+}
+
+private actor ScriptedJSRuntimeFactory: JSRuntimeFactory {
+    private let descriptors: [String: JSONValue]
+    private let handlers: [String: ScriptedJSRuntime.InvokeHandler]
+
+    init(
+        descriptors: [String: JSONValue],
+        handlers: [String: ScriptedJSRuntime.InvokeHandler]
+    ) {
+        self.descriptors = descriptors
+        self.handlers = handlers
+    }
+
+    func start(sourceId: String) async throws -> any JSRuntime {
+        guard let descriptor = descriptors[sourceId],
+              let handler = handlers[sourceId]
+        else {
+            throw SourceException(code: "notFound", message: "No mock runtime for \(sourceId)")
+        }
+        return ScriptedJSRuntime(descriptor: descriptor, invokeHandler: handler)
+    }
+}
+
+private func makeDescriptor(explore: [JSONValue] = []) -> JSONValue {
+    .object([
+        "methods": .array([
+            "getComic", "getChapter", "resolveImage",
+            "getHome", "getList", "getCategories", "search",
+            "getFavoriteFolders", "getFavoriteComics", "getFavoriteStates",
+            "setFavorite", "createFavoriteFolder", "renameFavoriteFolder",
+            "deleteFavoriteFolder", "addFavorite", "removeFavorite",
+            "removeFavoriteRecords", "setLike", "getComments",
+            "getCommentReplies", "getThumbnails", "getRecommendations",
+            "resolveInput",
+        ].map { .string($0) }),
+        "readingMode": .string("chapters"),
+        "pagination": .string("page"),
+        "explore": .array(explore),
+    ])
+}
+
+private func comicJSON(id: String, title: String, tags: [String] = []) -> JSONValue {
+    var fields: [String: JSONValue] = [:]
+    if !tags.isEmpty {
+        fields["tags"] = .object([
+            "state": .string("value"),
+            "items": .array(tags.map { .object(["text": .string($0)]) }),
+        ])
+    }
+    return .object([
+        "id": .string(id),
+        "title": .string(title),
+        "fields": .object(fields),
+    ])
+}
+
+private func makeTagDictionaryJSON() -> Data {
+    let json = """
+    {
+      "head": { "sha": "abc" },
+      "version": 7,
+      "data": [
+        {
+          "namespace": "female",
+          "frontMatters": { "name": "女性" },
+          "data": {
+            "schoolgirl": { "name": "女高中生" },
+            "nurse": { "name": "护士" }
+          }
+        }
+      ]
+    }
+    """
+    return Data(json.utf8)
+}
+
+@Suite("Discovery and Reader ViewModels")
+struct DiscoveryReaderViewModelsTests {
+    // MARK: - Explore, Category, CategoryList, Search
+
+    @Test("ExploreViewModel loads home, entries, pages, filters, and paginates")
+    func exploreViewModelWorkflow() async throws {
+        let root = try makeTempDir("explore")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let exploreEntries: [JSONValue] = [
+            .object(["id": .string("home"), "title": .string("Home")]),
+            .object([
+                "id": .string("latest"),
+                "title": .string("Latest"),
+                "target": .object(["kind": .string("latest")]),
+            ]),
+        ]
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeDescriptor(explore: exploreEntries)],
+            handlers: [
+                "alpha": { method, args in
+                    switch method {
+                    case "getHome":
+                        return .object([
+                            "sections": .array([
+                                .object([
+                                    "id": .string("hot"),
+                                    "title": .string("Hot"),
+                                    "comics": .array([comicJSON(id: "h1", title: "Hot One")]),
+                                ]),
+                            ]),
+                        ])
+                    case "getList":
+                        let page = args.objectValue?["page"]?.intValue ?? 1
+                        return .object([
+                            "items": .array([comicJSON(id: "p\(page)", title: "Page \(page) Comic")]),
+                            "totalPages": .int(3),
+                        ])
+                    default:
+                        return .null
+                    }
+                },
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let exploreRepo = ExploreRepository(sourceRepository: sourceRepo, preferences: ExplorePreferences(store: prefs))
+        let vm = ExploreViewModel(exploreRepository: exploreRepo)
+
+        await vm.loadEntries()
+        let loadedEntries = await vm.entries
+        #expect(loadedEntries.count == 2)
+        #expect(await vm.selectedKey == loadedEntries[0].key)
+
+        await vm.loadHome()
+        #expect(await vm.currentSections.first?.title == "Hot")
+
+        await vm.selectTab(loadedEntries[1].key)
+        await vm.loadPage()
+        #expect(await vm.currentItems.first?.id == "p1")
+        #expect(await vm.currentPagination.page == 1)
+        #expect(await vm.currentPagination.hasMore == true)
+
+        await vm.nextPage()
+        #expect(await vm.currentItems.first?.id == "p2")
+        #expect(await vm.currentPagination.page == 2)
+
+        await vm.jumpToPage(3)
+        #expect(await vm.currentItems.first?.id == "p3")
+        #expect(await vm.currentPagination.hasMore == false)
+
+        await vm.previousPage()
+        #expect(await vm.currentItems.first?.id == "p2")
+
+        await vm.setLocalSearchFilterEnabled(false)
+        #expect(await vm.isLocalSearchFilterEnabled == false)
+    }
+
+    @Test("CategoryViewModel and CategoryListViewModel browse categories and paginate")
+    func categoryViewModelsWorkflow() async throws {
+        let root = try makeTempDir("category")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeDescriptor()],
+            handlers: [
+                "alpha": { method, args in
+                    switch method {
+                    case "getCategories":
+                        return .array([
+                            .object([
+                                "title": .string("Genre"),
+                                "items": .array([
+                                    .object([
+                                        "title": .string("Action"),
+                                        "target": .object(["tag": .string("action")]),
+                                    ]),
+                                ]),
+                            ]),
+                        ])
+                    case "getList":
+                        let page = args.objectValue?["page"]?.intValue ?? 1
+                        return .object([
+                            "items": .array([comicJSON(id: "c\(page)", title: "Action \(page)")]),
+                            "totalPages": .int(2),
+                        ])
+                    default:
+                        return .null
+                    }
+                },
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let catRepo = CategoryRepository(sourceRepository: sourceRepo, preferences: CategoryPreferences(store: prefs))
+        let catVM = CategoryViewModel(categoryRepository: catRepo)
+        await catVM.loadSources()
+        #expect(await catVM.selectedSourceId == "alpha")
+
+        await catVM.loadCategories()
+        let groups = await catVM.currentGroups
+        #expect(groups.count == 1)
+        let entry = try #require(groups.first?.items.first)
+
+        let listVM = CategoryListViewModel(entry: entry, categoryRepository: catRepo)
+        await listVM.refresh()
+        #expect(await listVM.items.first?.id == "c1")
+        #expect(await listVM.pagination.hasMore == true)
+
+        await listVM.nextPage()
+        #expect(await listVM.items.first?.id == "c2")
+        #expect(await listVM.pagination.page == 2)
+
+        await listVM.applyFilters(["sort": .string("popular")])
+        #expect(await listVM.pagination.page == 1)
+        #expect(await listVM.filterValues["sort"] == .string("popular"))
+    }
+
+    @Test("SearchViewModel handles suggestions, history, direct input, and search pagination")
+    func searchViewModelWorkflow() async throws {
+        let root = try makeTempDir("search")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeDescriptor()],
+            handlers: [
+                "alpha": { method, args in
+                    switch method {
+                    case "search":
+                        let page = args.objectValue?["page"]?.intValue ?? 1
+                        return .object([
+                            "items": .array([comicJSON(id: "s\(page)", title: "Found \(page)")]),
+                            "totalPages": .int(2),
+                        ])
+                    case "resolveInput":
+                        return comicJSON(id: "999", title: "Direct Match")
+                    default:
+                        return .null
+                    }
+                },
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let dictURL = root.appendingPathComponent("db.text.json")
+        try makeTagDictionaryJSON().write(to: dictURL)
+        let tagRepo = TagTranslationRepository(preferencesStore: prefs, cacheFileURL: dictURL)
+        try await tagRepo.setEnabled(true)
+        await tagRepo.restore()
+
+        let searchRepo = SearchRepository(
+            sourceRepository: sourceRepo,
+            preferences: SearchPreferences(store: prefs),
+            filterPreferences: SearchFilterPreferences(store: prefs),
+            tagTranslationRepository: tagRepo
+        )
+        let comicRepo = ComicRepository(sourceRepository: sourceRepo)
+        let vm = SearchViewModel(searchRepository: searchRepo, comicRepository: comicRepo)
+
+        await vm.loadSources()
+        #expect(await vm.selectedSourceId == "alpha")
+
+        await vm.updateSuggestions(for: "school")
+        #expect(await vm.suggestions.contains { $0.name == "schoolgirl" })
+
+        let resolved = await vm.resolveInput("https://example.com/999")
+        #expect(resolved.first?.comic.id == "999")
+
+        await vm.search("schoolgirl")
+        #expect(await vm.results.first?.id == "s1")
+        #expect(await vm.history == ["schoolgirl"])
+
+        await vm.nextPage()
+        #expect(await vm.results.first?.id == "s2")
+        #expect(await vm.pagination.page == 2)
+
+        await vm.removeHistory("schoolgirl")
+        #expect(await vm.history.isEmpty)
+
+        await vm.search("nurse")
+        await vm.clearHistory()
+        #expect(await vm.history.isEmpty)
+    }
+
+    // MARK: - NetworkFavorites & FavoriteSelection
+
+    @Test("NetworkFavoritesViewModel and FavoriteSelectionViewModel manage remote and local folders")
+    func networkFavoritesAndSelectionWorkflow() async throws {
+        let root = try makeTempDir("netfav")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeDescriptor()],
+            handlers: [
+                "alpha": { method, args in
+                    switch method {
+                    case "getFavoriteFolders":
+                        return .array([
+                            .object(["id": .string("f1"), "name": .string("Remote One")]),
+                        ])
+                    case "createFavoriteFolder":
+                        let name = args.objectValue?["name"]?.stringValue ?? "New"
+                        return .object(["id": .string("f2"), "name": .string(name)])
+                    case "renameFavoriteFolder", "deleteFavoriteFolder", "addFavorite",
+                         "removeFavorite", "removeFavoriteRecords":
+                        return .object(["ok": .bool(true)])
+                    case "getFavoriteComics":
+                        return .object([
+                            "items": .array([
+                                .object([
+                                    "id": .string("c1"),
+                                    "title": .string("Fav Comic 1"),
+                                    "favoriteId": .string("fav-1"),
+                                ]),
+                                .object([
+                                    "id": .string("c2"),
+                                    "title": .string("Fav Comic 2"),
+                                    "favoriteId": .string("fav-2"),
+                                ]),
+                            ]),
+                            "totalPages": .int(1),
+                        ])
+                    case "getFavoriteStates":
+                        return .array([
+                            .object([
+                                "comicId": .string("c1"),
+                                "isFavorited": .bool(true),
+                                "folderIds": .array([.string("f1")]),
+                            ]),
+                        ])
+                    case "setFavorite":
+                        return .object([
+                            "comicId": .string("c1"),
+                            "isFavorited": args.objectValue?["isFavorited"] ?? .bool(true),
+                            "folderIds": args.objectValue?["folderIds"] ?? .array([]),
+                        ])
+                    default:
+                        return .null
+                    }
+                },
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let sourceFavRepo = SourceFavoritesRepository(sourceRepository: sourceRepo)
+        let localFavRepo = FavoritesRepository(store: db.favorites)
+        let vm = NetworkFavoritesViewModel(
+            sourceRepository: sourceRepo,
+            sourceFavoritesRepository: sourceFavRepo,
+            favoritesRepository: localFavRepo
+        )
+
+        await vm.loadSources()
+        #expect(await vm.selectedSourceId == "alpha")
+
+        await vm.loadFolders()
+        #expect(await vm.folders.first?.name == "Remote One")
+
+        let created = try await vm.createFolder(name: "Remote Two")
+        #expect(created.id == "f2")
+        try await vm.renameFolder(folderId: "f2", name: "Renamed")
+        #expect(await vm.folders.first(where: { $0.id == "f2" })?.name == "Renamed")
+        try await vm.deleteFolder(folderId: "f2")
+        #expect(await vm.folders.count == 1)
+
+        await vm.loadPage()
+        #expect(await vm.items.count == 2)
+
+        await vm.toggleSelection("fav-1")
+        let localListId = try await vm.copySelectionToLocal(newListName: "Copied")
+        let snapshot = try await localFavRepo.load()
+        #expect(snapshot.inList(localListId).count == 1)
+
+        try await vm.removeEntries(favoriteIds: ["fav-2"])
+        #expect(await vm.items.count == 1)
+
+        let comic = ComicSummary(sourceId: "alpha", id: "c1", title: "Fav Comic 1")
+        let selector = FavoriteSelectionViewModel(
+            comic: comic,
+            favoritesRepository: localFavRepo,
+            sourceFavoritesRepository: sourceFavRepo,
+            sourceRepository: sourceRepo
+        )
+        await selector.load()
+        #expect(await selector.supportsNetworkFolders == true)
+        #expect(await selector.selectedLocalListIds == [localListId])
+        #expect(await selector.selectedNetworkFolderIds == ["f1"])
+
+        let newLocal = try await selector.createLocalList(name: "Second")
+        await selector.toggleLocalList(localListId)
+        try await selector.save()
+
+        let updatedSnapshot = try await localFavRepo.load()
+        #expect(updatedSnapshot.inList(localListId).isEmpty)
+        #expect(updatedSnapshot.inList(newLocal.id).count == 1)
+    }
+
+    // MARK: - ComicDetailViewModel
+
+    @Test("ComicDetailViewModel handles chapter order/expand, like, read-later, and following toggles")
+    func comicDetailWorkflow() async throws {
+        let root = try makeTempDir("detail")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let chaptersJSON: [JSONValue] = (1...12).map { index in
+            .object([
+                "id": .string("ch\(index)"),
+                "title": .string("Chapter \(index)"),
+                "order": .double(Double(index)),
+            ])
+        }
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeDescriptor()],
+            handlers: [
+                "alpha": { method, args in
+                    switch method {
+                    case "getComic":
+                        return .object([
+                            "id": .string("c1"),
+                            "title": .string("Epic Manga"),
+                            "isLiked": .bool(false),
+                            "likesCount": .int(5),
+                            "chapters": .array(chaptersJSON),
+                        ])
+                    case "setLike":
+                        let liked = args.objectValue?["isLiked"]?.boolValue ?? false
+                        return .object([
+                            "isLiked": .bool(liked),
+                            "likesCount": .int(liked ? 6 : 5),
+                        ])
+                    default:
+                        return .null
+                    }
+                },
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let comicRepo = ComicRepository(sourceRepository: sourceRepo)
+        let readLaterRepo = ReadLaterRepository(store: db.readLater)
+        let followingRepo = FollowingRepository(store: db.following)
+        let downloadRepo = DownloadRepository(
+            store: db.downloads,
+            fileStore: DownloadFileStore(rootDirectory: root.appendingPathComponent("dl")),
+            coverStore: DownloadCoverStore(rootDirectory: root.appendingPathComponent("dl-cover")),
+            preferences: DownloadPreferences(store: prefs)
+        )
+
+        let vm = ComicDetailViewModel(
+            identity: ComicIdentity("alpha", "c1"),
+            comicRepository: comicRepo,
+            readLaterRepository: readLaterRepo,
+            followingRepository: followingRepo,
+            downloadRepository: downloadRepo
+        )
+
+        await vm.load()
+        #expect(await vm.allChapters.count == 12)
+        #expect(await vm.visibleChapters.count == 10)
+        #expect(await vm.canExpandChapters == true)
+
+        await vm.toggleChaptersExpanded()
+        #expect(await vm.visibleChapters.count == 12)
+
+        await vm.toggleChapterOrder()
+        #expect(await vm.visibleChapters.first?.id == "ch12")
+
+        let like = try await vm.toggleLike()
+        #expect(like.isLiked == true)
+        #expect(like.likesCount == 6)
+
+        #expect(try await vm.toggleReadLater() == true)
+        #expect(try await readLaterRepo.list().count == 1)
+        #expect(try await vm.toggleReadLater() == false)
+        #expect(try await readLaterRepo.list().isEmpty)
+
+        #expect(try await vm.toggleFollowing() == true)
+        #expect(try await followingRepo.list().count == 1)
+        #expect(try await vm.toggleFollowing() == false)
+        #expect(try await followingRepo.list().isEmpty)
+    }
+
+    // MARK: - CommentsViewModel
+
+    @Test("CommentsViewModel filters keywords and toggles filter state")
+    func commentsFilteringWorkflow() async throws {
+        let root = try makeTempDir("comments")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let filterPrefs = CommentFilterPreferences(store: prefs)
+        try await filterPrefs.add("spoiler")
+
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeDescriptor()],
+            handlers: [
+                "alpha": { method, _ in
+                    if method == "getComments" {
+                        return .object([
+                            "items": .array([
+                                .object([
+                                    "id": .string("1"),
+                                    "author": .string("A"),
+                                    "content": .string("Great chapter!"),
+                                ]),
+                                .object([
+                                    "id": .string("2"),
+                                    "author": .string("B"),
+                                    "content": .string("Huge SPOILER alert"),
+                                ]),
+                            ]),
+                            "totalPages": .int(1),
+                        ])
+                    }
+                    return .null
+                },
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let vm = CommentsViewModel(
+            identity: ComicIdentity("alpha", "c1"),
+            comicRepository: ComicRepository(sourceRepository: sourceRepo),
+            filterPreferences: filterPrefs
+        )
+
+        await vm.refresh()
+        #expect(await vm.allComments.count == 2)
+        #expect(await vm.comments.count == 1)
+        #expect(await vm.filteredOutCount == 1)
+
+        await vm.toggleFilterEnabled()
+        #expect(await vm.comments.count == 2)
+        #expect(await vm.filteredOutCount == 0)
+    }
+
+    // MARK: - ChapterDownloadsViewModel
+
+    @Test("ChapterDownloadsViewModel disables downloaded/queued chapters, selects group, and enqueues")
+    func chapterDownloadsWorkflow() async throws {
+        let root = try makeTempDir("chdl")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let downloadRepo = DownloadRepository(
+            store: db.downloads,
+            fileStore: DownloadFileStore(rootDirectory: root.appendingPathComponent("dl")),
+            coverStore: DownloadCoverStore(rootDirectory: root.appendingPathComponent("dl-cover")),
+            preferences: DownloadPreferences(store: prefs),
+            chapterLoader: { _, _ in
+                DownloadLoadedChapter(pages: [.string("p0")]) { _ in Data("IMG".utf8) }
+            }
+        )
+        let comic = ComicSummary(sourceId: "alpha", id: "c1", title: "Series")
+        let chapters = [
+            ChapterInfo(id: "ch1", title: "Ch 1", order: 1, group: "Vol 1", groupId: "v1"),
+            ChapterInfo(id: "ch2", title: "Ch 2", order: 2, group: "Vol 1", groupId: "v1"),
+            ChapterInfo(id: "ch3", title: "Ch 3", order: 3, group: "Vol 1", groupId: "v1"),
+            ChapterInfo(id: "ch4", title: "Ch 4", order: 4, group: "Vol 2", groupId: "v2"),
+        ]
+
+        // ch1 downloaded, ch2 queued
+        _ = try await downloadRepo.enqueue(comic: comic, chapter: chapters[0], pageCount: 1)
+        await downloadRepo.runNextIfPossible()
+        await downloadRepo.waitForActiveTasks()
+        _ = try await downloadRepo.enqueue(comic: comic, chapter: chapters[1], pageCount: 1)
+
+        let dir = try ChapterDirectory(items: chapters)
+        let vm = ChapterDownloadsViewModel(comic: comic, directory: dir, downloadRepository: downloadRepo)
+        await vm.load()
+
+        #expect(await vm.isDisabled("ch1") == true)
+        #expect(await vm.isDisabled("ch2") == true)
+        #expect(await vm.isDisabled("ch3") == false)
+
+        await vm.toggleSelection("ch1")
+        #expect(await vm.selection.isEmpty)
+
+        await vm.selectAllInGroup()
+        #expect(await vm.selection.selected == ["ch3"])
+
+        await vm.invertSelection()
+        #expect(await vm.selection.isEmpty)
+
+        await vm.selectAllInGroup()
+        let result = try await vm.enqueueSelected()
+        #expect(result.added == 1)
+        #expect(await vm.isDisabled("ch3") == true)
+    }
+
+    // MARK: - ReaderViewModel
+
+    @Test("ReaderViewModel opens, reads/preloads pages, switches chapters, toggles image favorite, flushes progress")
+    func readerViewModelWorkflow() async throws {
+        let root = try makeTempDir("reader")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let readerPrefs = ReaderPreferences(store: prefs)
+        try await readerPrefs.setPreloadPages(2)
+
+        let transport = StubHTTPTransport { request in
+            HTTPResponseData(
+                statusCode: 200,
+                url: request.url,
+                headers: [:],
+                body: Data("BYTES-\(request.url.lastPathComponent)".utf8)
+            )
+        }
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeDescriptor()],
+            handlers: [
+                "alpha": { method, args in
+                    switch method {
+                    case "getChapter":
+                        let chId = args.objectValue?["chapterId"]?.stringValue ?? "ch1"
+                        return .object([
+                            "pages": .array([
+                                .string("\(chId)-0"),
+                                .string("\(chId)-1"),
+                                .string("\(chId)-2"),
+                            ]),
+                        ])
+                    case "resolveImage":
+                        let page = args.stringValue ?? args.objectValue?["page"]?.stringValue ?? "p"
+                        return .object(["url": .string("https://example.com/\(page).jpg")])
+                    default:
+                        return .null
+                    }
+                },
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory,
+            httpTransport: transport
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let comic = ComicSummary(sourceId: "alpha", id: "c1", title: "Readable")
+        let chapters = [
+            ChapterInfo(id: "ch1", title: "Chapter 1", order: 1),
+            ChapterInfo(id: "ch2", title: "Chapter 2", order: 2),
+        ]
+        let details = ComicDetails(comic, chapters: chapters)
+        let comicRepo = ComicRepository(sourceRepository: sourceRepo)
+        let historyRepo = HistoryRepository(store: db.history)
+        let imgFavRepo = ImageFavoritesRepository(
+            store: db.imageFavorites,
+            files: FavoriteImageStore(baseDirectory: root.appendingPathComponent("imgfav"))
+        )
+
+        let session = try await ReadingSession.prepare(
+            comic: comic,
+            details: details,
+            comicRepository: comicRepo,
+            historyRepository: historyRepo
+        )
+        let vm = ReaderViewModel(
+            session: session,
+            readerPreferences: readerPrefs,
+            comicRepository: comicRepo,
+            imageFavoritesRepository: imgFavRepo
+        )
+
+        await vm.open()
+        #expect(await vm.pageCount == 3)
+        #expect(await vm.hasPreviousChapter == false)
+        #expect(await vm.hasNextChapter == true)
+        #expect(await vm.nextChapterTitle == "Chapter 2")
+
+        let first = try await vm.pageData(at: 0)
+        #expect(first == Data("BYTES-ch1-0.jpg".utf8))
+
+        await vm.preloadAround(0)
+        #expect(await vm.cachedPageData(at: 1) == Data("BYTES-ch1-1.jpg".utf8))
+        #expect(await vm.cachedPageData(at: 2) == Data("BYTES-ch1-2.jpg".utf8))
+
+        await vm.nextPage()
+        #expect(await vm.pageIndex == 1)
+        await vm.flushProgress()
+        let savedHistory = try await historyRepo.find(identity: comic.identity)
+        #expect(savedHistory?.pageIndex == 1)
+
+        await vm.toggleControls()
+        #expect(await vm.isControlsVisible == true)
+
+        let favorited = try await vm.toggleImageFavorite(pageIndex: 0)
+        #expect(favorited == true)
+        #expect(await vm.isImageFavorited(pageIndex: 0) == true)
+        let unfavorited = try await vm.toggleImageFavorite(pageIndex: 0)
+        #expect(unfavorited == false)
+
+        await vm.switchToAdjacent(direction: 1)
+        #expect(await vm.chapter.id == "ch2")
+        #expect(await vm.hasPreviousChapter == true)
+        #expect(await vm.hasNextChapter == false)
+    }
+}
