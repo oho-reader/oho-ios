@@ -20,6 +20,7 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
     private var context: JSContext?
     private var closed = false
     private let stateLock = NSLock()
+    private var pendingInvocations: [UUID: (Result<SourceHostBridgeValue, Error>) -> Void] = [:]
 
     public init(sourceId: String) {
         self.sourceId = sourceId
@@ -37,13 +38,13 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
             queue.async { [weak self] in
                 guard let self else {
                     continuation.resume(
-                        throwing: SourceException(code: "closed", message: "JS runtime was deallocated")
+                        throwing: SourceException(code: "runtimeClosed", message: "JS runtime was deallocated")
                     )
                     return
                 }
                 if self.stateLock.withLock({ self.closed }) {
                     continuation.resume(
-                        throwing: SourceException(code: "closed", message: "JS runtime is closed")
+                        throwing: SourceException(code: "runtimeClosed", message: "JS runtime is closed")
                     )
                     return
                 }
@@ -106,13 +107,13 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
             queue.async { [weak self] in
                 guard let self else {
                     continuation.resume(
-                        throwing: SourceException(code: "closed", message: "JS runtime was deallocated")
+                        throwing: SourceException(code: "runtimeClosed", message: "JS runtime was deallocated")
                     )
                     return
                 }
                 guard !self.stateLock.withLock({ self.closed }), let ctx = self.context else {
                     continuation.resume(
-                        throwing: SourceException(code: "closed", message: "JS runtime is closed")
+                        throwing: SourceException(code: "runtimeClosed", message: "JS runtime is closed")
                     )
                     return
                 }
@@ -136,12 +137,15 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
                     return
                 }
 
+                let invocationId = UUID()
                 var resumed = false
-                let resumeOnce: (Result<SourceHostBridgeValue, Error>) -> Void = { outcome in
+                let resumeOnce: (Result<SourceHostBridgeValue, Error>) -> Void = { [weak self] outcome in
                     guard !resumed else { return }
                     resumed = true
+                    self?.pendingInvocations.removeValue(forKey: invocationId)
                     continuation.resume(with: outcome)
                 }
+                self.pendingInvocations[invocationId] = resumeOnce
 
                 let onFulfilled: @convention(block) (JSValue) -> Void = { envelope in
                     let ok = envelope.forProperty("ok")?.toBool() ?? false
@@ -185,6 +189,11 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
                     return
                 }
                 self.stateLock.withLock { self.closed = true }
+                let pending = Array(self.pendingInvocations.values)
+                self.pendingInvocations.removeAll()
+                for complete in pending {
+                    complete(.failure(SourceException(code: "runtimeClosed", message: "JS runtime closed")))
+                }
                 self.context?.setObject(nil, forKeyedSubscript: "__ohoHost" as NSString)
                 self.context = nil
                 self.virtualMachine = nil
@@ -356,6 +365,9 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
             }
             return array
         case .object(let dict):
+            if dict.count == 1, let base64 = dict["__ohoBytes__"]?.stringValue, let data = Data(base64Encoded: base64) {
+                return dataToUint8Array(data, in: ctx)
+            }
             let object = JSValue(newObjectIn: ctx)!
             for (key, val) in dict {
                 object.setObject(jsonToJSValue(val, in: ctx), forKeyedSubscript: key as NSString)
@@ -370,7 +382,7 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
             return .null
         }
         if let bytes = tryExtractUint8Array(value) {
-            return .string(bytes.base64EncodedString())
+            return .object(["__ohoBytes__": .string(bytes.base64EncodedString())])
         }
         if value.isBoolean {
             return .bool(value.toBool())

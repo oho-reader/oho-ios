@@ -132,10 +132,11 @@ public actor SourceHost {
         }
         let bodyData = try extractOptionalBody(payload["body"])
         let timeoutSeconds: TimeInterval
-        if let timeoutMs = payload["timeoutMs"]?.doubleValue {
-            timeoutSeconds = timeoutMs / 1000.0
-        } else if let timeout = payload["timeout"]?.doubleValue {
-            timeoutSeconds = timeout
+        if let rawTimeoutMs = payload["timeoutMs"], !rawTimeoutMs.isNull {
+            guard let ms = rawTimeoutMs.intValue, (1...25_000).contains(ms) else {
+                throw SourceException(code: "invalidData", message: "http.timeoutMs must be an integer between 1 and 25000")
+            }
+            timeoutSeconds = Double(ms) / 1000.0
         } else {
             timeoutSeconds = HTTPRequestOptions.defaultTimeoutSeconds
         }
@@ -163,7 +164,7 @@ public actor SourceHost {
 
         var responseHeaders: [String: JSONValue] = [:]
         for (key, values) in response.headers {
-            responseHeaders[key.lowercased()] = .string(values.joined(separator: ", "))
+            responseHeaders[key.lowercased()] = .array(values.map { .string($0) })
         }
 
         switch responseType {
@@ -175,12 +176,12 @@ public actor SourceHost {
                     "url": .string(response.url.absoluteString),
                     "headers": .object(responseHeaders),
                     "bodyBase64": .string(bodyBase64),
-                    "body": .array(response.body.map { .int(Int64($0)) }),
+                    "body": .object(["__ohoBytes__": .string(bodyBase64)]),
                 ]))
         case "json":
             let parsedBody: JSONValue
             if response.body.isEmpty {
-                parsedBody = .null
+                throw SourceException(code: "invalidData", message: "Response is not valid JSON")
             } else {
                 do {
                     parsedBody = try JSONValue.parse(data: response.body)
@@ -211,6 +212,9 @@ public actor SourceHost {
 
     private func extractOptionalBody(_ raw: JSONValue?) throws -> Data? {
         guard let raw, !raw.isNull else { return nil }
+        if let taggedBytes = extractTaggedBytes(raw) {
+            return taggedBytes
+        }
         if let str = raw.stringValue {
             return Data(str.utf8)
         }
@@ -251,11 +255,11 @@ public actor SourceHost {
                 message: "Response body \(actual) exceeds limit \(limit)"
             )
         case .tooManyRedirects(let max):
-            return SourceException(code: "requestFailed", message: "Too many redirects (max \(max))")
+            return SourceException(code: "networkError", message: "Too many redirects (max \(max))")
         case .invalidRedirectLocation(let loc):
-            return SourceException(code: "requestFailed", message: "Invalid redirect location: \(loc)")
+            return SourceException(code: "networkError", message: "Invalid redirect location: \(loc)")
         case .networkError(let message):
-            return SourceException(code: "network", message: message)
+            return SourceException(code: "networkError", message: message)
         }
     }
 
@@ -448,7 +452,7 @@ public actor SourceHost {
             let isSecure = obj["secure"]?.boolValue ?? obj["isSecure"]?.boolValue ?? false
             let isHTTPOnly = obj["httpOnly"]?.boolValue ?? obj["isHTTPOnly"]?.boolValue ?? false
             var expiresAt: Date?
-            if let expStr = obj["expiresAt"]?.stringValue {
+            if let expStr = obj["expires"]?.stringValue ?? obj["expiresAt"]?.stringValue {
                 expiresAt = SourceConstraints.parseISODate(expStr)
             }
             parsed.append(
@@ -482,8 +486,14 @@ public actor SourceHost {
         if let expiresAt = cookie.expiresAt {
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            obj["expiresAt"] = .string(formatter.string(from: expiresAt))
+            obj["expires"] = .string(formatter.string(from: expiresAt))
         }
+        return .object(obj)
+    }
+
+    private static func encodeWebCookie(_ cookie: StoredCookie, url: String) -> JSONValue {
+        var obj = encodeCookie(cookie).objectValue ?? [:]
+        obj["url"] = .string(url)
         return .object(obj)
     }
 
@@ -514,7 +524,7 @@ public actor SourceHost {
         let jsonObj: [String: JSONValue] = [
             "url": .string(result.url),
             "result": result.result.map { .object($0) } ?? .null,
-            "cookies": .array(result.cookies.map(Self.encodeCookie)),
+            "cookies": .array(result.cookies.map { Self.encodeWebCookie($0, url: result.url) }),
             "userAgent": .string(result.userAgent),
         ]
         let value = JSONValue.object(jsonObj)
@@ -639,7 +649,7 @@ public actor SourceHost {
                     "height": .int(Int64(dims.height)),
                 ]))
         } catch let error as ImageHostError {
-            throw SourceException(code: "invalidData", message: "Image error: \(error)")
+            throw mapImageError(error)
         }
     }
 
@@ -682,7 +692,20 @@ public actor SourceHost {
             let composed = try await imageService.compose(request)
             return .bytes(composed)
         } catch let error as ImageHostError {
-            throw SourceException(code: "invalidData", message: "Image compose error: \(error)")
+            throw mapImageError(error)
+        }
+    }
+
+    private func mapImageError(_ error: ImageHostError) -> SourceException {
+        switch error {
+        case .inputTooLarge, .imageTooLarge, .sideTooLarge, .copiedAreaTooLarge, .outputTooLarge:
+            return SourceException(code: "limitExceeded", message: "Image error: \(error)")
+        case .unsupportedFormat:
+            return SourceException(code: "unsupported", message: "Image error: \(error)")
+        case .busy:
+            return SourceException(code: "busy", message: "Image service busy")
+        case .invalidDimensions, .invalidPieceCount, .invalidPieceBounds, .invalidFormat, .invalidQuality:
+            return SourceException(code: "invalidData", message: "Image error: \(error)")
         }
     }
 
@@ -711,8 +734,21 @@ public actor SourceHost {
         throw SourceException(code: "invalidData", message: "\(label) must be bytes (array, base64, or Data)")
     }
 
+    private func extractTaggedBytes(_ raw: JSONValue?) -> Data? {
+        guard let obj = raw?.objectValue,
+            obj.count == 1,
+            let base64 = obj["__ohoBytes__"]?.stringValue
+        else {
+            return nil
+        }
+        return Data(base64Encoded: base64)
+    }
+
     private func tryExtractBytes(_ raw: JSONValue?) -> Data? {
         guard let raw else { return nil }
+        if let tagged = extractTaggedBytes(raw) {
+            return tagged
+        }
         if let array = raw.arrayValue {
             var data = Data()
             data.reserveCapacity(array.count)

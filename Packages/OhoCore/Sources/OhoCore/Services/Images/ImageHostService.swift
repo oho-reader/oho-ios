@@ -89,6 +89,8 @@ public enum ImageHostError: Error, Sendable, Equatable {
     case copiedAreaTooLarge(pixels: Int64, limitPixels: Int64)
     case invalidFormat(String)
     case invalidQuality(Int)
+    case outputTooLarge(limitBytes: Int, actualBytes: Int)
+    case busy
 }
 
 /// Pure-Swift image format sniffer and header dimension reader.

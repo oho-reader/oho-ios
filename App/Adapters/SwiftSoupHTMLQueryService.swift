@@ -48,14 +48,14 @@ public struct SwiftSoupHTMLQueryService: HTMLQueryEngine, Sendable {
         for index in 0..<count {
             let element = elements.get(index)
             let text = (try? element.text()) ?? ""
-            let outerHTML = spec.includeHTML ? (try? element.outerHtml()) : nil
+            let innerHTML = spec.includeHTML ? (try? element.html()) : nil
             var attrs: [String: String] = [:]
             if let rawAttrs = element.getAttributes() {
                 for attr in rawAttrs {
                     attrs[attr.getKey()] = attr.getValue()
                 }
             }
-            results.append(HTMLNodeResult(text: text, html: outerHTML, attributes: attrs))
+            results.append(HTMLNodeResult(text: text, html: innerHTML, attributes: attrs))
         }
         return results
     }

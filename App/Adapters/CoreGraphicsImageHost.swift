@@ -4,13 +4,41 @@ import ImageIO
 import OhoCore
 import UniformTypeIdentifiers
 
+private actor ImageHostConcurrencyLimiter {
+    static let shared = ImageHostConcurrencyLimiter()
+    private let maxConcurrent = 4
+    private var active = 0
+
+    func acquire() throws {
+        guard active < maxConcurrent else {
+            throw ImageHostError.busy
+        }
+        active += 1
+    }
+
+    func release() {
+        active = max(0, active - 1)
+    }
+}
+
 /// Native `ImageIO` + `CoreGraphics` implementation of `ImageHostService` for `oho.image`.
 public struct CoreGraphicsImageHost: ImageHostService, Sendable {
+    public static let maxEncodedOutputBytes = 32 * 1024 * 1024
+
     public init() {}
 
     public func info(bytes: Data) async throws -> ImageDimensions {
+        try await ImageHostConcurrencyLimiter.shared.acquire()
+        defer {
+            Task { await ImageHostConcurrencyLimiter.shared.release() }
+        }
         try ImageHostValidator.validateBytes(bytes)
+        let format = ImageSniffer.detect(bytes)
+        guard format == .jpeg || format == .png || format == .webp else {
+            throw ImageHostError.unsupportedFormat
+        }
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+            CGImageSourceGetCount(source) == 1,
             let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
             let width = props[kCGImagePropertyPixelWidth] as? Int,
             let height = props[kCGImagePropertyPixelHeight] as? Int
@@ -27,8 +55,17 @@ public struct CoreGraphicsImageHost: ImageHostService, Sendable {
     }
 
     public func compose(_ request: ImageComposeRequest) async throws -> Data {
+        try await ImageHostConcurrencyLimiter.shared.acquire()
+        defer {
+            Task { await ImageHostConcurrencyLimiter.shared.release() }
+        }
         try ImageHostValidator.validateBytes(request.bytes)
+        let detectedFormat = ImageSniffer.detect(request.bytes)
+        guard detectedFormat == .jpeg || detectedFormat == .png || detectedFormat == .webp else {
+            throw ImageHostError.unsupportedFormat
+        }
         guard let imageSource = CGImageSourceCreateWithData(request.bytes as CFData, nil),
+            CGImageSourceGetCount(imageSource) == 1,
             let sourceImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
         else {
             throw ImageHostError.unsupportedFormat
@@ -101,6 +138,10 @@ public struct CoreGraphicsImageHost: ImageHostService, Sendable {
             throw ImageHostError.unsupportedFormat
         }
 
-        return outputData as Data
+        let data = outputData as Data
+        if data.count > Self.maxEncodedOutputBytes {
+            throw ImageHostError.outputTooLarge(limitBytes: Self.maxEncodedOutputBytes, actualBytes: data.count)
+        }
+        return data
     }
 }

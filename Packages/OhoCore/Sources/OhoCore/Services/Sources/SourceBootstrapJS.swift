@@ -64,7 +64,7 @@ public enum SourceBootstrapJS {
               compose: options => host('image.compose', options),
             }),
             log: (message, _context, fields = {}) => {
-              const {related, ...data} = fields && typeof fields === 'object' ? fields : {};
+              const data = fields && typeof fields === 'object' ? fields : {};
               return host('log', {message: String(message), fields: data});
             },
           }), writable: false, configurable: false});

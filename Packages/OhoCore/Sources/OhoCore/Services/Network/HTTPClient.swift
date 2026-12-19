@@ -317,6 +317,31 @@ public final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
 
+        final class TaskBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var task: URLSessionDataTask?
+            private var cancelled = false
+
+            func set(_ task: URLSessionDataTask) {
+                let shouldCancel: Bool = lock.withLock {
+                    self.task = task
+                    return cancelled
+                }
+                if shouldCancel {
+                    task.cancel()
+                }
+            }
+
+            func cancel() {
+                let active: URLSessionDataTask? = lock.withLock {
+                    cancelled = true
+                    return task
+                }
+                active?.cancel()
+            }
+        }
+        let taskBox = TaskBox()
+
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let task = session.dataTask(with: urlRequest) { data, response, error in
@@ -344,10 +369,11 @@ public final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
                         )
                     )
                 }
+                taskBox.set(task)
                 task.resume()
             }
         } onCancel: {
-            // Task cancellation propagates naturally when the underlying session cancels tasks.
+            taskBox.cancel()
         }
     }
 
