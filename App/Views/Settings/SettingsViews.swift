@@ -751,38 +751,29 @@ public struct CommentFilterSettingsView: View {
     @State private var prefs: CommentFilterPreferences?
     @State private var keywords: [String] = []
     @State private var newKeyword: String = ""
+    @State private var showAddAlert: Bool = false
 
     public init() {}
 
     public var body: some View {
         List {
-            Section {
-                HStack(spacing: 8) {
-                    TextField("输入屏蔽关键词", text: $newKeyword)
-                    Button("添加") {
-                        Task { await addKeyword() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(newKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if keywords.isEmpty {
+                ContentUnavailableView(
+                    "暂无评论过滤关键词",
+                    systemImage: "text.badge.minus",
+                    description: Text("点击右上角 + 添加需要屏蔽的评论关键词。")
+                )
+            } else {
+                ForEach(Array(keywords.enumerated()), id: \.offset) { _, word in
+                    Text(word)
                 }
-            }
-
-            Section {
-                if keywords.isEmpty {
-                    Text("暂无评论过滤关键词")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(keywords.enumerated()), id: \.offset) { _, word in
-                        Text(word)
-                    }
-                    .onDelete { offsets in
-                        keywords.remove(atOffsets: offsets)
-                        Task { try? await prefs?.setKeywords(keywords) }
-                    }
-                    .onMove { source, destination in
-                        keywords.move(fromOffsets: source, toOffset: destination)
-                        Task { try? await prefs?.setKeywords(keywords) }
-                    }
+                .onDelete { offsets in
+                    keywords.remove(atOffsets: offsets)
+                    Task { try? await prefs?.setKeywords(keywords) }
+                }
+                .onMove { source, destination in
+                    keywords.move(fromOffsets: source, toOffset: destination)
+                    Task { try? await prefs?.setKeywords(keywords) }
                 }
             }
         }
@@ -790,9 +781,28 @@ public struct CommentFilterSettingsView: View {
         .navigationTitle("评论过滤关键词")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    newKeyword = ""
+                    showAddAlert = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("添加屏蔽关键词")
+
                 EditButton()
             }
+        }
+        .alert("添加屏蔽关键词", isPresented: $showAddAlert) {
+            TextField("输入屏蔽关键词", text: $newKeyword)
+            Button("取消", role: .cancel) {
+                newKeyword = ""
+            }
+            Button("添加") {
+                Task { await addKeyword() }
+            }
+        } message: {
+            Text("包含该关键词的评论将被自动隐藏。")
         }
         .task {
             let controller = CommentFilterPreferences(store: container.preferencesStore)
