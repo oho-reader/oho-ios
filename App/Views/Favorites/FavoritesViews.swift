@@ -649,10 +649,12 @@ struct FavoritesView: View {
             sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
             var capable: [InstalledSource] = []
             for source in installed where source.enabled {
-                if let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id),
-                    await instance.supports(.getFavoriteFolders) || await instance.supports(.getFavoriteComics)
-                {
-                    capable.append(source)
+                if let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id) {
+                    let hasFolders = await instance.supports(.getFavoriteFolders)
+                    let hasComics = await instance.supports(.getFavoriteComics)
+                    if hasFolders || hasComics {
+                        capable.append(source)
+                    }
                 }
             }
             networkSources = capable
@@ -1058,19 +1060,22 @@ struct FavoriteSelectionView: View {
 
             let installed = try await container.sourceRepository.listInstalled()
             if let source = installed.first(where: { $0.manifest.id == comic.sourceId }),
-                let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id),
-                await instance.supports(.getFavoriteFolders) || await instance.supports(.getFavoriteComics)
+                let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id)
             {
-                supportsNetwork = true
-                networkFolders =
-                    (try? await container.sourceFavoritesRepository.folders(sourceId: comic.sourceId)) ?? []
-                let states =
-                    (try? await container.sourceFavoritesRepository.states(
-                        sourceId: comic.sourceId,
-                        comicIds: [comic.id]
-                    )) ?? []
-                if let ids = states.first?.folderIds {
-                    selectedNetworkIds = Set(ids)
+                let hasFolders = await instance.supports(.getFavoriteFolders)
+                let hasComics = await instance.supports(.getFavoriteComics)
+                if hasFolders || hasComics {
+                    supportsNetwork = true
+                    networkFolders =
+                        (try? await container.sourceFavoritesRepository.folders(sourceId: comic.sourceId)) ?? []
+                    let states =
+                        (try? await container.sourceFavoritesRepository.states(
+                            sourceId: comic.sourceId,
+                            comicIds: [comic.id]
+                        )) ?? []
+                    if let ids = states.first?.folderIds {
+                        selectedNetworkIds = Set(ids)
+                    }
                 }
             }
         } catch {
