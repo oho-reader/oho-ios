@@ -20,24 +20,9 @@ struct FollowingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
             if !hasLoaded && updatedEntries.isEmpty && otherEntries.isEmpty {
                 ProgressView("加载中...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if updatedEntries.isEmpty && otherEntries.isEmpty {
-                ContentUnavailableView(
-                    "暂无追更",
-                    systemImage: "bell.slash",
-                    description: Text("在漫画详情页开启追更后，更新会显示在这里")
-                )
             } else {
                 List {
                     if !updatedEntries.isEmpty {
@@ -224,7 +209,7 @@ struct FollowingView: View {
             updatedEntries = entries.filter(\.hasUpdates)
             otherEntries = entries.filter { !$0.hasUpdates }
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
         hasLoaded = true
     }
@@ -263,23 +248,9 @@ struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-            }
-
             if !hasLoaded && entries.isEmpty {
                 ProgressView("加载中...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if entries.isEmpty {
-                ContentUnavailableView(
-                    "暂无阅读历史",
-                    systemImage: "clock",
-                    description: Text("阅读过的漫画会自动记录在这里")
-                )
             } else {
                 List(entries, id: \.identity.key) { entry in
                     let key = entry.identity.key
@@ -407,7 +378,7 @@ struct HistoryView: View {
         do {
             entries = try await container.historyRepository.list()
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
         hasLoaded = true
     }
@@ -457,23 +428,9 @@ struct ReadLaterView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-            }
-
             if !hasLoaded && entries.isEmpty {
                 ProgressView("加载中...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if entries.isEmpty {
-                ContentUnavailableView(
-                    "稍后再看为空",
-                    systemImage: "bookmark.circle",
-                    description: Text("在漫画详情页添加稍后再看")
-                )
             } else {
                 List(entries, id: \.identity.key) { entry in
                     let key = entry.identity.key
@@ -582,7 +539,7 @@ struct ReadLaterView: View {
         do {
             entries = try await container.readLaterRepository.list()
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
         hasLoaded = true
     }
@@ -614,31 +571,16 @@ struct ImageFavoritesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 4)
-            }
-
-            if filteredItems.isEmpty {
-                ContentUnavailableView(
-                    "暂无图片收藏",
-                    systemImage: "photo.on.rectangle.angled",
-                    description: Text("阅读时可长按或点击菜单收藏喜欢的页面")
-                )
-            } else {
-                ScrollView {
-                    if isMasonryLayout {
-                        masonryLayout
-                    } else {
-                        LazyVGrid(columns: gridColumns, spacing: 4) {
-                            ForEach(Array(filteredItems.enumerated()), id: \.element.key) { index, item in
-                                cellView(item: item, index: index, aspectRatio: 0.75)
-                            }
+            ScrollView {
+                if isMasonryLayout {
+                    masonryLayout
+                } else {
+                    LazyVGrid(columns: gridColumns, spacing: 4) {
+                        ForEach(Array(filteredItems.enumerated()), id: \.element.key) { index, item in
+                            cellView(item: item, index: index, aspectRatio: 0.75)
                         }
-                        .padding(4)
                     }
+                    .padding(4)
                 }
             }
 
@@ -875,7 +817,7 @@ struct ImageFavoritesView: View {
                 }
             }
         }
-        statusMessage = "已保存 \(saved)/\(targets.count) 张图片到相册"
+        container.notifySuccess("已保存 \(saved)/\(targets.count) 张图片到相册")
         selectedKeys.removeAll()
         isSelecting = false
     }

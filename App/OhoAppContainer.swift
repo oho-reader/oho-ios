@@ -63,7 +63,13 @@ public final class OhoAppContainer: ObservableObject {
     @Published public private(set) var sourceDisplays: [String: SourceDisplay] = [:]
     @Published public private(set) var tagTranslationEnabled: Bool = false
     @Published public private(set) var tagDictionary: TagDictionary?
+    @Published public private(set) var favoriteComicKeys: Set<String> = []
+    @Published public private(set) var historyProgressByKey: [String: String] = [:]
+    @Published public private(set) var showFavoriteBadge: Bool = true
+    @Published public private(set) var showProgressBadge: Bool = true
+    @Published public private(set) var activeNotification: AppNotification?
     private var loadingDisplayIds: Set<String> = []
+    private var notificationDismissTask: Task<Void, Never>?
 
     public init(baseDirectory: URL? = nil) throws {
         let fm = FileManager.default
@@ -293,6 +299,7 @@ public final class OhoAppContainer: ObservableObject {
             try await downloadRepository.initialize()
             await tagTranslationRepository.restore()
             await refreshDisplayMetadata()
+            await refreshComicAnnotations()
             try? await comicCacheRetention.sync()
 
             let downloads = self.downloadRepository
@@ -307,12 +314,39 @@ public final class OhoAppContainer: ObservableObject {
                 }
             }
 
-            Task { [weak self] in
+            let tagPrefsTask = Task { [weak self] in
                 guard let self else { return }
                 let stream = await self.preferencesStore.changes(for: [.tagTranslationEnabled])
                 for await _ in stream {
                     await self.refreshDisplayMetadata()
                 }
+            }
+            let cardPrefsTask = Task { [weak self] in
+                guard let self else { return }
+                let stream = await self.preferencesStore.changes(for: [.comicCardSettings])
+                for await _ in stream {
+                    await self.refreshComicCardPreferences()
+                }
+            }
+            let favoritesWatchTask = Task { [weak self] in
+                guard let self else { return }
+                let stream = self.favoritesRepository.watch()
+                for await snapshot in stream {
+                    self.favoriteComicKeys = Set(snapshot.comics.map { $0.identity.key })
+                }
+            }
+            let historyWatchTask = Task { [weak self] in
+                guard let self else { return }
+                let stream = self.historyRepository.watch()
+                for await entries in stream {
+                    self.historyProgressByKey = Self.buildHistoryProgressMap(entries)
+                }
+            }
+            try await resources.own {
+                tagPrefsTask.cancel()
+                cardPrefsTask.cancel()
+                favoritesWatchTask.cancel()
+                historyWatchTask.cancel()
             }
 
             isReady = true
@@ -326,7 +360,45 @@ public final class OhoAppContainer: ObservableObject {
 
     /// Tears down all app-owned resources in LIFO order.
     public func shutdown() async {
+        notificationDismissTask?.cancel()
+        notificationDismissTask = nil
         try? await resources.close()
+    }
+
+    // MARK: - Unified Notification System
+
+    public func notify(_ message: String, kind: AppNotification.Kind = .info, duration: TimeInterval? = nil) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let notification = AppNotification(kind: kind, message: trimmed)
+        activeNotification = notification
+        notificationDismissTask?.cancel()
+        let seconds = duration ?? (kind == .error ? 4.5 : 3.0)
+        notificationDismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            if self?.activeNotification?.id == notification.id {
+                self?.activeNotification = nil
+            }
+        }
+    }
+
+    public func notifySuccess(_ message: String) {
+        notify(message, kind: .success)
+    }
+
+    public func notifyWarning(_ message: String) {
+        notify(message, kind: .warning)
+    }
+
+    public func notifyError(_ message: String) {
+        notify(message, kind: .error)
+    }
+
+    public func dismissNotification() {
+        notificationDismissTask?.cancel()
+        notificationDismissTask = nil
+        activeNotification = nil
     }
 
     // MARK: - Display & Tag Translation Cache
@@ -337,6 +409,34 @@ public final class OhoAppContainer: ObservableObject {
         let tagSnap = await tagTranslationRepository.snapshot()
         tagTranslationEnabled = tagSnap.enabled
         tagDictionary = tagSnap.dictionary
+    }
+
+    public func refreshComicAnnotations() async {
+        if let snapshot = try? await favoritesRepository.load() {
+            favoriteComicKeys = Set(snapshot.comics.map { $0.identity.key })
+        }
+        if let entries = try? await historyRepository.list() {
+            historyProgressByKey = Self.buildHistoryProgressMap(entries)
+        }
+        await refreshComicCardPreferences()
+    }
+
+    private func refreshComicCardPreferences() async {
+        let cardPrefs = await ComicCardPreferences(store: preferencesStore).load()
+        showFavoriteBadge = cardPrefs.showFavoriteBadge
+        showProgressBadge = cardPrefs.showProgressBadge
+    }
+
+    private static func buildHistoryProgressMap(_ entries: [HistoryEntry]) -> [String: String] {
+        var map: [String: String] = [:]
+        map.reserveCapacity(entries.count)
+        for entry in entries {
+            let label = entry.progressLabel
+            if !label.isEmpty {
+                map[entry.identity.key] = label
+            }
+        }
+        return map
     }
 
     public func display(for sourceId: String) -> SourceDisplay? {

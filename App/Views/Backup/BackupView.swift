@@ -13,8 +13,6 @@ public struct BackupView: View {
     @State private var viewModel: BackupViewModel?
     @State private var isBusy: Bool = false
     @State private var busyMessage: String = "正在处理..."
-    @State private var statusMessage: String?
-    @State private var errorMessage: String?
 
     @State private var showExportPasswordSheet: Bool = false
     @State private var pendingExportKind: BackupKind = .app
@@ -43,22 +41,6 @@ public struct BackupView: View {
     public var body: some View {
         ZStack {
             List {
-                if let statusMessage {
-                    Section {
-                        Label(statusMessage, systemImage: "checkmark.circle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                    }
-                }
-
                 if !favoritesOnly {
                     Section {
                         Button {
@@ -295,7 +277,6 @@ public struct BackupView: View {
         guard let viewModel else { return }
         isBusy = true
         busyMessage = "正在加密导出..."
-        errorMessage = nil
         defer { isBusy = false }
         do {
             let data = try await viewModel.exportBackup(
@@ -309,9 +290,9 @@ public struct BackupView: View {
             )
             shareURL = url
             showShareSheet = true
-            statusMessage = "备份文件已生成"
+            container.notifySuccess("备份文件已生成")
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
     }
 
@@ -319,7 +300,6 @@ public struct BackupView: View {
         guard let viewModel else { return }
         isBusy = true
         busyMessage = "正在导出收藏..."
-        errorMessage = nil
         defer { isBusy = false }
         do {
             let data = try await viewModel.exportBackup(
@@ -333,30 +313,34 @@ public struct BackupView: View {
             )
             shareURL = url
             showShareSheet = true
-            statusMessage = "收藏备份已生成"
+            container.notifySuccess("收藏备份已生成")
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
     }
 
     private func handleImportFile(_ result: Result<URL, Error>) async {
         switch result {
         case .failure(let error):
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         case .success(let url):
             do {
                 let data = try DocumentPickerIO.readSecurityScopedData(from: url)
                 pendingImportData = data
                 importPassword = ""
                 let ext = url.pathExtension.lowercased()
-                if pendingImportKind == .app || ext == "ohobackup" {
-                    pendingImportKind = .app
-                    showImportPasswordSheet = true
+                if BackupEncryption.isEncrypted(data) || pendingImportKind == .app || ext == "ohobackup" {
+                    if BackupEncryption.isEncrypted(data) {
+                        pendingImportKind = .app
+                        showImportPasswordSheet = true
+                    } else {
+                        await inspectImport(data: data, password: nil)
+                    }
                 } else {
                     await inspectImport(data: data, password: nil)
                 }
             } catch {
-                errorMessage = "\(error)"
+                container.notifyError("\(error)")
             }
         }
     }
@@ -365,7 +349,6 @@ public struct BackupView: View {
         guard let viewModel else { return }
         isBusy = true
         busyMessage = "正在读取备份..."
-        errorMessage = nil
         defer { isBusy = false }
         do {
             let summary = try await viewModel.inspectBackup(
@@ -376,7 +359,7 @@ public struct BackupView: View {
             inspectedSummary = summary
             showRestoreSummarySheet = true
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
     }
 
@@ -384,7 +367,6 @@ public struct BackupView: View {
         guard let viewModel else { return }
         isBusy = true
         busyMessage = mode == .merge ? "正在合并恢复..." : "正在覆盖恢复..."
-        errorMessage = nil
         defer { isBusy = false }
         do {
             let summary = try await viewModel.restoreBackup(
@@ -393,11 +375,12 @@ public struct BackupView: View {
                 mode: mode,
                 codec: container.deflateCodec
             )
+            await container.refreshComicAnnotations()
             pendingImportData = nil
             inspectedSummary = nil
-            statusMessage = "恢复完成：\(summary.comics) 本收藏漫画"
+            container.notifySuccess("恢复完成：\(summary.comics) 本收藏漫画")
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
     }
 

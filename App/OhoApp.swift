@@ -172,6 +172,9 @@ struct AppBootstrapView: View {
                 AppLockGateView(bootstrap: bootstrap) {
                     AppShellView()
                         .environmentObject(container)
+                        .overlay(alignment: .top) {
+                            AppNotificationHostView(container: container)
+                        }
                 }
             } else if let error = bootstrap.initError ?? bootstrap.container?.startupError {
                 startupErrorView(message: error)

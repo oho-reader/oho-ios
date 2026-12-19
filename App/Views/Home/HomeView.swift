@@ -18,25 +18,8 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                }
-
-                if visibleCards.isEmpty && !isLoading {
-                    ContentUnavailableView(
-                        "没有显示的卡片",
-                        systemImage: "square.stack.3d.up.slash",
-                        description: Text("可在设置中重新启用首页卡片")
-                    )
-                    .padding(.top, 48)
-                } else {
-                    ForEach(visibleCards, id: \.card) { entry in
-                        cardView(for: entry)
-                    }
+                ForEach(visibleCards, id: \.card) { entry in
+                    cardView(for: entry)
                 }
             }
             .padding(.horizontal, 16)
@@ -106,6 +89,9 @@ struct HomeView: View {
         previews = await vm.previews
         localComicCount = await vm.localComicCount
         activeDownloadCount = await vm.activeDownloadCount
+        if let err = await vm.error, err != errorMessage {
+            container.notifyError(err)
+        }
         errorMessage = await vm.error
     }
 
@@ -264,7 +250,7 @@ private struct HomePreviewThumbnail: View {
     let comic: ComicSummary
 
     var body: some View {
-        ComicCoverImageView(comic: comic, width: 96, height: 128, cornerRadius: 6)
+        ComicCoverWithBadgesView(comic: comic, width: 96, height: 128, cornerRadius: 6)
             .accessibilityLabel(comic.title)
     }
 }

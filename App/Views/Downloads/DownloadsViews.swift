@@ -32,14 +32,6 @@ public struct DownloadsView: View {
                 }
             }
 
-            if let errorMessage {
-                Section {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                }
-            }
-
             if comic == nil {
                 comicGroupsSection
             } else {
@@ -83,14 +75,7 @@ public struct DownloadsView: View {
 
     @ViewBuilder
     private var comicGroupsSection: some View {
-        if groups.isEmpty && !isLoading {
-            ContentUnavailableView(
-                "暂无下载任务",
-                systemImage: "arrow.down.circle",
-                description: Text("在漫画详情页选择章节即可开始离线下载。")
-            )
-            .listRowBackground(Color.clear)
-        } else {
+        if !groups.isEmpty {
             Section {
                 ForEach(groups) { group in
                     NavigationLink {
@@ -133,14 +118,7 @@ public struct DownloadsView: View {
 
     @ViewBuilder
     private var chapterTasksSection: some View {
-        if tasks.isEmpty && !isLoading {
-            ContentUnavailableView(
-                "暂无章节任务",
-                systemImage: "checkmark.circle",
-                description: Text("该漫画的所有下载任务已完成或已移除。")
-            )
-            .listRowBackground(Color.clear)
-        } else {
+        if !tasks.isEmpty {
             Section {
                 ForEach(tasks) { task in
                     VStack(alignment: .leading, spacing: 6) {
@@ -327,6 +305,9 @@ public struct DownloadsView: View {
         tasks = await viewModel.tasks
         overallProgress = await viewModel.overallProgress
         networkBanner = await viewModel.networkBanner
+        if let err = await viewModel.error, err != errorMessage {
+            container.notifyError(err)
+        }
         errorMessage = await viewModel.error
     }
 
@@ -340,7 +321,7 @@ public struct DownloadsView: View {
             }
             await syncState()
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
     }
 
@@ -376,39 +357,30 @@ public struct ChapterDownloadView: View {
     public let comic: ComicSummary
     public let chapters: [ChapterInfo]
     public let groups: [ChapterGroupInfo]
-    public let hasMore: Bool
-    public let onLoadMore: (() async -> [ChapterInfo])?
 
-    @State private var allChapters: [ChapterInfo]
     @State private var selectedGroupId: String?
     @State private var selectedChapterIds: Set<String> = []
     @State private var downloadedChapterIds: Set<String> = []
     @State private var queuedChapterIds: Set<String> = []
-    @State private var isLoadingMore: Bool = false
     @State private var isSubmitting: Bool = false
     @State private var errorMessage: String?
 
     public init(
         comic: ComicSummary,
         chapters: [ChapterInfo],
-        groups: [ChapterGroupInfo] = [],
-        hasMore: Bool = false,
-        onLoadMore: (() async -> [ChapterInfo])? = nil
+        groups: [ChapterGroupInfo] = []
     ) {
         self.comic = comic
         self.chapters = chapters
         self.groups = groups
-        self.hasMore = hasMore
-        self.onLoadMore = onLoadMore
-        self._allChapters = State(initialValue: chapters)
         self._selectedGroupId = State(initialValue: groups.first?.id)
     }
 
     private var visibleChapters: [ChapterInfo] {
         guard groups.count > 1, let selectedGroupId else {
-            return allChapters
+            return chapters
         }
-        return allChapters.filter { $0.groupId == selectedGroupId }
+        return chapters.filter { $0.groupId == selectedGroupId }
     }
 
     private var selectableIds: [String] {
@@ -419,14 +391,6 @@ public struct ChapterDownloadView: View {
 
     public var body: some View {
         List {
-            if let errorMessage {
-                Section {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                }
-            }
-
             if groups.count > 1 {
                 Section {
                     Picker("分组", selection: $selectedGroupId) {
@@ -484,34 +448,8 @@ public struct ChapterDownloadView: View {
                     .buttonStyle(.plain)
                     .disabled(isDisabled)
                 }
-
-                if hasMore, let onLoadMore {
-                    Button {
-                        Task {
-                            isLoadingMore = true
-                            defer { isLoadingMore = false }
-                            let next = await onLoadMore()
-                            allChapters = next
-                        }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isLoadingMore {
-                                ProgressView()
-                            } else {
-                                Text("加载更多章节")
-                            }
-                            Spacer()
-                        }
-                    }
-                    .disabled(isLoadingMore)
-                }
             } header: {
                 Text("共 \(visibleChapters.count) 章")
-            } footer: {
-                if hasMore {
-                    Text("目录尚未加载完整，加载全部章节后可使用全选")
-                }
             }
         }
         .listStyle(.insetGrouped)
@@ -524,7 +462,6 @@ public struct ChapterDownloadView: View {
                 } label: {
                     Image(systemName: "checklist.checked")
                 }
-                .disabled(hasMore)
                 .accessibilityLabel("全选")
 
                 Button {
@@ -598,7 +535,7 @@ public struct ChapterDownloadView: View {
     }
 
     private func enqueueSelected() async {
-        let chosen = allChapters.filter { selectedChapterIds.contains($0.id) }
+        let chosen = chapters.filter { selectedChapterIds.contains($0.id) }
         guard !chosen.isEmpty else { return }
         isSubmitting = true
         errorMessage = nil
@@ -609,7 +546,7 @@ public struct ChapterDownloadView: View {
             }
             dismiss()
         } catch {
-            errorMessage = "\(error)"
+            container.notifyError("\(error)")
         }
     }
 }

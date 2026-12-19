@@ -69,13 +69,18 @@ enum OhoTheme {
     }
 
     static func accentColor(for palette: ThemePalette) -> Color {
-        guard let seed = palette.seed else {
+        guard let lightHex = palette.lightAccentHex, let darkHex = palette.darkAccentHex else {
             return Color(uiColor: .systemBlue)
         }
-        let red = Double((seed >> 16) & 0xFF) / 255.0
-        let green = Double((seed >> 8) & 0xFF) / 255.0
-        let blue = Double(seed & 0xFF) / 255.0
-        return Color(red: red, green: green, blue: blue)
+        return Color(
+            uiColor: UIColor { traits in
+                let hex = traits.userInterfaceStyle == .dark ? darkHex : lightHex
+                let red = CGFloat((hex >> 16) & 0xFF) / 255.0
+                let green = CGFloat((hex >> 8) & 0xFF) / 255.0
+                let blue = CGFloat(hex & 0xFF) / 255.0
+                return UIColor(red: red, green: green, blue: blue, alpha: 1.0)
+            }
+        )
     }
 }
 
@@ -87,6 +92,92 @@ extension EnvironmentValues {
     var ohoAccentColor: Color {
         get { self[OhoAccentColorKey.self] }
         set { self[OhoAccentColorKey.self] = newValue }
+    }
+}
+
+// MARK: - Unified App Notification
+
+public struct AppNotification: Identifiable, Equatable, Sendable {
+    public enum Kind: Sendable, Equatable {
+        case info
+        case success
+        case warning
+        case error
+    }
+
+    public let id: UUID
+    public let kind: Kind
+    public let message: String
+
+    public init(id: UUID = UUID(), kind: Kind = .info, message: String) {
+        self.id = id
+        self.kind = kind
+        self.message = message
+    }
+}
+
+struct AppNotificationHostView: View {
+    @ObservedObject var container: OhoAppContainer
+
+    var body: some View {
+        Group {
+            if let notification = container.activeNotification {
+                HStack(spacing: 10) {
+                    Image(systemName: iconName(for: notification.kind))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(iconColor(for: notification.kind))
+
+                    Text(notification.message)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(borderColor(for: notification.kind), lineWidth: 0.75)
+                }
+                .shadow(color: Color.black.opacity(0.16), radius: 10, y: 4)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .onTapGesture {
+                    container.dismissNotification()
+                }
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: container.activeNotification?.id)
+    }
+
+    private func iconName(for kind: AppNotification.Kind) -> String {
+        switch kind {
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.circle.fill"
+        }
+    }
+
+    private func iconColor(for kind: AppNotification.Kind) -> Color {
+        switch kind {
+        case .info: return .accentColor
+        case .success: return .green
+        case .warning: return .orange
+        case .error: return .red
+        }
+    }
+
+    private func borderColor(for kind: AppNotification.Kind) -> Color {
+        switch kind {
+        case .error: return Color.red.opacity(0.35)
+        case .warning: return Color.orange.opacity(0.35)
+        case .info, .success: return Color(.separator).opacity(0.45)
+        }
     }
 }
 
@@ -498,6 +589,64 @@ struct ChevronlessNavigationRow<Value: Hashable, Content: View>: View {
     }
 }
 
+// MARK: - Comic Cover With Badges
+
+/// Renders a comic cover with globally resolved favorite and reading-progress corner badges,
+/// matching Flutter `oho`'s `ComicAnnotations` + `ComicCoverBadge`.
+struct ComicCoverWithBadgesView: View {
+    @EnvironmentObject private var container: OhoAppContainer
+
+    let comic: ComicSummary
+    var width: CGFloat = 96
+    var height: CGFloat = 128
+    var cornerRadius: CGFloat = 8
+    var isFavorited: Bool = false
+    var showFavoriteBadge: Bool = true
+    var progressBadge: String? = nil
+    var showProgressBadge: Bool = true
+
+    var body: some View {
+        let key = comic.identity.key
+        let resolvedFavorited = isFavorited || container.favoriteComicKeys.contains(key)
+        let showBookmark = showFavoriteBadge && container.showFavoriteBadge && resolvedFavorited
+        let rawProgress = progressBadge ?? container.historyProgressByKey[key]
+        let progressText = (showProgressBadge && container.showProgressBadge ? rawProgress : nil)
+            .flatMap { $0.isEmpty ? nil : $0 }
+
+        ZStack(alignment: .topLeading) {
+            ComicCoverImageView(comic: comic, width: width, height: height, cornerRadius: cornerRadius)
+
+            if showBookmark || progressText != nil {
+                HStack(spacing: 3) {
+                    if showBookmark {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    if let progressText {
+                        Text(progressText)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    TintShapeStyle.tint,
+                    in: UnevenRoundedRectangle(
+                        topLeadingRadius: cornerRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 6,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                )
+            }
+        }
+        .frame(width: width, height: height)
+    }
+}
+
 // MARK: - Comic Row View
 
 enum ComicRowScene {
@@ -662,40 +811,16 @@ struct ComicRowView: View {
     }
 
     private var coverWithBadges: some View {
-        let showBookmark = showFavoriteBadge && isFavorited
-        let progressText = (showProgressBadge ? progressBadge : nil).flatMap { $0.isEmpty ? nil : $0 }
-
-        return ZStack(alignment: .topLeading) {
-            ComicCoverImageView(comic: comic, width: 96, height: 128, cornerRadius: 8)
-
-            if showBookmark || progressText != nil {
-                HStack(spacing: 3) {
-                    if showBookmark {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    if let progressText {
-                        Text(progressText)
-                            .font(.system(size: 10, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(
-                    TintShapeStyle.tint,
-                    in: UnevenRoundedRectangle(
-                        topLeadingRadius: 8,
-                        bottomLeadingRadius: 0,
-                        bottomTrailingRadius: 6,
-                        topTrailingRadius: 0,
-                        style: .continuous
-                    )
-                )
-            }
-        }
-        .frame(width: 96, height: 128)
+        ComicCoverWithBadgesView(
+            comic: comic,
+            width: 96,
+            height: 128,
+            cornerRadius: 8,
+            isFavorited: isFavorited,
+            showFavoriteBadge: showFavoriteBadge,
+            progressBadge: progressBadge,
+            showProgressBadge: showProgressBadge
+        )
     }
 
     private func adaptiveTagRow(_ items: [TagPillData]) -> some View {
