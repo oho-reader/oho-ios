@@ -75,7 +75,7 @@ public struct SourcesView: View {
                 }
                 .accessibilityLabel("安装漫画源")
 
-                EditButton()
+                IconEditButton()
             }
         }
         .refreshable {

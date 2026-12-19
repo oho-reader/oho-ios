@@ -61,7 +61,7 @@ public struct DownloadsView: View {
                         )
                     }
                 }
-                EditButton()
+                IconEditButton()
             }
         }
         .refreshable {
@@ -503,13 +503,21 @@ public struct ChapterDownloadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("全选") {
+                Button {
                     selectedChapterIds.formUnion(selectableIds)
+                } label: {
+                    Image(systemName: "checklist.checked")
                 }
-                Button("清空") {
+                .accessibilityLabel("全选")
+
+                Button {
                     selectedChapterIds.subtract(selectableIds)
+                } label: {
+                    Image(systemName: "checklist.unchecked")
                 }
-                Button("反选") {
+                .accessibilityLabel("清空")
+
+                Button {
                     for id in selectableIds {
                         if selectedChapterIds.contains(id) {
                             selectedChapterIds.remove(id)
@@ -517,7 +525,10 @@ public struct ChapterDownloadView: View {
                             selectedChapterIds.insert(id)
                         }
                     }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
                 }
+                .accessibilityLabel("反选")
             }
         }
         .safeAreaInset(edge: .bottom) {

@@ -70,13 +70,20 @@ public struct LocalComicsView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if isSelecting {
-                    Button("全选") {
+                    Button {
                         selectedIds = Set(items.map(\.id))
+                    } label: {
+                        Image(systemName: "checklist.checked")
                     }
-                    Button("完成") {
+                    .accessibilityLabel("全选")
+
+                    Button {
                         isSelecting = false
                         selectedIds.removeAll()
+                    } label: {
+                        Image(systemName: "checkmark")
                     }
+                    .accessibilityLabel("完成")
                 } else {
                     Button {
                         showImportSheet = true
@@ -492,10 +499,13 @@ public struct LocalChaptersView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(isSelecting ? "完成" : "多选") {
+                Button {
                     isSelecting.toggle()
                     if !isSelecting { selectedIds.removeAll() }
+                } label: {
+                    Image(systemName: isSelecting ? "checkmark" : "checklist")
                 }
+                .accessibilityLabel(isSelecting ? "完成" : "多选")
             }
         }
         .safeAreaInset(edge: .bottom) {

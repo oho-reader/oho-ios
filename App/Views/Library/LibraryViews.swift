@@ -338,10 +338,13 @@ struct HistoryView: View {
         .navigationTitle("历史")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button(isSelecting ? "完成" : "多选") {
+                Button {
                     isSelecting.toggle()
                     if !isSelecting { selectedKeys.removeAll() }
+                } label: {
+                    Image(systemName: isSelecting ? "checkmark" : "checklist")
                 }
+                .accessibilityLabel(isSelecting ? "完成" : "多选")
                 Button(role: .destructive) {
                     showClearConfirm = true
                 } label: {
@@ -519,10 +522,13 @@ struct ReadLaterView: View {
         .navigationTitle("稍后再看")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(isSelecting ? "完成" : "多选") {
+                Button {
                     isSelecting.toggle()
                     if !isSelecting { selectedKeys.removeAll() }
+                } label: {
+                    Image(systemName: isSelecting ? "checkmark" : "checklist")
                 }
+                .accessibilityLabel(isSelecting ? "完成" : "多选")
             }
         }
         .refreshable { await load() }
@@ -648,10 +654,13 @@ struct ImageFavoritesView: View {
                 }
                 .accessibilityLabel("筛选")
 
-                Button(isSelecting ? "完成" : "多选") {
+                Button {
                     isSelecting.toggle()
                     if !isSelecting { selectedKeys.removeAll() }
+                } label: {
+                    Image(systemName: isSelecting ? "checkmark" : "checklist")
                 }
+                .accessibilityLabel(isSelecting ? "完成" : "多选")
             }
         }
         .sheet(isPresented: $showFilterSheet) {

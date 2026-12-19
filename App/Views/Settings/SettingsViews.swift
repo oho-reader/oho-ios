@@ -296,7 +296,7 @@ public struct HomeSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                EditButton()
+                IconEditButton()
             }
         }
         .task {
@@ -389,7 +389,7 @@ public struct ReorderableToggleSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                EditButton()
+                IconEditButton()
             }
         }
     }
@@ -704,7 +704,7 @@ public struct SearchFilterSettingsView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                EditButton()
+                IconEditButton()
             }
         }
         .sheet(isPresented: $showEditorSheet) {
@@ -801,7 +801,7 @@ public struct CommentFilterSettingsView: View {
                 }
                 .accessibilityLabel("添加屏蔽关键词")
 
-                EditButton()
+                IconEditButton()
             }
         }
         .alert("添加屏蔽关键词", isPresented: $showAddAlert) {

@@ -78,6 +78,27 @@ enum OhoTheme {
     }
 }
 
+// MARK: - Icon Edit Button
+
+/// Icon-only edit/reorder mode toggle (`arrow.up.arrow.down` / `checkmark`) for consistent toolbar styling.
+public struct IconEditButton: View {
+    @Environment(\.editMode) private var editMode
+
+    public init() {}
+
+    public var body: some View {
+        let isEditing = editMode?.wrappedValue.isEditing == true
+        Button {
+            withAnimation {
+                editMode?.wrappedValue = isEditing ? .inactive : .active
+            }
+        } label: {
+            Image(systemName: isEditing ? "checkmark" : "arrow.up.arrow.down")
+        }
+        .accessibilityLabel(isEditing ? "完成编辑" : "排序与编辑")
+    }
+}
+
 // MARK: - Activity Share Sheet
 
 struct ActivityShareSheet: UIViewControllerRepresentable {
