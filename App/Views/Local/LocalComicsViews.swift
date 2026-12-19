@@ -779,10 +779,12 @@ public struct ImportComicsSheet: View {
     }
 
     private var modeSelectionSection: some View {
-        Section("选择导入方式") {
+        Section {
             ForEach(ComicImportMode.allCases) { mode in
                 modeRow(mode)
             }
+        } header: {
+            Text("选择导入方式")
         } footer: {
             Text("支持读取图片文件夹、.zip / .cbz 压缩包及可选的 ComicInfo.xml 元数据。")
         }
