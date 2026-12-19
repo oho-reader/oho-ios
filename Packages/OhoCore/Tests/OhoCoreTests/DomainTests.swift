@@ -76,6 +76,46 @@ struct DomainUtilitiesTests {
             try nested.validate()
         }
     }
+
+    @Test("ThemePalette light and dark accents maintain readable contrast")
+    func themePaletteContrast() {
+        func relativeLuminance(_ hex: UInt32) -> Double {
+            func linearize(_ channel: UInt32) -> Double {
+                let c = Double(channel & 0xFF) / 255.0
+                return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            let r = linearize(hex >> 16)
+            let g = linearize(hex >> 8)
+            let b = linearize(hex)
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        func contrast(_ l1: Double, _ l2: Double) -> Double {
+            (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+        }
+
+        let darkSurface = relativeLuminance(0xFF1C_1C1E)
+        for palette in ThemePalette.allCases {
+            if palette == .dynamicColors {
+                #expect(palette.lightAccentHex == nil)
+                #expect(palette.darkAccentHex == nil)
+                continue
+            }
+            guard let lightHex = palette.lightAccentHex, let darkHex = palette.darkAccentHex else {
+                Issue.record("Missing accent hex for \(palette.rawValue)")
+                continue
+            }
+            let lightLum = relativeLuminance(lightHex)
+            let darkLum = relativeLuminance(darkHex)
+
+            // Light accent must pass WCAG AA (>= 4.5:1) against white background & white button text.
+            #expect(contrast(1.0, lightLum) >= 4.5, "Light contrast too low for \(palette.rawValue)")
+            // Dark accent must stay comfortable (not glaring, >= 4.0:1 with white button text)
+            // while remaining clearly visible on black (>= 4.2:1) and dark grouped surfaces (>= 3.4:1).
+            #expect(contrast(1.0, darkLum) >= 4.0, "Dark white-text contrast too low for \(palette.rawValue)")
+            #expect(contrast(darkLum, 0.0) >= 4.2, "Dark black-surface contrast too low for \(palette.rawValue)")
+            #expect(contrast(darkLum, darkSurface) >= 3.4, "Dark surface contrast too low for \(palette.rawValue)")
+        }
+    }
 }
 
 @Suite("SourceManifest & Constraints")

@@ -472,6 +472,58 @@ public enum ThemePalette: String, CaseIterable, Sendable, Codable, Hashable {
         case .grey: return 0xFF9E_9E9E
         }
     }
+
+    /// Adaptive light-mode accent derived from Flutter's Material 3 `ColorScheme.fromSeed` Tone 40,
+    /// guaranteeing >= 4.5:1 contrast against white backgrounds and white button labels.
+    public var lightAccentHex: UInt32? {
+        switch self {
+        case .dynamicColors: return nil
+        case .pink: return 0xFF8E_495B
+        case .red: return 0xFFB7_241D
+        case .orange: return 0xFF8B_5000
+        case .amber: return 0xFF7A_5900
+        case .yellow: return 0xFF6B_5F00
+        case .lime: return 0xFF5A_6400
+        case .lightGreen: return 0xFF42_6915
+        case .green: return 0xFF2B_6B2E
+        case .teal: return 0xFF00_6A60
+        case .cyan: return 0xFF00_6874
+        case .lightBlue: return 0xFF00_6495
+        case .blue: return 0xFF19_60A5
+        case .indigo: return 0xFF43_55B9
+        case .purple: return 0xFF8E_24AA
+        case .deepPurple: return 0xFF62_42B0
+        case .blueGrey: return 0xFF45_6170
+        case .brown: return 0xFF74_5143
+        case .grey: return 0xFF5E_5E5E
+        }
+    }
+
+    /// Adaptive dark-mode accent calibrated as a comfortable mid-tone (not glaring pastel),
+    /// readable both on dark surfaces and behind white filled-button labels.
+    public var darkAccentHex: UInt32? {
+        switch self {
+        case .dynamicColors: return nil
+        case .pink: return 0xFFBA_5F77
+        case .red: return 0xFFD9_4B43
+        case .orange: return 0xFFBA_6C00
+        case .amber: return 0xFFA3_7700
+        case .yellow: return 0xFF8B_7C00
+        case .lime: return 0xFF76_8400
+        case .lightGreen: return 0xFF5A_8921
+        case .green: return 0xFF41_8E45
+        case .teal: return 0xFF19_8E82
+        case .cyan: return 0xFF13_8998
+        case .lightBlue: return 0xFF1D_85BF
+        case .blue: return 0xFF3C_7FC6
+        case .indigo: return 0xFF63_74D6
+        case .purple: return 0xFFB5_51CE
+        case .deepPurple: return 0xFF86_68D3
+        case .blueGrey: return 0xFF62_8192
+        case .brown: return 0xFF9B_7262
+        case .grey: return 0xFF7C_7C7C
+        }
+    }
 }
 
 public struct DownloadEnqueueResult: Sendable, Equatable, Hashable {
