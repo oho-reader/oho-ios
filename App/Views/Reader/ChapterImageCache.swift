@@ -124,13 +124,11 @@ public final class ChapterImageCache: ObservableObject {
     public func prepare() async {
         guard !isDisposed, pageCount > 0 else { return }
         preparingAll = true
-        await withTaskGroup(of: Void.self) { group in
-            for index in 0..<pageCount {
-                group.addTask { @MainActor [weak self] in
-                    guard let self else { return }
-                    await self.requestAndWait(index, priority: false)
-                }
-            }
+        for index in 0..<pageCount {
+            enqueue(index, priority: false)
+        }
+        for index in 0..<pageCount {
+            await requestAndWait(index, priority: false)
         }
     }
 
