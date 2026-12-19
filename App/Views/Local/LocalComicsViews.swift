@@ -16,9 +16,9 @@ public struct LocalComicsView: View {
     @State private var isLoading: Bool = false
     @State private var errorMessage: String?
     @State private var statusBanner: String?
+    @State private var statusToastTask: Task<Void, Never>?
 
     @State private var showImportSheet: Bool = false
-    @State private var showDownloadsSheet: Bool = false
     @State private var selectedForChapters: LocalComicItem?
     @State private var showChaptersDestination: Bool = false
     @State private var deleteTargets: [LocalComicItem] = []
@@ -30,20 +30,10 @@ public struct LocalComicsView: View {
 
     public var body: some View {
         List {
-            if let statusBanner {
-                Section {
-                    Label(statusBanner, systemImage: "checkmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
             if let errorMessage {
-                Section {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                }
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.red)
             }
 
             if !items.isEmpty {
@@ -52,7 +42,7 @@ public struct LocalComicsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .overlay {
             if items.isEmpty && !isLoading {
                 ContentUnavailableView(
@@ -62,7 +52,34 @@ public struct LocalComicsView: View {
                 )
             }
         }
-        .navigationTitle("本地漫画")
+        .overlay(alignment: .bottom) {
+            if let statusBanner {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.tint)
+                    Text(statusBanner)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(color: Color.black.opacity(0.16), radius: 8, y: 4)
+                .padding(.horizontal, 20)
+                .padding(.bottom, isSelecting ? 64 : 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .onTapGesture {
+                    dismissStatusToast()
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: statusBanner)
+        .onDisappear {
+            statusToastTask?.cancel()
+            statusToastTask = nil
+        }
+        .navigationTitle("本地")
         .searchable(text: $searchText, prompt: "搜索标题或作者")
         .onChange(of: searchText) { _, next in
             Task { await applySearch(next) }
@@ -85,35 +102,25 @@ public struct LocalComicsView: View {
                     }
                     .accessibilityLabel("完成")
                 } else {
+                    NavigationLink(value: OhoRoute.downloads(nil)) {
+                        Image(systemName: "arrow.down.circle")
+                    }
+                    .accessibilityLabel("下载")
+
+                    Button {
+                        isSelecting = true
+                        selectedIds.removeAll()
+                    } label: {
+                        Image(systemName: "checklist")
+                    }
+                    .accessibilityLabel("多选")
+
                     Button {
                         showImportSheet = true
                     } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
                     .accessibilityLabel("导入漫画")
-
-                    Button {
-                        showDownloadsSheet = true
-                    } label: {
-                        Image(systemName: "arrow.down.circle")
-                    }
-                    .accessibilityLabel("下载队列")
-
-                    Menu {
-                        Button {
-                            isSelecting = true
-                            selectedIds.removeAll()
-                        } label: {
-                            Label("多选", systemImage: "checklist")
-                        }
-                        Button {
-                            showImportSheet = true
-                        } label: {
-                            Label("导入 ZIP / CBZ", systemImage: "doc.zipper")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
                 }
             }
         }
@@ -137,16 +144,6 @@ public struct LocalComicsView: View {
         ) {
             NavigationStack {
                 ImportComicsSheet()
-            }
-        }
-        .sheet(
-            isPresented: $showDownloadsSheet,
-            onDismiss: {
-                Task { await reload() }
-            }
-        ) {
-            NavigationStack {
-                DownloadsView()
             }
         }
         .navigationDestination(isPresented: $showChaptersDestination) {
@@ -177,61 +174,36 @@ public struct LocalComicsView: View {
 
     @ViewBuilder
     private func row(for item: LocalComicItem) -> some View {
-        Button {
+        let rowContent = ComicRowView(
+            comic: item.summary,
+            sourceBadge: item.isImported ? "Local" : item.summary.sourceId,
+            isSelecting: isSelecting,
+            isSelected: selectedIds.contains(item.id)
+        )
+        .contentShape(Rectangle())
+
+        Group {
             if isSelecting {
-                toggleSelection(item.id)
+                Button {
+                    toggleSelection(item.id)
+                } label: {
+                    rowContent
+                }
+                .buttonStyle(.plain)
+            } else if item.isImported {
+                NavigationLink(value: OhoRoute.comicDetail(item.summary)) {
+                    rowContent
+                }
             } else {
-                selectedForChapters = item
-                showChaptersDestination = true
-            }
-        } label: {
-            HStack(spacing: 12) {
-                if isSelecting {
-                    Image(systemName: selectedIds.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(selectedIds.contains(item.id) ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
-                }
-
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(.secondarySystemGroupedBackground))
-                    .frame(width: 48, height: 64)
-                    .overlay {
-                        Image(systemName: item.isImported ? "doc.zipper" : "arrow.down.doc")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                    }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-
-                    HStack(spacing: 8) {
-                        Text(item.isImported ? "导入" : "下载")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(.tertiarySystemFill), in: Capsule())
-                            .foregroundStyle(.secondary)
-
-                        Text("\(item.chapterCount) 章节 · \(item.pageCount) 页")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Spacer()
-
-                if !isSelecting {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                NavigationLink(
+                    value: OhoRoute.reader(
+                        ReaderRoutePayload(comic: item.summary, isOffline: true)
+                    )
+                ) {
+                    rowContent
                 }
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .contextMenu {
             Button {
                 selectedForChapters = item
@@ -344,7 +316,7 @@ public struct LocalComicsView: View {
             selectedIds.removeAll()
             isSelecting = false
             items = await viewModel.filteredItems
-            statusBanner = "已删除 \(targets.count) 本漫画"
+            showStatus("已删除 \(targets.count) 本漫画")
             errorMessage = nil
         } catch {
             errorMessage = "\(error)"
@@ -374,7 +346,7 @@ public struct LocalComicsView: View {
             }
             selectedIds.removeAll()
             isSelecting = false
-            statusBanner = "已添加 \(targets.count) 本漫画到收藏"
+            showStatus("已添加 \(targets.count) 本漫画到收藏")
             errorMessage = nil
         } catch {
             errorMessage = "\(error)"
@@ -404,12 +376,37 @@ public struct LocalComicsView: View {
         let cleaned = raw.components(separatedBy: invalid).joined(separator: "_")
         return cleaned.isEmpty ? "comic.cbz" : cleaned
     }
+
+    private func showStatus(_ message: String) {
+        statusToastTask?.cancel()
+        statusBanner = message
+        statusToastTask = Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            statusBanner = nil
+        }
+    }
+
+    private func dismissStatusToast() {
+        statusToastTask?.cancel()
+        statusToastTask = nil
+        statusBanner = nil
+    }
 }
 
 extension LocalComicItem {
     fileprivate var isImported: Bool {
         if case .imported = self { return true }
         return false
+    }
+
+    fileprivate var summary: ComicSummary {
+        switch self {
+        case .imported(let comic):
+            return comic.summary
+        case .downloaded(let comic, _):
+            return comic
+        }
     }
 }
 
@@ -453,48 +450,49 @@ public struct LocalChaptersView: View {
     public var body: some View {
         List {
             if let errorMessage {
-                Section {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                }
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.red)
             }
 
-            Section {
-                ForEach(chapterRows) { row in
+            ForEach(chapterRows) { row in
+                if isSelecting {
                     Button {
-                        if isSelecting {
-                            if selectedIds.contains(row.id) {
-                                selectedIds.remove(row.id)
-                            } else {
-                                selectedIds.insert(row.id)
-                            }
+                        if selectedIds.contains(row.id) {
+                            selectedIds.remove(row.id)
+                        } else {
+                            selectedIds.insert(row.id)
                         }
                     } label: {
                         HStack(spacing: 12) {
-                            if isSelecting {
-                                Image(systemName: selectedIds.contains(row.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(selectedIds.contains(row.id) ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.title)
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
-                                Text("\(row.pageCount) 页")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                            Image(systemName: selectedIds.contains(row.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selectedIds.contains(row.id) ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
+                            Text(row.title)
+                                .font(.body)
+                                .foregroundStyle(.primary)
                             Spacer()
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                } else {
+                    NavigationLink(
+                        value: OhoRoute.reader(
+                            ReaderRoutePayload(
+                                comic: item.summary,
+                                initialChapterId: row.id,
+                                isOffline: true
+                            )
+                        )
+                    ) {
+                        Text(row.title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                    }
                 }
-            } header: {
-                Text("共 \(chapterRows.count) 章节")
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .navigationTitle(item.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

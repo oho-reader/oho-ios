@@ -39,6 +39,7 @@ struct FavoritesView: View {
     @State private var showComicOrderSheet = false
     @State private var exportURL: URL?
     @State private var statusMessage: String?
+    @State private var statusToastTask: Task<Void, Never>?
     @State private var errorMessage: String?
     @State private var isLoading = false
 
@@ -46,6 +47,9 @@ struct FavoritesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            folderControlBar
+            Divider()
+
             if isSearchBarVisible, case .local = mode {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -79,15 +83,6 @@ struct FavoritesView: View {
                     .padding(.vertical, 6)
             }
 
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-            }
-
             contentList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -114,48 +109,40 @@ struct FavoritesView: View {
                 )
             }
         }
-        .navigationTitle(currentTitle)
+        .navigationTitle("收藏")
         .navigationBarTitleDisplayMode(.large)
+        .overlay(alignment: .bottom) {
+            if let statusMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.tint)
+                    Text(statusMessage)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(color: Color.black.opacity(0.16), radius: 8, y: 4)
+                .padding(.horizontal, 20)
+                .padding(.bottom, isSelecting ? 64 : 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .onTapGesture {
+                    dismissStatusToast()
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: statusMessage)
+        .onDisappear {
+            statusToastTask?.cancel()
+            statusToastTask = nil
+        }
         .onChange(of: searchQuery) { _, newValue in
             Task {
                 if case .local = mode, let localVM {
                     await localVM.setSearchQuery(newValue)
                     displayedLocal = await localVM.displayedComics
-                }
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 12) {
-                    Button {
-                        showFolderSwitcher = true
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .accessibilityLabel("切换文件夹")
-
-                    if case .local = mode {
-                        Button {
-                            showFilterSort = true
-                        } label: {
-                            Image(systemName: "line.3.horizontal.decrease.circle")
-                        }
-                        .accessibilityLabel("筛选与排序")
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                isSearchBarVisible.toggle()
-                                if !isSearchBarVisible {
-                                    searchQuery = ""
-                                }
-                            }
-                        } label: {
-                            Image(systemName: isSearchBarVisible ? "magnifyingglass.circle.fill" : "magnifyingglass")
-                        }
-                        .accessibilityLabel("搜索收藏")
-                    }
-
-                    folderMenu
                 }
             }
         }
@@ -273,6 +260,66 @@ struct FavoritesView: View {
         }
     }
 
+    // MARK: - Secondary Folder Bar
+
+    private var folderControlBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                showFolderSwitcher = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.subheadline.weight(.medium))
+                    Text(currentTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.primary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("切换文件夹")
+
+            Spacer(minLength: 8)
+
+            if case .local = mode {
+                Button {
+                    showFilterSort = true
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.body)
+                }
+                .accessibilityLabel("筛选与排序")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isSearchBarVisible.toggle()
+                        if !isSearchBarVisible {
+                            searchQuery = ""
+                        }
+                    }
+                } label: {
+                    Image(systemName: isSearchBarVisible ? "magnifyingglass.circle.fill" : "magnifyingglass")
+                        .font(.body)
+                }
+                .accessibilityLabel("搜索收藏")
+            }
+
+            Button {
+                isSelecting.toggle()
+                if !isSelecting { selectedKeys.removeAll() }
+            } label: {
+                Image(systemName: isSelecting ? "checkmark" : "checklist")
+                    .font(.body)
+            }
+            .accessibilityLabel(isSelecting ? "完成" : "多选")
+
+            folderMenu
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color(.systemBackground))
+    }
+
     // MARK: - Content
 
     @ViewBuilder
@@ -289,7 +336,7 @@ struct FavoritesView: View {
                 List(displayedLocal, id: \.identity.key) { item in
                     let summary = snapshot.summary(for: item)
                     let history = historyByKey[item.identity.key]
-                    localRow(summary: summary, history: history)
+                    localRow(item: item, summary: summary, history: history)
                 }
                 .listStyle(.plain)
             }
@@ -311,11 +358,12 @@ struct FavoritesView: View {
     }
 
     @ViewBuilder
-    private func localRow(summary: ComicSummary, history: HistoryEntry?) -> some View {
+    private func localRow(item: FavoriteComic, summary: ComicSummary, history: HistoryEntry?) -> some View {
         let key = summary.identity.key
+        let addedDateText = Self.formatAddedDate(item.addedAt)
         let row = ComicRowView(
             comic: summary,
-            footer: history.map { "第 \($0.chapterNumber) 章 · \($0.pageIndex + 1)/\($0.pageCount)" },
+            footer: addedDateText,
             sourceBadge: sourceNames[summary.sourceId] ?? summary.sourceId,
             isFavorited: true,
             progressBadge: history?.progressLabel,
@@ -396,7 +444,7 @@ struct FavoritesView: View {
                     Button {
                         Task {
                             _ = try? await localVM?.copyToLocal(comics: [item.summary])
-                            statusMessage = "已复制到本地收藏"
+                            showStatus("已复制到本地收藏")
                         }
                     } label: {
                         Label("添加到本地收藏", systemImage: "bookmark.fill")
@@ -789,7 +837,7 @@ struct FavoritesView: View {
         do {
             let all = try await container.sourceFavoritesRepository.allComics(sourceId: sourceId, folderId: folderId)
             _ = try await localVM?.copyToLocal(comics: all.map(\.summary), newListName: name)
-            statusMessage = "已将 \(all.count) 本漫画复制到本地收藏夹“\(name)”"
+            showStatus("已将 \(all.count) 本漫画复制到本地收藏夹“\(name)”")
             await refreshLocalState()
         } catch {
             errorMessage = "\(error)"
@@ -868,7 +916,7 @@ struct FavoritesView: View {
                 .map(\.summary)
         }
         _ = try? await localVM?.copyToLocal(comics: summaries)
-        statusMessage = "已复制 \(summaries.count) 项到本地收藏"
+        showStatus("已复制 \(summaries.count) 项到本地收藏")
         await refreshLocalState()
     }
 
@@ -896,7 +944,7 @@ struct FavoritesView: View {
                 count += 1
             }
         }
-        statusMessage = "已刷新 \(count)/\(identities.count) 项信息"
+        showStatus("已刷新 \(count)/\(identities.count) 项信息")
         await refreshLocalState()
     }
 
@@ -916,6 +964,32 @@ struct FavoritesView: View {
         }
         let data = Data(lines.joined(separator: "\n").utf8)
         exportURL = try? DocumentPickerIO.writeTemporaryExport(data: data, filename: "oho-favorites.txt")
+    }
+
+    private func showStatus(_ message: String) {
+        statusToastTask?.cancel()
+        statusMessage = message
+        statusToastTask = Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            statusMessage = nil
+        }
+    }
+
+    private func dismissStatusToast() {
+        statusToastTask?.cancel()
+        statusToastTask = nil
+        statusMessage = nil
+    }
+
+    private static func formatAddedDate(_ timestampMs: Int64) -> String? {
+        guard timestampMs > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: Double(timestampMs) / 1000.0)
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        guard let year = components.year, let month = components.month, let day = components.day else {
+            return nil
+        }
+        return String(format: "%04d-%02d-%02d", year, month, day)
     }
 }
 

@@ -102,19 +102,9 @@ struct HomeView: View {
                         Text("\(localComicCount)")
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Color(.tertiarySystemFill), in: Capsule())
-                    } else if entry.card == .following {
-                        let unreadCount = previews.following.filter(\.hasUpdates).count
-                        if unreadCount > 0 {
-                            Text("\(unreadCount) 更新")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(.tint, in: Capsule())
-                        }
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
 
                     Spacer()
@@ -127,10 +117,12 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
 
-            if entry.card == .localComics {
-                HStack(spacing: 10) {
-                    Spacer()
+            if entry.showsThumbnails {
+                thumbnailStrip(for: entry.card)
+            }
 
+            if entry.card == .localComics {
+                HStack(spacing: 12) {
                     if activeDownloadCount > 0 {
                         NavigationLink(value: OhoRoute.downloads(nil)) {
                             Label("\(activeDownloadCount) 个任务", systemImage: "arrow.down.circle")
@@ -139,6 +131,8 @@ struct HomeView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
+
+                    Spacer()
 
                     Button {
                         showImportSheet = true
@@ -149,10 +143,6 @@ struct HomeView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-            }
-
-            if entry.showsThumbnails {
-                thumbnailStrip(for: entry.card)
             }
         }
         .padding(14)
@@ -166,13 +156,10 @@ struct HomeView: View {
         case .following:
             if !previews.following.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 10) {
+                    LazyHStack(spacing: 8) {
                         ForEach(Array(previews.following.prefix(10)), id: \.comic.identity.key) { entry in
                             NavigationLink(value: OhoRoute.comicDetail(entry.comic)) {
-                                HomePreviewThumbnail(
-                                    comic: entry.comic,
-                                    badgeText: entry.hasUpdates ? "\(entry.unread.count)" : nil
-                                )
+                                HomePreviewThumbnail(comic: entry.comic)
                             }
                             .buttonStyle(.plain)
                         }
@@ -182,10 +169,10 @@ struct HomeView: View {
         case .imageFavorites:
             if !previews.imageFavorites.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 10) {
+                    LazyHStack(spacing: 8) {
                         ForEach(Array(previews.imageFavorites.prefix(10)), id: \.key) { item in
                             NavigationLink(value: OhoRoute.homeDestination(.imageFavorites)) {
-                                FavoriteImageThumbnailView(item: item, width: 96, height: 128)
+                                FavoriteImageThumbnailView(item: item, width: 96, height: 128, cornerRadius: 6)
                             }
                             .buttonStyle(.plain)
                         }
@@ -195,10 +182,10 @@ struct HomeView: View {
         case .history:
             if !previews.history.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 10) {
+                    LazyHStack(spacing: 8) {
                         ForEach(Array(previews.history.prefix(10)), id: \.identity.key) { entry in
                             NavigationLink(value: OhoRoute.comicDetail(entry.summary)) {
-                                HomePreviewThumbnail(comic: entry.summary, badgeText: entry.progressLabel)
+                                HomePreviewThumbnail(comic: entry.summary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -208,10 +195,10 @@ struct HomeView: View {
         case .readLater:
             if !previews.readLater.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 10) {
+                    LazyHStack(spacing: 8) {
                         ForEach(Array(previews.readLater.prefix(10)), id: \.identity.key) { entry in
                             NavigationLink(value: OhoRoute.comicDetail(entry.summary)) {
-                                HomePreviewThumbnail(comic: entry.summary, badgeText: nil)
+                                HomePreviewThumbnail(comic: entry.summary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -221,11 +208,10 @@ struct HomeView: View {
         case .localComics:
             if !previews.localComics.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 10) {
+                    LazyHStack(spacing: 8) {
                         ForEach(Array(previews.localComics.prefix(10)), id: \.id) { comic in
-                            let summary = ComicSummary(sourceId: "local", id: comic.id, title: comic.title)
                             NavigationLink(value: OhoRoute.localChapters(.local(comic.id))) {
-                                HomePreviewThumbnail(comic: summary, badgeText: "\(comic.chapters.count) 章")
+                                HomePreviewThumbnail(comic: comic.summary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -248,28 +234,10 @@ struct HomeView: View {
 
 private struct HomePreviewThumbnail: View {
     let comic: ComicSummary
-    let badgeText: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ZStack(alignment: .bottomTrailing) {
-                ComicCoverImageView(comic: comic, width: 96, height: 128, cornerRadius: 8)
-                if let badgeText, !badgeText.isEmpty {
-                    Text(badgeText)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 4))
-                        .padding(4)
-                }
-            }
-            Text(comic.title)
-                .font(.caption2)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .frame(width: 96, alignment: .leading)
-        }
+        ComicCoverImageView(comic: comic, width: 96, height: 128, cornerRadius: 6)
+            .accessibilityLabel(comic.title)
     }
 }
 
@@ -281,24 +249,45 @@ struct FavoriteImageThumbnailView: View {
     var width: CGFloat? = nil
     var height: CGFloat? = nil
     var cornerRadius: CGFloat = 8
+    var preserveAspectRatio: Bool = false
 
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(Color(.tertiarySystemFill))
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
+        Group {
+            if preserveAspectRatio {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                } else {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(Color(.tertiarySystemFill))
+                        .aspectRatio(0.75, contentMode: .fit)
+                        .overlay {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                }
             } else {
-                ProgressView()
-                    .controlSize(.small)
+                ZStack {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(Color(.tertiarySystemFill))
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+                .frame(width: width, height: height)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
         }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .task(id: item.key) {
             if let data = try? await container.imageFavoritesRepository.image(for: item),
                 let decoded = UIImage(data: data)

@@ -37,7 +37,7 @@ struct FollowingView: View {
             } else {
                 List {
                     if !updatedEntries.isEmpty {
-                        Section("有更新 (\(updatedEntries.count))") {
+                        Section("有更新") {
                             ForEach(updatedEntries, id: \.comic.identity.key) { entry in
                                 followingRow(entry)
                             }
@@ -45,14 +45,14 @@ struct FollowingView: View {
                     }
 
                     if !otherEntries.isEmpty {
-                        Section("其他追更 (\(otherEntries.count))") {
+                        Section("其他追更") {
                             ForEach(otherEntries, id: \.comic.identity.key) { entry in
                                 followingRow(entry)
                             }
                         }
                     }
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
             }
 
             if isSelecting {
@@ -98,6 +98,14 @@ struct FollowingView: View {
                 }
                 .disabled(isChecking)
                 .accessibilityLabel("检查全部更新")
+
+                Button {
+                    isSelecting.toggle()
+                    if !isSelecting { selectedKeys.removeAll() }
+                } label: {
+                    Image(systemName: isSelecting ? "checkmark" : "checklist")
+                }
+                .accessibilityLabel(isSelecting ? "完成" : "多选")
 
                 Button {
                     showAutoCheckSheet = true
@@ -284,6 +292,27 @@ struct HistoryView: View {
                     } else {
                         NavigationLink(value: OhoRoute.comicDetail(entry.summary)) {
                             row
+                        }
+                        .contextMenu {
+                            NavigationLink(
+                                value: OhoRoute.reader(
+                                    ReaderRoutePayload(
+                                        comic: entry.summary,
+                                        initialChapterId: entry.chapterId,
+                                        initialPageIndex: entry.pageIndex
+                                    )
+                                )
+                            ) {
+                                Label("继续阅读", systemImage: "book.pages")
+                            }
+                            Button(role: .destructive) {
+                                Task {
+                                    try? await container.historyRepository.delete(identities: [entry.identity])
+                                    await load()
+                                }
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
@@ -690,19 +719,47 @@ struct ImageFavoritesView: View {
     private var masonryLayout: some View {
         let left = filteredItems.enumerated().filter { $0.offset % 2 == 0 }
         let right = filteredItems.enumerated().filter { $0.offset % 2 == 1 }
-        return HStack(alignment: .top, spacing: 6) {
-            LazyVStack(spacing: 6) {
+        return HStack(alignment: .top, spacing: 12) {
+            LazyVStack(spacing: 12) {
                 ForEach(left, id: \.element.key) { index, item in
-                    cellView(item: item, index: index, aspectRatio: index % 4 == 0 ? 0.68 : 0.85)
+                    masonryCellView(item: item, index: index)
                 }
             }
-            LazyVStack(spacing: 6) {
+            LazyVStack(spacing: 12) {
                 ForEach(right, id: \.element.key) { index, item in
-                    cellView(item: item, index: index, aspectRatio: index % 4 == 1 ? 0.92 : 0.72)
+                    masonryCellView(item: item, index: index)
                 }
             }
         }
-        .padding(6)
+        .padding(16)
+    }
+
+    private func masonryCellView(item: ImageFavorite, index: Int) -> some View {
+        let isSelected = selectedKeys.contains(item.key)
+        return Button {
+            if isSelecting {
+                if isSelected {
+                    selectedKeys.remove(item.key)
+                } else {
+                    selectedKeys.insert(item.key)
+                }
+            } else {
+                viewerIndex = index
+            }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                FavoriteImageThumbnailView(item: item, cornerRadius: 8, preserveAspectRatio: true)
+
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.white))
+                        .shadow(radius: 2)
+                        .padding(6)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private func cellView(item: ImageFavorite, index: Int, aspectRatio: CGFloat) -> some View {

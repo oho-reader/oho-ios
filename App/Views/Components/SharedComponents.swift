@@ -374,16 +374,19 @@ struct ComicRowView: View {
                         Text(footer)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                     Spacer(minLength: 4)
                     if let sourceBadge, !sourceBadge.isEmpty {
                         Text(sourceBadge)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tint)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color(.secondarySystemFill), in: Capsule())
+                            .background(
+                                TintShapeStyle.tint.opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
                             .lineLimit(1)
                     }
                 }
@@ -391,42 +394,47 @@ struct ComicRowView: View {
             .frame(minHeight: 128, alignment: .topLeading)
         }
         .padding(.vertical, 4)
+        .background(
+            isSelected
+                ? AnyShapeStyle(TintShapeStyle.tint.opacity(0.10))
+                : AnyShapeStyle(Color.clear),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
         .contentShape(Rectangle())
     }
 
     private var coverWithBadges: some View {
-        ZStack {
+        let showBookmark = showFavoriteBadge && isFavorited
+        let progressText = (showProgressBadge ? progressBadge : nil).flatMap { $0.isEmpty ? nil : $0 }
+
+        return ZStack(alignment: .topLeading) {
             ComicCoverImageView(comic: comic, width: 96, height: 128, cornerRadius: 8)
 
-            if showFavoriteBadge && isFavorited {
-                VStack {
-                    HStack {
+            if showBookmark || progressText != nil {
+                HStack(spacing: 3) {
+                    if showBookmark {
                         Image(systemName: "bookmark.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.white)
-                            .padding(5)
-                            .background(TintShapeStyle.tint.opacity(0.9), in: Circle())
-                        Spacer()
-                    }
-                    Spacer()
-                }
-                .padding(4)
-            }
-
-            if showProgressBadge, let progressBadge, !progressBadge.isEmpty {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Text(progressBadge)
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    if let progressText {
+                        Text(progressText)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
                     }
                 }
-                .padding(4)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    TintShapeStyle.tint,
+                    in: UnevenRoundedRectangle(
+                        topLeadingRadius: 8,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 6,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                )
             }
         }
         .frame(width: 96, height: 128)

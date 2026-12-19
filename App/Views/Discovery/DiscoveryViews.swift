@@ -212,7 +212,7 @@ public struct ExploreView: View {
                                     Button {
                                         selectedComic = comic
                                     } label: {
-                                        ComicRowView(comic: comic)
+                                        ComicRowView(comic: comic, sourceBadge: entry.manifest.name)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -257,7 +257,7 @@ public struct ExploreView: View {
                         Button {
                             selectedComic = comic
                         } label: {
-                            ComicRowView(comic: comic)
+                            ComicRowView(comic: comic, sourceBadge: selectedEntry?.manifest.name)
                         }
                         .buttonStyle(.plain)
                     }
@@ -431,15 +431,11 @@ public struct CategoryView: View {
                             ForEach(groups, id: \.title) { group in
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text(group.title)
-                                        .font(.headline)
-                                        .foregroundStyle(.secondary)
+                                        .font(.title3.weight(.semibold))
+                                        .foregroundStyle(.primary)
                                         .padding(.horizontal, 16)
 
-                                    LazyVGrid(
-                                        columns: [GridItem(.adaptive(minimum: 96), spacing: 8)],
-                                        alignment: .leading,
-                                        spacing: 8
-                                    ) {
+                                    JustifiedFlowLayout(spacing: 12, justifyRows: false) {
                                         ForEach(group.items, id: \.title) { entry in
                                             Button {
                                                 selectedEntry = entry
@@ -447,11 +443,10 @@ public struct CategoryView: View {
                                                 Text(entry.title)
                                                     .font(.subheadline)
                                                     .lineLimit(1)
-                                                    .frame(maxWidth: .infinity)
-                                                    .padding(.horizontal, 12)
-                                                    .padding(.vertical, 8)
+                                                    .padding(.horizontal, 14)
+                                                    .padding(.vertical, 9)
                                                     .background(
-                                                        Capsule()
+                                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                                                             .fill(Color(.secondarySystemFill))
                                                     )
                                                     .foregroundStyle(.primary)
@@ -595,7 +590,7 @@ public struct CategoryListView: View {
                         Button {
                             selectedComic = comic
                         } label: {
-                            ComicRowView(comic: comic)
+                            ComicRowView(comic: comic, sourceBadge: entry.source.name)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1181,6 +1176,7 @@ private struct SearchNavigationTarget: Identifiable, Hashable {
 /// Wraps capsule choice chips at natural width and justifies full rows like Flutter's `JustifiedChoices`.
 private struct JustifiedFlowLayout: Layout {
     var spacing: CGFloat = 8
+    var justifyRows: Bool = true
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
@@ -1198,7 +1194,7 @@ private struct JustifiedFlowLayout: Layout {
         var y = bounds.minY
         for (rowIndex, row) in rows.enumerated() {
             let isLastRow = rowIndex == rows.count - 1
-            let extraPerItem: CGFloat = (!isLastRow && row.items.count > 1)
+            let extraPerItem: CGFloat = (justifyRows && !isLastRow && row.items.count > 1)
                 ? max(0, bounds.width - row.usedWidth) / CGFloat(row.items.count)
                 : 0
             var x = bounds.minX
