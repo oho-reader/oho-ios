@@ -198,11 +198,15 @@ public struct BackupView: View {
                 BackupShareSheet(url: shareURL)
             }
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: Self.backupUTTypes
-        ) { result in
-            Task { await handleImportFile(result) }
+        .sheet(isPresented: $showFileImporter) {
+            DocumentPickerSheet(
+                contentTypes: Self.backupUTTypes,
+                allowsMultipleSelection: false,
+                onPick: { urls in
+                    guard let url = urls.first else { return }
+                    Task { await handleImportFile(.success(url)) }
+                }
+            )
         }
         .alert("确认覆盖恢复？", isPresented: $showOverwriteConfirm) {
             Button("覆盖恢复", role: .destructive) {

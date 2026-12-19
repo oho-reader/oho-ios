@@ -100,18 +100,15 @@ public struct DiagnosticsView: View {
                 .accessibilityLabel("刷新")
 
                 Menu {
-                    Toggle(
-                        "详细日志 (Verbose)",
-                        isOn: Binding(
-                            get: { isVerbose },
-                            set: { next in
-                                Task {
-                                    guard let viewModel else { return }
-                                    await viewModel.setVerbose(next)
-                                    await syncState()
-                                }
-                            }
-                        ))
+                    Button {
+                        Task {
+                            guard let viewModel else { return }
+                            await viewModel.setVerbose(!isVerbose)
+                            await syncState()
+                        }
+                    } label: {
+                        Label("详细日志", systemImage: isVerbose ? "checkmark.square.fill" : "square")
+                    }
                     Divider()
                     Button {
                         Task { await exportLogs(filteredOnly: false) }
@@ -127,8 +124,16 @@ public struct DiagnosticsView: View {
                     Button(role: .destructive) {
                         showClearConfirm = true
                     } label: {
-                        Label("清空全部日志", systemImage: "trash")
+                        Label {
+                            Text("清空全部日志")
+                                .foregroundStyle(.red)
+                        } icon: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(.red)
+                        }
                     }
+                    .tint(.red)
+                    .foregroundStyle(.red)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }

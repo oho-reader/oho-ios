@@ -574,20 +574,61 @@ public struct LocalChaptersView: View {
 
 // MARK: - ImportComicsSheet
 
-/// Guides the user through picking `.zip`/`.cbz` archives, previewing conflicts, and importing.
+private enum ComicImportMode: String, Identifiable, CaseIterable {
+    case singleArchive
+    case singleDirectory
+    case multipleArchive
+    case multipleDirectory
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .singleArchive: return "单部漫画（压缩包）"
+        case .singleDirectory: return "单部漫画（目录）"
+        case .multipleArchive: return "多部漫画（总压缩包）"
+        case .multipleDirectory: return "多部漫画（目录）"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .singleArchive: return "选择单个 .zip / .cbz 压缩包导入"
+        case .singleDirectory: return "选择包含图片或章节子目录的漫画文件夹"
+        case .multipleArchive: return "选择包含多部漫画目录或压缩包的总压缩包"
+        case .multipleDirectory: return "选择包含多部漫画子目录或压缩包的父文件夹"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .singleArchive: return "doc.zipper"
+        case .singleDirectory: return "folder"
+        case .multipleArchive: return "archivebox"
+        case .multipleDirectory: return "folder.badge.plus"
+        }
+    }
+
+    var contentTypes: [UTType] {
+        switch self {
+        case .singleArchive, .multipleArchive: return [.item]
+        case .singleDirectory, .multipleDirectory: return [.folder]
+        }
+    }
+}
+
+/// Guides the user through picking archives or directories in all 4 import modes, previewing conflicts, and importing.
 public struct ImportComicsSheet: View {
     @EnvironmentObject private var container: OhoAppContainer
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showFileImporter: Bool = false
+    @State private var activePickerMode: ComicImportMode?
     @State private var isWorking: Bool = false
     @State private var candidates: [ImportCandidate] = []
     @State private var selectedCandidateIndices: Set<Int> = []
     @State private var replaceExisting: Bool = false
     @State private var result: ImportResult?
     @State private var errorMessage: String?
-
-    private static let supportedTypes: [UTType] = [.zip, .archive, .data, .item]
 
     public init() {}
 
@@ -597,7 +638,7 @@ public struct ImportComicsSheet: View {
                 Section {
                     HStack(spacing: 12) {
                         ProgressView()
-                        Text("正在处理压缩包...")
+                        Text("正在扫描并解析漫画...")
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 4)
@@ -683,14 +724,35 @@ public struct ImportComicsSheet: View {
                     }
                 }
             } else if !isWorking {
-                Section {
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Label("选择 ZIP / CBZ 文件", systemImage: "doc.badge.plus")
+                Section("选择导入方式") {
+                    ForEach(ComicImportMode.allCases) { mode in
+                        Button {
+                            activePickerMode = mode
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: mode.systemImage)
+                                    .font(.title3)
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(mode.title)
+                                        .font(.body)
+                                        .foregroundStyle(.primary)
+                                    Text(mode.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 } footer: {
-                    Text("支持多选包含图片或 ComicInfo.xml 的压缩包。")
+                    Text("支持读取图片文件夹、.zip / .cbz 压缩包及可选的 ComicInfo.xml 元数据。")
                 }
             }
         }
@@ -714,42 +776,63 @@ public struct ImportComicsSheet: View {
                 }
             }
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: Self.supportedTypes,
-            allowsMultipleSelection: true
-        ) { fileResult in
-            Task { await handlePickedFiles(fileResult) }
+        .sheet(item: $activePickerMode) { mode in
+            DocumentPickerSheet(
+                contentTypes: mode.contentTypes,
+                allowsMultipleSelection: false,
+                onPick: { urls in
+                    guard let url = urls.first else { return }
+                    Task { await handlePickedURL(url, mode: mode) }
+                }
+            )
         }
     }
 
-    private func handlePickedFiles(_ fileResult: Result<[URL], Error>) async {
-        switch fileResult {
-        case .failure(let error):
-            errorMessage = "\(error)"
-        case .success(let urls):
-            guard !urls.isEmpty else { return }
-            isWorking = true
-            errorMessage = nil
-            result = nil
-            defer { isWorking = false }
+    private func handlePickedURL(_ url: URL, mode: ComicImportMode) async {
+        isWorking = true
+        errorMessage = nil
+        result = nil
+        defer { isWorking = false }
 
-            var prepared: [ImportCandidate] = []
-            for url in urls {
-                do {
-                    let data = try DocumentPickerIO.readSecurityScopedData(from: url)
-                    let candidate = try await container.importedComicsRepository.prepareZIPImport(
-                        archiveData: data,
-                        filename: url.lastPathComponent,
-                        codec: container.deflateCodec
-                    )
-                    prepared.append(candidate)
-                } catch {
-                    errorMessage = "\(url.lastPathComponent): \(error)"
-                }
+        do {
+            let prepared: [ImportCandidate]
+            switch mode {
+            case .singleArchive:
+                let data = try DocumentPickerIO.readSecurityScopedData(from: url)
+                let candidate = try await container.importedComicsRepository.prepareZIPImport(
+                    archiveData: data,
+                    filename: url.lastPathComponent,
+                    codec: container.deflateCodec
+                )
+                prepared = [candidate]
+            case .multipleArchive:
+                let data = try DocumentPickerIO.readSecurityScopedData(from: url)
+                prepared = try await container.importedComicsRepository.prepareMultiZIPImport(
+                    archiveData: data,
+                    filename: url.lastPathComponent,
+                    codec: container.deflateCodec
+                )
+            case .singleDirectory:
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                prepared = try await container.importedComicsRepository.prepareDirectoryImport(
+                    directoryURL: url,
+                    multiple: false,
+                    codec: container.deflateCodec
+                )
+            case .multipleDirectory:
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                prepared = try await container.importedComicsRepository.prepareDirectoryImport(
+                    directoryURL: url,
+                    multiple: true,
+                    codec: container.deflateCodec
+                )
             }
             candidates = prepared
             selectedCandidateIndices = Set(prepared.indices)
+        } catch {
+            errorMessage = "\(url.lastPathComponent): \(error)"
         }
     }
 

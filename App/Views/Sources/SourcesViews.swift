@@ -83,11 +83,15 @@ public struct SourcesView: View {
             await initializeIfNeeded()
             await reload()
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: Self.scriptTypes
-        ) { result in
-            Task { await handleScriptImport(result) }
+        .sheet(isPresented: $showFileImporter) {
+            DocumentPickerSheet(
+                contentTypes: Self.scriptTypes,
+                allowsMultipleSelection: false,
+                onPick: { urls in
+                    guard let url = urls.first else { return }
+                    Task { await handleScriptImport(.success(url)) }
+                }
+            )
         }
         .alert("替换已有漫画源？", isPresented: $showReplaceConfirm) {
             Button("替换", role: .destructive) {

@@ -1,6 +1,7 @@
 import OhoCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - Navigation Routes
 
@@ -101,6 +102,65 @@ struct ActivityShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - Document Picker Sheet
+
+/// Native `UIDocumentPickerViewController` wrapper supporting files and folders reliably on iOS.
+public struct DocumentPickerSheet: UIViewControllerRepresentable {
+    public let contentTypes: [UTType]
+    public var allowsMultipleSelection: Bool
+    public let onPick: ([URL]) -> Void
+    public let onCancel: () -> Void
+
+    public init(
+        contentTypes: [UTType],
+        allowsMultipleSelection: Bool = false,
+        onPick: @escaping ([URL]) -> Void,
+        onCancel: @escaping () -> Void = {}
+    ) {
+        self.contentTypes = contentTypes
+        self.allowsMultipleSelection = allowsMultipleSelection
+        self.onPick = onPick
+        self.onCancel = onCancel
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick, onCancel: onCancel)
+    }
+
+    public func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let controller = UIDocumentPickerViewController(
+            forOpeningContentTypes: contentTypes,
+            asCopy: false
+        )
+        controller.allowsMultipleSelection = allowsMultipleSelection
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    public func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    public final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let onPick: ([URL]) -> Void
+        private let onCancel: () -> Void
+
+        init(onPick: @escaping ([URL]) -> Void, onCancel: @escaping () -> Void) {
+            self.onPick = onPick
+            self.onCancel = onCancel
+        }
+
+        public func documentPicker(
+            _ controller: UIDocumentPickerViewController,
+            didPickDocumentsAt urls: [URL]
+        ) {
+            onPick(urls)
+        }
+
+        public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onCancel()
+        }
+    }
 }
 
 // MARK: - Comic Cover Image

@@ -123,34 +123,140 @@ public actor ImportedComicsRepository {
     ) async throws -> ImportCandidate {
         let entries = try ZIPArchive.read(archiveData, codec: codec)
         let filtered = entries.filter { !Self.isIgnoredEntry($0.path) }
-
-        let metadata = Self.extractMetadata(from: filtered)
         let fallbackTitle = Self.stripExtension(filename)
-        let resolvedTitle =
-            Self.nonEmpty(metadata.title)
-            ?? Self.nonEmpty(metadata.series)
-            ?? (fallbackTitle.isEmpty ? "未命名漫画" : fallbackTitle)
-
-        let imageEntries = filtered.filter { Self.isImagePath($0.path) }
-        guard !imageEntries.isEmpty else {
+        let existing = try await store.list()
+        guard let candidate = Self.buildCandidate(from: filtered, fallbackTitle: fallbackTitle, existing: existing)
+        else {
             throw LibraryValidationError("压缩包中未找到受支持的图片文件")
         }
+        return candidate
+    }
 
-        let chapters = Self.groupChapters(from: imageEntries, defaultTitle: resolvedTitle)
-        let existing = try await store.list()
-        let isConflict = existing.contains { comic in
-            if let stableId = metadata.stableId, !stableId.isEmpty, comic.metadata.stableId == stableId {
-                return true
+    public func prepareMultiZIPImport(
+        archiveData: Data,
+        filename: String,
+        codec: (any DeflateCodec)? = nil
+    ) async throws -> [ImportCandidate] {
+        let entries = try ZIPArchive.read(archiveData, codec: codec)
+        let filtered = entries.filter { !Self.isIgnoredEntry($0.path) }
+        let unwrapped = Self.unwrapSingleWrapperIfMulti(filtered)
+
+        var folderGroups: [String: [ZIPEntry]] = [:]
+        var nestedArchives: [ZIPEntry] = []
+
+        for entry in unwrapped {
+            let parts = entry.path.split(separator: "/").map(String.init)
+            if parts.count == 1, Self.isArchivePath(parts[0]) {
+                nestedArchives.append(entry)
+            } else if parts.count >= 2 {
+                let topFolder = parts[0]
+                let relativePath = parts.dropFirst().joined(separator: "/")
+                folderGroups[topFolder, default: []].append(
+                    ZIPEntry(
+                        path: relativePath,
+                        data: entry.data,
+                        crc32: entry.crc32,
+                        compressionMethod: entry.compressionMethod
+                    )
+                )
             }
-            return Self.normalizedTitle(comic.title) == Self.normalizedTitle(resolvedTitle)
         }
 
-        return ImportCandidate(
-            title: resolvedTitle,
-            chapters: chapters,
-            metadata: metadata,
-            isConflict: isConflict
+        enum GroupItem {
+            case folder(name: String, entries: [ZIPEntry])
+            case archive(entry: ZIPEntry)
+
+            var sortKey: String {
+                switch self {
+                case .folder(let name, _): return name
+                case .archive(let entry): return entry.path
+                }
+            }
+        }
+
+        var items: [GroupItem] = []
+        items.append(contentsOf: folderGroups.map { .folder(name: $0.key, entries: $0.value) })
+        items.append(contentsOf: nestedArchives.map { .archive(entry: $0) })
+        items.sort { NaturalCompare.compare($0.sortKey, $1.sortKey) == .orderedAscending }
+
+        let existing = try await store.list()
+        var candidates: [ImportCandidate] = []
+
+        for item in items {
+            switch item {
+            case .folder(let name, let groupEntries):
+                if let candidate = Self.buildCandidate(from: groupEntries, fallbackTitle: name, existing: existing) {
+                    candidates.append(candidate)
+                }
+            case .archive(let entry):
+                let candidate = try await prepareZIPImport(
+                    archiveData: entry.data,
+                    filename: entry.path,
+                    codec: codec
+                )
+                candidates.append(candidate)
+            }
+        }
+
+        guard !candidates.isEmpty else {
+            throw LibraryValidationError("总压缩包中未找到可导入的漫画")
+        }
+        return candidates
+    }
+
+    public func prepareDirectoryImport(
+        directoryURL: URL,
+        multiple: Bool,
+        codec: (any DeflateCodec)? = nil
+    ) async throws -> [ImportCandidate] {
+        let existing = try await store.list()
+
+        if !multiple {
+            let entries = try Self.collectDirectoryEntries(in: directoryURL)
+            let fallbackTitle = directoryURL.lastPathComponent
+            guard let candidate = Self.buildCandidate(from: entries, fallbackTitle: fallbackTitle, existing: existing)
+            else {
+                throw LibraryValidationError("目录中未找到可导入的漫画")
+            }
+            return [candidate]
+        }
+
+        let children = try FileManager.default.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
         )
+        let sortedChildren = children
+            .filter { !Self.isIgnoredDirectoryItem($0) }
+            .sorted { NaturalCompare.compare($0.lastPathComponent, $1.lastPathComponent) == .orderedAscending }
+
+        var candidates: [ImportCandidate] = []
+        for child in sortedChildren {
+            let values = try child.resourceValues(forKeys: [.isDirectoryKey])
+            if values.isDirectory == true {
+                let entries = try Self.collectDirectoryEntries(in: child)
+                if let candidate = Self.buildCandidate(
+                    from: entries,
+                    fallbackTitle: child.lastPathComponent,
+                    existing: existing
+                ) {
+                    candidates.append(candidate)
+                }
+            } else if Self.isArchivePath(child.lastPathComponent) {
+                let archiveData = try Data(contentsOf: child)
+                let candidate = try await prepareZIPImport(
+                    archiveData: archiveData,
+                    filename: child.lastPathComponent,
+                    codec: codec
+                )
+                candidates.append(candidate)
+            }
+        }
+
+        guard !candidates.isEmpty else {
+            throw LibraryValidationError("目录中未找到可导入的漫画")
+        }
+        return candidates
     }
 
     public func importCandidates(
@@ -276,6 +382,117 @@ public actor ImportedComicsRepository {
         guard let dot = path.lastIndex(of: ".") else { return false }
         let ext = path[path.index(after: dot)...].lowercased()
         return imageExtensions.contains(ext)
+    }
+
+    private static func isArchivePath(_ path: String) -> Bool {
+        guard let dot = path.lastIndex(of: ".") else { return false }
+        let ext = path[path.index(after: dot)...].lowercased()
+        return ext == "zip" || ext == "cbz"
+    }
+
+    private static func isIgnoredDirectoryItem(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return name.hasPrefix(".") || name == "__MACOSX" || name == "Thumbs.db"
+    }
+
+    private static func buildCandidate(
+        from entries: [ZIPEntry],
+        fallbackTitle: String,
+        existing: [ImportedComic]
+    ) -> ImportCandidate? {
+        let imageEntries = entries.filter { isImagePath($0.path) }
+        guard !imageEntries.isEmpty else { return nil }
+
+        let metadata = extractMetadata(from: entries)
+        let resolvedTitle =
+            nonEmpty(metadata.title)
+            ?? nonEmpty(metadata.series)
+            ?? (fallbackTitle.isEmpty ? "未命名漫画" : fallbackTitle)
+
+        let chapters = groupChapters(from: imageEntries, defaultTitle: resolvedTitle)
+        let isConflict = existing.contains { comic in
+            if let stableId = metadata.stableId, !stableId.isEmpty, comic.metadata.stableId == stableId {
+                return true
+            }
+            return normalizedTitle(comic.title) == normalizedTitle(resolvedTitle)
+        }
+
+        return ImportCandidate(
+            title: resolvedTitle,
+            chapters: chapters,
+            metadata: metadata,
+            isConflict: isConflict
+        )
+    }
+
+    private static func unwrapSingleWrapperIfMulti(_ entries: [ZIPEntry]) -> [ZIPEntry] {
+        var current = entries
+        while !current.isEmpty {
+            let splitPaths = current.map { $0.path.split(separator: "/").map(String.init) }
+            guard splitPaths.allSatisfy({ $0.count >= 2 }),
+                let firstRoot = splitPaths.first?.first,
+                splitPaths.allSatisfy({ $0.first == firstRoot })
+            else {
+                break
+            }
+            let children = Set(splitPaths.compactMap { parts -> String? in
+                parts.count >= 3 || isArchivePath(parts[1]) ? parts[1] : nil
+            })
+            if children.count >= 2 {
+                current = zip(current, splitPaths).map { entry, parts in
+                    ZIPEntry(
+                        path: parts.dropFirst().joined(separator: "/"),
+                        data: entry.data,
+                        crc32: entry.crc32,
+                        compressionMethod: entry.compressionMethod
+                    )
+                }
+            } else {
+                break
+            }
+        }
+        return current
+    }
+
+    private static func collectDirectoryEntries(in rootURL: URL) throws -> [ZIPEntry] {
+        let fm = FileManager.default
+        let resolvedRoot = rootURL.resolvingSymlinksInPath()
+        let rootComponents = resolvedRoot.pathComponents
+        guard
+            let enumerator = fm.enumerator(
+                at: rootURL,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
+            return []
+        }
+
+        var entries: [ZIPEntry] = []
+        while let fileURL = enumerator.nextObject() as? URL {
+            if isIgnoredDirectoryItem(fileURL) {
+                let isDir = (try? fileURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                if isDir {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+
+            let values = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
+            if values.isDirectory == true { continue }
+
+            let fileComponents = fileURL.resolvingSymlinksInPath().pathComponents
+            guard fileComponents.count > rootComponents.count else { continue }
+            let relativePath = fileComponents.dropFirst(rootComponents.count).joined(separator: "/")
+            if isIgnoredEntry(relativePath) { continue }
+
+            let lowerName = fileURL.lastPathComponent.lowercased()
+            if isImagePath(relativePath) || lowerName == "comicinfo.xml" {
+                let data = try Data(contentsOf: fileURL)
+                entries.append(ZIPEntry(path: relativePath, data: data, crc32: 0, compressionMethod: 0))
+            }
+        }
+        return entries
     }
 
     private static func extractMetadata(from entries: [ZIPEntry]) -> ComicMetadata {

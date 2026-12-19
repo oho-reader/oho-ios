@@ -475,4 +475,77 @@ struct ImportedComicsRepositoryTests {
         #expect(candidate.chapters[0].pages == [pngHeader])
         #expect(candidate.chapters[1].pages.count == 2)
     }
+
+    @Test("prepareMultiZIPImport splits top-level folders, unwraps single wrapper, and reads nested archives")
+    func multiZIPImportFlow() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let db = try InMemoryOhoDatabase()
+        let files = ImportedComicFileStore(baseDirectory: dir)
+        let repo = ImportedComicsRepository(store: db.importedComics, files: files, historyStore: db.history)
+
+        let nestedCBZ = try ZIPArchive.write(entries: [
+            (path: "001.jpg", data: Data("nested-p1".utf8)),
+            (path: "002.jpg", data: Data("nested-p2".utf8)),
+        ])
+
+        let bundleZip = try ZIPArchive.write(entries: [
+            (path: "Collection/Comic 2/Ch 1/001.png", data: Data("c2-p1".utf8)),
+            (path: "Collection/Comic 1/001.png", data: Data("c1-p1".utf8)),
+            (path: "Collection/Comic 1/002.png", data: Data("c1-p2".utf8)),
+            (path: "Collection/Comic 3.cbz", data: nestedCBZ),
+            (path: "Collection/__MACOSX/._junk", data: Data("junk".utf8)),
+        ])
+
+        let candidates = try await repo.prepareMultiZIPImport(archiveData: bundleZip, filename: "collection.zip")
+        #expect(candidates.map(\.title) == ["Comic 1", "Comic 2", "Comic 3"])
+        #expect(candidates[0].chapters.first?.pages.count == 2)
+        #expect(candidates[1].chapters.first?.pages == [Data("c2-p1".utf8)])
+        #expect(candidates[2].chapters.first?.pages == [Data("nested-p1".utf8), Data("nested-p2".utf8)])
+    }
+
+    @Test("prepareDirectoryImport handles single comic directory and multi-comic parent directory")
+    func directoryImportFlow() async throws {
+        let rootDir = try makeTempDirectory()
+        let storeDir = try makeTempDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: rootDir)
+            try? FileManager.default.removeItem(at: storeDir)
+        }
+
+        let db = try InMemoryOhoDatabase()
+        let files = ImportedComicFileStore(baseDirectory: storeDir)
+        let repo = ImportedComicsRepository(store: db.importedComics, files: files, historyStore: db.history)
+
+        let fm = FileManager.default
+        let comicADir = rootDir.appendingPathComponent("Comic A", isDirectory: true)
+        let comicACh1 = comicADir.appendingPathComponent("Ch 1", isDirectory: true)
+        let comicACh2 = comicADir.appendingPathComponent("Ch 2", isDirectory: true)
+        let comicBDir = rootDir.appendingPathComponent("Comic B", isDirectory: true)
+        try fm.createDirectory(at: comicACh1, withIntermediateDirectories: true)
+        try fm.createDirectory(at: comicACh2, withIntermediateDirectories: true)
+        try fm.createDirectory(at: comicBDir, withIntermediateDirectories: true)
+
+        try Data("a-ch1-p1".utf8).write(to: comicACh1.appendingPathComponent("1.png"))
+        try Data("a-ch2-p1".utf8).write(to: comicACh2.appendingPathComponent("1.png"))
+        try Data("b-p1".utf8).write(to: comicBDir.appendingPathComponent("01.jpg"))
+
+        let nestedZip = try ZIPArchive.write(entries: [
+            (path: "1.jpg", data: Data("z-p1".utf8))
+        ])
+        try nestedZip.write(to: rootDir.appendingPathComponent("Comic C.cbz"))
+
+        // Single directory mode
+        let single = try await repo.prepareDirectoryImport(directoryURL: comicADir, multiple: false)
+        #expect(single.count == 1)
+        #expect(single[0].title == "Comic A")
+        #expect(single[0].chapters.map(\.title) == ["Ch 1", "Ch 2"])
+
+        // Multi directory mode
+        let multi = try await repo.prepareDirectoryImport(directoryURL: rootDir, multiple: true)
+        #expect(multi.map(\.title) == ["Comic A", "Comic B", "Comic C"])
+        #expect(multi[1].chapters.first?.pages == [Data("b-p1".utf8)])
+        #expect(multi[2].chapters.first?.pages == [Data("z-p1".utf8)])
+    }
 }
