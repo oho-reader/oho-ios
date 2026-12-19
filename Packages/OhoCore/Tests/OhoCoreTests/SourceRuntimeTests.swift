@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OhoCore
 
 // MARK: - Test Doubles
@@ -48,22 +49,24 @@ private actor MockWebViewService: SourceWebViewService {
 
 private actor MockJSRuntime: JSRuntime {
     private let descriptorJSON: JSONValue
-    private let invokeHandler: @Sendable (
-        _ method: String,
-        _ args: SourceHostBridgeValue,
-        _ host: SourceHostHandler?
-    ) async throws -> SourceHostBridgeValue
+    private let invokeHandler:
+        @Sendable (
+            _ method: String,
+            _ args: SourceHostBridgeValue,
+            _ host: SourceHostHandler?
+        ) async throws -> SourceHostBridgeValue
     private var hostHandler: SourceHostHandler?
     private var closed = false
     private(set) var invokedMethods: [String] = []
 
     init(
         descriptor: JSONValue,
-        invokeHandler: @escaping @Sendable (
-            _ method: String,
-            _ args: SourceHostBridgeValue,
-            _ host: SourceHostHandler?
-        ) async throws -> SourceHostBridgeValue
+        invokeHandler:
+            @escaping @Sendable (
+                _ method: String,
+                _ args: SourceHostBridgeValue,
+                _ host: SourceHostHandler?
+            ) async throws -> SourceHostBridgeValue
     ) {
         self.descriptorJSON = descriptor
         self.invokeHandler = invokeHandler
@@ -209,10 +212,11 @@ struct SourceHostTests {
 
         let selectRes = try await host.handle(
             method: "html.select",
-            args: .json(.object([
-                "html": .string(html),
-                "selector": .string("a.item"),
-            ]))
+            args: .json(
+                .object([
+                    "html": .string(html),
+                    "selector": .string("a.item"),
+                ]))
         )
         let nodes = selectRes.jsonValue?.arrayValue ?? []
         #expect(nodes.count == 2)
@@ -221,10 +225,11 @@ struct SourceHostTests {
 
         let queryRes = try await host.handle(
             method: "html.query",
-            args: .json(.object([
-                "html": .string(html),
-                "queries": .array([.string("a.item")]),
-            ]))
+            args: .json(
+                .object([
+                    "html": .string(html),
+                    "queries": .array([.string("a.item")]),
+                ]))
         )
         #expect(queryRes.jsonValue?.arrayValue?.first?.arrayValue?.count == 2)
     }
@@ -252,10 +257,11 @@ struct SourceHostTests {
         let key = Data("secret-key".utf8)
         let hmacRes = try await host.handle(
             method: "crypto.hmacSha256",
-            args: .json(.object([
-                "bytes": .string(input.base64EncodedString()),
-                "key": .string(key.base64EncodedString()),
-            ]))
+            args: .json(
+                .object([
+                    "bytes": .string(input.base64EncodedString()),
+                    "key": .string(key.base64EncodedString()),
+                ]))
         )
         let expectedHmac = HMACSHA256.authenticate(input, key: key)
         #expect(hmacRes.bytesValue == expectedHmac)
@@ -265,11 +271,12 @@ struct SourceHostTests {
         let ciphertext = try AES.ecbEncrypt(data: plaintext, key: aesKey, padding: .pkcs7)
         let decryptRes = try await host.handle(
             method: "crypto.aesEcbDecrypt",
-            args: .json(.object([
-                "bytes": .string(ciphertext.base64EncodedString()),
-                "key": .string(aesKey.base64EncodedString()),
-                "padding": .string("pkcs7"),
-            ]))
+            args: .json(
+                .object([
+                    "bytes": .string(ciphertext.base64EncodedString()),
+                    "key": .string(aesKey.base64EncodedString()),
+                    "padding": .string("pkcs7"),
+                ]))
         )
         #expect(decryptRes.bytesValue == plaintext)
     }
@@ -281,12 +288,13 @@ struct SourceHostTests {
 
         _ = try await host.handle(
             method: "cookies.set",
-            args: .json(.object([
-                "url": .string("https://example.com/"),
-                "cookies": .array([
-                    .object(["name": .string("sid"), "value": .string("abc123")]),
-                ]),
-            ]))
+            args: .json(
+                .object([
+                    "url": .string("https://example.com/"),
+                    "cookies": .array([
+                        .object(["name": .string("sid"), "value": .string("abc123")])
+                    ]),
+                ]))
         )
         let got = try await host.handle(
             method: "cookies.get",
@@ -312,19 +320,21 @@ struct SourceHostTests {
 
         _ = try await host.handle(
             method: "store.set",
-            args: .json(.object([
-                "namespace": .string("state"),
-                "key": .string("cursor"),
-                "value": .string("page-2"),
-            ]))
+            args: .json(
+                .object([
+                    "namespace": .string("state"),
+                    "key": .string("cursor"),
+                    "value": .string("page-2"),
+                ]))
         )
         _ = try await host.handle(
             method: "store.set",
-            args: .json(.object([
-                "namespace": .string("secret"),
-                "key": .string("token"),
-                "value": .string("xyz"),
-            ]))
+            args: .json(
+                .object([
+                    "namespace": .string("secret"),
+                    "key": .string("token"),
+                    "value": .string("xyz"),
+                ]))
         )
 
         let stateVal = try await host.handle(
@@ -429,12 +439,14 @@ struct SourceInstanceTests {
             _ = try SourceDescriptor.parse(missingChapter)
         }
 
-        let missingGallery = makeBaseDescriptor(methods: ["getComic", "getChapter", "resolveImage"], readingMode: "gallery")
+        let missingGallery = makeBaseDescriptor(
+            methods: ["getComic", "getChapter", "resolveImage"], readingMode: "gallery")
         #expect(throws: SourceException.self) {
             _ = try SourceDescriptor.parse(missingGallery)
         }
 
-        let validGallery = makeBaseDescriptor(methods: ["getComic", "getGallery", "resolveImage"], readingMode: "gallery")
+        let validGallery = makeBaseDescriptor(
+            methods: ["getComic", "getGallery", "resolveImage"], readingMode: "gallery")
         let parsed = try SourceDescriptor.parse(validGallery)
         #expect(parsed.readingMode == "gallery")
         #expect(parsed.declaredMethods.contains(.getGallery))
@@ -471,36 +483,41 @@ struct SourceInstanceTests {
         let runtime = MockJSRuntime(descriptor: descriptor) { method, args, _ in
             switch method {
             case "getComic":
-                return .json(.object([
-                    "id": .string("c1"),
-                    "title": .string("Sample Comic"),
-                    "chapters": .array([
-                        .object(["id": .string("ch1"), "title": .string("Ch 1"), "order": .double(1)]),
-                    ]),
-                ]))
+                return .json(
+                    .object([
+                        "id": .string("c1"),
+                        "title": .string("Sample Comic"),
+                        "chapters": .array([
+                            .object(["id": .string("ch1"), "title": .string("Ch 1"), "order": .double(1)])
+                        ]),
+                    ]))
             case "search":
-                return .json(.object([
-                    "items": .array([
-                        .object(["id": .string("c1"), "title": .string("Sample Comic")]),
-                    ]),
-                    "totalPages": .int(2),
-                ]))
+                return .json(
+                    .object([
+                        "items": .array([
+                            .object(["id": .string("c1"), "title": .string("Sample Comic")])
+                        ]),
+                        "totalPages": .int(2),
+                    ]))
             case "getChapter":
-                return .json(.object([
-                    "pages": .array([.object(["id": .string("p1")])]),
-                ]))
+                return .json(
+                    .object([
+                        "pages": .array([.object(["id": .string("p1")])])
+                    ]))
             case "resolveImage":
-                return .json(.object([
-                    "url": .string("https://cdn.example.com/fail1.jpg"),
-                    "headers": .object(["Referer": .string("https://example.com/")]),
-                    "transform": .object(["reverse": .bool(true)]),
-                ]))
+                return .json(
+                    .object([
+                        "url": .string("https://cdn.example.com/fail1.jpg"),
+                        "headers": .object(["Referer": .string("https://example.com/")]),
+                        "transform": .object(["reverse": .bool(true)]),
+                    ]))
             case "onImageError":
-                return .json(.object([
-                    "url": .string("https://cdn.example.com/ok.jpg"),
-                    "headers": .object([:]),
-                    "transform": .object(["reverse": .bool(true)]),
-                ]))
+                return .json(
+                    .object([
+                        "url": .string("https://cdn.example.com/ok.jpg"),
+                        "headers": .object([:]),
+                        "transform": .object(["reverse": .bool(true)]),
+                    ]))
             case "transformImage":
                 return .bytes(transformedBytes)
             default:

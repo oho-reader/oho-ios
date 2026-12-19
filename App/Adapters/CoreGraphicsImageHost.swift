@@ -11,9 +11,9 @@ public struct CoreGraphicsImageHost: ImageHostService, Sendable {
     public func info(bytes: Data) async throws -> ImageDimensions {
         try ImageHostValidator.validateBytes(bytes)
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = props[kCGImagePropertyPixelWidth] as? Int,
-              let height = props[kCGImagePropertyPixelHeight] as? Int
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = props[kCGImagePropertyPixelWidth] as? Int,
+            let height = props[kCGImagePropertyPixelHeight] as? Int
         else {
             if let fallback = ImageSniffer.readDimensions(bytes) {
                 try ImageHostValidator.validateDimensions(fallback)
@@ -29,7 +29,7 @@ public struct CoreGraphicsImageHost: ImageHostService, Sendable {
     public func compose(_ request: ImageComposeRequest) async throws -> Data {
         try ImageHostValidator.validateBytes(request.bytes)
         guard let imageSource = CGImageSourceCreateWithData(request.bytes as CFData, nil),
-              let sourceImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
+            let sourceImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
         else {
             throw ImageHostError.unsupportedFormat
         }
@@ -40,19 +40,22 @@ public struct CoreGraphicsImageHost: ImageHostService, Sendable {
         let format = request.format.lowercased()
         let isPNG = format == "png"
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo: CGBitmapInfo = isPNG
+        let bitmapInfo: CGBitmapInfo =
+            isPNG
             ? CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
             : CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
 
-        guard let context = CGContext(
-            data: nil,
-            width: request.width,
-            height: request.height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo.rawValue
-        ) else {
+        guard
+            let context = CGContext(
+                data: nil,
+                width: request.width,
+                height: request.height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo.rawValue
+            )
+        else {
             throw ImageHostError.invalidDimensions(width: request.width, height: request.height)
         }
 

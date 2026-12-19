@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OhoCore
 
 private struct StubBiometricAuth: BiometricAuthService {
@@ -220,8 +221,10 @@ struct ManagementViewModelsTests {
 
         let comic1 = ComicSummary(sourceId: "s1", id: "c1", title: "One")
         let comic2 = ComicSummary(sourceId: "s2", id: "c2", title: "Two")
-        let fav1 = try ImageFavorite(comic: comic1, chapterId: "ch1", chapterTitle: "Ch1", pageIndex: 0, addedAt: Date())
-        let fav2 = try ImageFavorite(comic: comic2, chapterId: "ch1", chapterTitle: "Ch1", pageIndex: 1, addedAt: Date())
+        let fav1 = try ImageFavorite(
+            comic: comic1, chapterId: "ch1", chapterTitle: "Ch1", pageIndex: 0, addedAt: Date())
+        let fav2 = try ImageFavorite(
+            comic: comic2, chapterId: "ch1", chapterTitle: "Ch1", pageIndex: 1, addedAt: Date())
 
         try await repo.add(fav1, data: Data([1, 2, 3]))
         try await repo.add(fav2, data: Data([4, 5, 6]))
@@ -310,7 +313,8 @@ struct ManagementViewModelsTests {
         )
 
         let comic = ComicSummary(sourceId: "src", id: "c1", title: "Sample")
-        _ = try await downloadRepo.enqueue(comic: comic, chapter: ChapterInfo(id: "1", title: "Ch1", order: 1), pageCount: 10)
+        _ = try await downloadRepo.enqueue(
+            comic: comic, chapter: ChapterInfo(id: "1", title: "Ch1", order: 1), pageCount: 10)
 
         let vm = DownloadsViewModel(downloadRepository: downloadRepo, initialConnectivity: .wifi)
         await vm.load()

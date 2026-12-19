@@ -23,10 +23,11 @@ public struct DownloadLoadedChapter: Sendable {
     }
 }
 
-public typealias DownloadChapterLoader = @Sendable (
-    _ comic: ComicSummary,
-    _ chapter: ChapterInfo
-) async throws -> DownloadLoadedChapter
+public typealias DownloadChapterLoader =
+    @Sendable (
+        _ comic: ComicSummary,
+        _ chapter: ChapterInfo
+    ) async throws -> DownloadLoadedChapter
 
 // MARK: - Offline ChapterContent
 
@@ -316,7 +317,8 @@ public actor DownloadRepository {
 
     public func forComic(_ identity: ComicIdentity) async -> [ChapterDownloadInfo] {
         let targetKey = identity.key
-        return cachedDownloaded
+        return
+            cachedDownloaded
             .filter { $0.comic.identity.key == targetKey }
             .sorted { $0.chapter.order < $1.chapter.order }
     }

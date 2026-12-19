@@ -103,16 +103,16 @@ public struct ComicSeekCapabilities: Sendable, Codable, Equatable, Hashable {
     public static func fromJSON(_ data: [String: JSONValue]) throws -> ComicSeekCapabilities {
         let invalid = ComicSeekError("Invalid list seek capabilities")
         guard let rawDirections = data["directions"]?.arrayValue, !rawDirections.isEmpty,
-              let rawTypes = data["types"]?.arrayValue, !rawTypes.isEmpty
+            let rawTypes = data["types"]?.arrayValue, !rawTypes.isEmpty
         else {
             throw invalid
         }
         var directions: [String: String] = [:]
         for raw in rawDirections {
             guard let obj = raw.objectValue,
-                  let id = obj["id"]?.stringValue, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let label = obj["label"]?.stringValue, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  directions[id] == nil
+                let id = obj["id"]?.stringValue, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                let label = obj["label"]?.stringValue, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                directions[id] == nil
             else {
                 throw invalid
             }
@@ -125,8 +125,8 @@ public struct ComicSeekCapabilities: Sendable, Codable, Equatable, Hashable {
         var seenKinds: Set<String> = []
         for raw in rawTypes {
             guard let obj = raw.objectValue,
-                  let kind = obj["kind"]?.stringValue, allowedKinds.contains(kind),
-                  seenKinds.insert(kind).inserted
+                let kind = obj["kind"]?.stringValue, allowedKinds.contains(kind),
+                seenKinds.insert(kind).inserted
             else {
                 throw invalid
             }
@@ -134,16 +134,15 @@ public struct ComicSeekCapabilities: Sendable, Codable, Equatable, Hashable {
                 throw invalid
             }
             let selected = rawSelected.compactMap(\.stringValue)
-            if selected.count != rawSelected.count ||
-                Set(selected).count != selected.count ||
-                selected.contains(where: { directions[$0] == nil })
+            if selected.count != rawSelected.count || Set(selected).count != selected.count
+                || selected.contains(where: { directions[$0] == nil })
             {
                 throw invalid
             }
             let label: String?
             if let rawLabel = obj["label"], !rawLabel.isNull {
                 guard let text = rawLabel.stringValue,
-                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 else {
                     throw invalid
                 }
@@ -157,9 +156,8 @@ public struct ComicSeekCapabilities: Sendable, Codable, Equatable, Hashable {
                     throw invalid
                 }
                 let parsedUnits = rawUnits.compactMap(\.stringValue)
-                if parsedUnits.count != rawUnits.count ||
-                    Set(parsedUnits).count != parsedUnits.count ||
-                    parsedUnits.contains(where: { !allowedUnits.contains($0) })
+                if parsedUnits.count != rawUnits.count || Set(parsedUnits).count != parsedUnits.count
+                    || parsedUnits.contains(where: { !allowedUnits.contains($0) })
                 {
                     throw invalid
                 }
@@ -191,7 +189,7 @@ public struct ComicSeekCapabilities: Sendable, Codable, Equatable, Hashable {
             }
             if type.format == "digits" {
                 guard let str = request.value.stringValue,
-                      SourceConstraints.matchesRegex(str, pattern: #"^[0-9]+$"#)
+                    SourceConstraints.matchesRegex(str, pattern: #"^[0-9]+$"#)
                 else {
                     return false
                 }
@@ -217,24 +215,23 @@ public struct ComicSeekRequest: Sendable, Codable, Equatable, Hashable {
     ) throws {
         let allowedKinds: Set<String> = ["timeOffset", "date", "identifier"]
         let allowedUnits: Set<String> = ["day", "week", "month", "year"]
-        if anchor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            !allowedKinds.contains(kind)
+        if anchor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !allowedKinds.contains(kind)
         {
             throw ComicSeekError("Invalid list seek request")
         }
         if kind == "timeOffset" {
             guard case .int(let number) = value,
-                  number >= 1,
-                  let unit,
-                  allowedUnits.contains(unit)
+                number >= 1,
+                let unit,
+                allowedUnits.contains(unit)
             else {
                 throw ComicSeekError("Invalid time offset")
             }
         } else {
             guard unit == nil,
-                  case .string(let text) = value,
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                case .string(let text) = value,
+                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {
                 throw ComicSeekError("Invalid seek value")
             }
@@ -265,9 +262,9 @@ public struct ComicSeekRequest: Sendable, Codable, Equatable, Hashable {
 
     public static func fromJSON(_ data: [String: JSONValue]) throws -> ComicSeekRequest {
         guard let anchor = data["anchor"]?.stringValue,
-              let kind = data["kind"]?.stringValue,
-              let value = data["value"],
-              let direction = data["direction"]?.stringValue
+            let kind = data["kind"]?.stringValue,
+            let value = data["value"],
+            let direction = data["direction"]?.stringValue
         else {
             throw ComicSeekError("Invalid list seek request")
         }

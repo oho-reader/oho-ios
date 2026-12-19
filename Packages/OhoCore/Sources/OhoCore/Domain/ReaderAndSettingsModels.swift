@@ -122,9 +122,9 @@ public actor ReadingProgressWriter {
 
     public func report(_ position: ReadingPosition) {
         if let previous = lastPosition,
-           previous.pageIndex == position.pageIndex,
-           abs(previous.pageOffset - position.pageOffset) < 0.0001,
-           previous.completed == position.completed
+            previous.pageIndex == position.pageIndex,
+            abs(previous.pageOffset - position.pageOffset) < 0.0001,
+            previous.completed == position.completed
         {
             return
         }
@@ -282,11 +282,11 @@ public struct SearchFilterRule: Sendable, Codable, Equatable, Hashable {
 
     public static func fromJSON(_ value: JSONValue?) -> SearchFilterRule? {
         guard let map = value?.objectValue,
-              let rawKeyword = map["keyword"]?.stringValue,
-              let rawScope = map["scope"]?.stringValue,
-              let scope = SearchFilterScope(rawValue: rawScope),
-              let rawMatch = map["match"]?.stringValue,
-              let match = SearchFilterMatch(rawValue: rawMatch)
+            let rawKeyword = map["keyword"]?.stringValue,
+            let rawScope = map["scope"]?.stringValue,
+            let scope = SearchFilterScope(rawValue: rawScope),
+            let rawMatch = map["match"]?.stringValue,
+            let match = SearchFilterMatch(rawValue: rawMatch)
         else {
             return nil
         }
@@ -408,24 +408,24 @@ public enum ThemePalette: String, CaseIterable, Sendable, Codable, Hashable {
     public var seed: UInt32? {
         switch self {
         case .dynamicColors: return nil
-        case .pink: return 0xFFF4B8C8
-        case .red: return 0xFFF44336
-        case .orange: return 0xFFFF9800
-        case .amber: return 0xFFFFC107
-        case .yellow: return 0xFFFFEB3B
-        case .lime: return 0xFFCDDC39
-        case .lightGreen: return 0xFF8BC34A
-        case .green: return 0xFF4CAF50
-        case .teal: return 0xFF009688
-        case .cyan: return 0xFF00BCD4
-        case .lightBlue: return 0xFF03A9F4
-        case .blue: return 0xFF2196F3
-        case .indigo: return 0xFF3F51B5
-        case .purple: return 0xFF9C27B0
-        case .deepPurple: return 0xFF673AB7
-        case .blueGrey: return 0xFF607D8B
-        case .brown: return 0xFF795548
-        case .grey: return 0xFF9E9E9E
+        case .pink: return 0xFFF4_B8C8
+        case .red: return 0xFFF4_4336
+        case .orange: return 0xFFFF_9800
+        case .amber: return 0xFFFF_C107
+        case .yellow: return 0xFFFF_EB3B
+        case .lime: return 0xFFCD_DC39
+        case .lightGreen: return 0xFF8B_C34A
+        case .green: return 0xFF4C_AF50
+        case .teal: return 0xFF00_9688
+        case .cyan: return 0xFF00_BCD4
+        case .lightBlue: return 0xFF03_A9F4
+        case .blue: return 0xFF21_96F3
+        case .indigo: return 0xFF3F_51B5
+        case .purple: return 0xFF9C_27B0
+        case .deepPurple: return 0xFF67_3AB7
+        case .blueGrey: return 0xFF60_7D8B
+        case .brown: return 0xFF79_5548
+        case .grey: return 0xFF9E_9E9E
         }
     }
 }
@@ -484,10 +484,10 @@ public struct ChapterDownloadInfo: Sendable, Codable, Equatable, Hashable, Ident
         let parsed = try JSONValue.parse(string: metadata)
         let data = try SourceConstraints.sourceObject(parsed, label: "metadata")
         guard let source = data["source"]?.stringValue,
-              let summaryMap = data["summary"]?.objectValue,
-              let chapterId = data["chapter"]?.stringValue,
-              let chapterTitle = data["chapterTitle"]?.stringValue,
-              let order = data["order"]?.doubleValue
+            let summaryMap = data["summary"]?.objectValue,
+            let chapterId = data["chapter"]?.stringValue,
+            let chapterTitle = data["chapterTitle"]?.stringValue,
+            let order = data["order"]?.doubleValue
         else {
             throw LibraryValidationError("无效的下载元数据")
         }

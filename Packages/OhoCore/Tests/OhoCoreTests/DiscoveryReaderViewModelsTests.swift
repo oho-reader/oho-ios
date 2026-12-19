@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OhoCore
 
 // MARK: - Test Helpers
@@ -13,15 +14,15 @@ private func makeTempDir(_ prefix: String) throws -> URL {
 
 private func makeScriptData(id: String, name: String, version: String = "1.0.0") -> Data {
     let script = """
-    /* @oho-source
-    {
-      "id": "\(id)",
-      "name": "\(name)",
-      "version": "\(version)",
-      "apiVersion": 1
-    }
-    */
-    """
+        /* @oho-source
+        {
+          "id": "\(id)",
+          "name": "\(name)",
+          "version": "\(version)",
+          "apiVersion": 1
+        }
+        */
+        """
     return Data(script.utf8)
 }
 
@@ -79,7 +80,7 @@ private actor ScriptedJSRuntimeFactory: JSRuntimeFactory {
 
     func start(sourceId: String) async throws -> any JSRuntime {
         guard let descriptor = descriptors[sourceId],
-              let handler = handlers[sourceId]
+            let handler = handlers[sourceId]
         else {
             throw SourceException(code: "notFound", message: "No mock runtime for \(sourceId)")
         }
@@ -89,16 +90,17 @@ private actor ScriptedJSRuntimeFactory: JSRuntimeFactory {
 
 private func makeDescriptor(explore: [JSONValue] = []) -> JSONValue {
     .object([
-        "methods": .array([
-            "getComic", "getChapter", "resolveImage",
-            "getHome", "getList", "getCategories", "search",
-            "getFavoriteFolders", "getFavoriteComics", "getFavoriteStates",
-            "setFavorite", "createFavoriteFolder", "renameFavoriteFolder",
-            "deleteFavoriteFolder", "addFavorite", "removeFavorite",
-            "removeFavoriteRecords", "setLike", "getComments",
-            "getCommentReplies", "getThumbnails", "getRecommendations",
-            "resolveInput",
-        ].map { .string($0) }),
+        "methods": .array(
+            [
+                "getComic", "getChapter", "resolveImage",
+                "getHome", "getList", "getCategories", "search",
+                "getFavoriteFolders", "getFavoriteComics", "getFavoriteStates",
+                "setFavorite", "createFavoriteFolder", "renameFavoriteFolder",
+                "deleteFavoriteFolder", "addFavorite", "removeFavorite",
+                "removeFavoriteRecords", "setLike", "getComments",
+                "getCommentReplies", "getThumbnails", "getRecommendations",
+                "resolveInput",
+            ].map { .string($0) }),
         "readingMode": .string("chapters"),
         "pagination": .string("page"),
         "explore": .array(explore),
@@ -122,21 +124,21 @@ private func comicJSON(id: String, title: String, tags: [String] = []) -> JSONVa
 
 private func makeTagDictionaryJSON() -> Data {
     let json = """
-    {
-      "head": { "sha": "abc" },
-      "version": 7,
-      "data": [
         {
-          "namespace": "female",
-          "frontMatters": { "name": "女性" },
-          "data": {
-            "schoolgirl": { "name": "女高中生" },
-            "nurse": { "name": "护士" }
-          }
+          "head": { "sha": "abc" },
+          "version": 7,
+          "data": [
+            {
+              "namespace": "female",
+              "frontMatters": { "name": "女性" },
+              "data": {
+                "schoolgirl": { "name": "女高中生" },
+                "nurse": { "name": "护士" }
+              }
+            }
+          ]
         }
-      ]
-    }
-    """
+        """
     return Data(json.utf8)
 }
 
@@ -172,8 +174,8 @@ struct DiscoveryReaderViewModelsTests {
                                     "id": .string("hot"),
                                     "title": .string("Hot"),
                                     "comics": .array([comicJSON(id: "h1", title: "Hot One")]),
-                                ]),
-                            ]),
+                                ])
+                            ])
                         ])
                     case "getList":
                         let page = args.objectValue?["page"]?.intValue ?? 1
@@ -184,7 +186,7 @@ struct DiscoveryReaderViewModelsTests {
                     default:
                         return .null
                     }
-                },
+                }
             ]
         )
 
@@ -248,9 +250,9 @@ struct DiscoveryReaderViewModelsTests {
                                     .object([
                                         "title": .string("Action"),
                                         "target": .object(["tag": .string("action")]),
-                                    ]),
+                                    ])
                                 ]),
-                            ]),
+                            ])
                         ])
                     case "getList":
                         let page = args.objectValue?["page"]?.intValue ?? 1
@@ -261,7 +263,7 @@ struct DiscoveryReaderViewModelsTests {
                     default:
                         return .null
                     }
-                },
+                }
             ]
         )
 
@@ -320,7 +322,7 @@ struct DiscoveryReaderViewModelsTests {
                     default:
                         return .null
                     }
-                },
+                }
             ]
         )
 
@@ -387,13 +389,13 @@ struct DiscoveryReaderViewModelsTests {
                     switch method {
                     case "getFavoriteFolders":
                         return .array([
-                            .object(["id": .string("f1"), "name": .string("Remote One")]),
+                            .object(["id": .string("f1"), "name": .string("Remote One")])
                         ])
                     case "createFavoriteFolder":
                         let name = args.objectValue?["name"]?.stringValue ?? "New"
                         return .object(["id": .string("f2"), "name": .string(name)])
                     case "renameFavoriteFolder", "deleteFavoriteFolder", "addFavorite",
-                         "removeFavorite", "removeFavoriteRecords":
+                        "removeFavorite", "removeFavoriteRecords":
                         return .object(["ok": .bool(true)])
                     case "getFavoriteComics":
                         return .object([
@@ -417,7 +419,7 @@ struct DiscoveryReaderViewModelsTests {
                                 "comicId": .string("c1"),
                                 "isFavorited": .bool(true),
                                 "folderIds": .array([.string("f1")]),
-                            ]),
+                            ])
                         ])
                     case "setFavorite":
                         return .object([
@@ -428,7 +430,7 @@ struct DiscoveryReaderViewModelsTests {
                     default:
                         return .null
                     }
-                },
+                }
             ]
         )
 
@@ -531,7 +533,7 @@ struct DiscoveryReaderViewModelsTests {
                     default:
                         return .null
                     }
-                },
+                }
             ]
         )
 
@@ -621,7 +623,7 @@ struct DiscoveryReaderViewModelsTests {
                         ])
                     }
                     return .null
-                },
+                }
             ]
         )
 
@@ -736,7 +738,7 @@ struct DiscoveryReaderViewModelsTests {
                                 .string("\(chId)-0"),
                                 .string("\(chId)-1"),
                                 .string("\(chId)-2"),
-                            ]),
+                            ])
                         ])
                     case "resolveImage":
                         let page = args.stringValue ?? args.objectValue?["page"]?.stringValue ?? "p"
@@ -744,7 +746,7 @@ struct DiscoveryReaderViewModelsTests {
                     default:
                         return .null
                     }
-                },
+                }
             ]
         )
 

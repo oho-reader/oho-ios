@@ -1,0 +1,1145 @@
+import OhoCore
+import SwiftUI
+
+// MARK: - Favorites View
+
+/// Favorites screen supporting local folders, network favorite sources, filter/sort,
+/// inline search, multi-select actions, folder management, and custom comic reordering.
+struct FavoritesView: View {
+    @EnvironmentObject private var container: OhoAppContainer
+
+    private enum Mode: Equatable {
+        case local(listId: Int?)
+        case network(sourceId: String, folderId: String?, folderName: String)
+    }
+
+    @State private var mode: Mode = .local(listId: nil)
+    @State private var snapshot = FavoritesSnapshot()
+    @State private var displayedLocal: [FavoriteComic] = []
+    @State private var historyByKey: [String: HistoryEntry] = [:]
+    @State private var viewSettings = FavoriteViewSettings()
+    @State private var searchQuery = ""
+    @State private var sourceNames: [String: String] = [:]
+    @State private var networkSources: [InstalledSource] = []
+    @State private var networkFoldersBySource: [String: [NetworkFavoriteFolder]] = [:]
+    @State private var networkItems: [NetworkFavoriteComic] = []
+    @State private var networkPagination = PaginationCursorState()
+
+    @State private var isSelecting = false
+    @State private var selectedKeys: Set<String> = []
+    @State private var showFolderSwitcher = false
+    @State private var showFilterSort = false
+    @State private var showCreateListAlert = false
+    @State private var newListName = ""
+    @State private var showRenameListAlert = false
+    @State private var renameListName = ""
+    @State private var showDeleteListConfirm = false
+    @State private var showListOrderSheet = false
+    @State private var showComicOrderSheet = false
+    @State private var exportURL: URL?
+    @State private var statusMessage: String?
+    @State private var errorMessage: String?
+    @State private var isLoading = false
+
+    @State private var localVM: FavoritesViewModel?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+            }
+
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
+            }
+
+            contentList
+
+            if case .network = mode {
+                ComicPaginationBarView(
+                    pagination: networkPagination,
+                    onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
+                    onNext: { Task { await loadNetworkPage(direction: .next) } },
+                    onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
+                )
+            }
+
+            if isSelecting {
+                MultiSelectToolbar(
+                    selectedCount: selectedKeys.count,
+                    onSelectAll: selectAll,
+                    onClear: { selectedKeys.removeAll() },
+                    onInvert: invertSelection,
+                    actions: multiSelectActions,
+                    onDone: {
+                        isSelecting = false
+                        selectedKeys.removeAll()
+                    }
+                )
+            }
+        }
+        .navigationTitle(currentTitle)
+        .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索收藏")
+        .onChange(of: searchQuery) { _, newValue in
+            Task {
+                if case .local = mode, let localVM {
+                    await localVM.setSearchQuery(newValue)
+                    displayedLocal = await localVM.displayedComics
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 12) {
+                    Button {
+                        showFolderSwitcher = true
+                    } label: {
+                        Image(systemName: "folder")
+                    }
+                    .accessibilityLabel("切换文件夹")
+
+                    if case .local = mode {
+                        Button {
+                            showFilterSort = true
+                        } label: {
+                            Image(systemName: "line.3.horizontal.decrease.circle")
+                        }
+                        .accessibilityLabel("筛选与排序")
+                    }
+
+                    folderMenu
+                }
+            }
+        }
+        .refreshable {
+            await reloadCurrent()
+        }
+        .task {
+            if localVM == nil {
+                localVM = FavoritesViewModel(
+                    favoritesRepository: container.favoritesRepository,
+                    historyRepository: container.historyRepository,
+                    snapshotRepository: container.snapshotRepository
+                )
+            }
+            await reloadCurrent()
+        }
+        .sheet(isPresented: $showFolderSwitcher) {
+            folderSwitcherSheet
+        }
+        .sheet(isPresented: $showFilterSort) {
+            filterSortSheet
+        }
+        .sheet(isPresented: $showListOrderSheet) {
+            FavoriteOrderView(
+                title: "文件夹排序",
+                items: snapshot.lists.map { ($0.id.description, $0.name) }
+            ) { orderedIds in
+                Task {
+                    let ids = orderedIds.compactMap { Int($0) }
+                    try? await localVM?.reorderLists(ids: ids)
+                    await refreshLocalState()
+                }
+            }
+        }
+        .sheet(isPresented: $showComicOrderSheet) {
+            if case .local(let listId?) = mode {
+                let items = snapshot.inList(listId).map { ($0.identity.key, $0.title) }
+                FavoriteOrderView(title: "自定义排序", items: items) { orderedKeys in
+                    Task {
+                        try? await localVM?.reorderComics(listId: listId, keys: orderedKeys)
+                        await refreshLocalState()
+                    }
+                }
+            }
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { exportURL != nil },
+                set: { if !$0 { exportURL = nil } }
+            )
+        ) {
+            if let exportURL {
+                ActivityShareSheet(items: [exportURL])
+            }
+        }
+        .alert("新建文件夹", isPresented: $showCreateListAlert) {
+            TextField("文件夹名称", text: $newListName)
+            Button("取消", role: .cancel) {}
+            Button("创建") {
+                let name = newListName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                Task {
+                    _ = try? await localVM?.createList(name: name)
+                    newListName = ""
+                    await refreshLocalState()
+                }
+            }
+        }
+        .alert("重命名文件夹", isPresented: $showRenameListAlert) {
+            TextField("新名称", text: $renameListName)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                let name = renameListName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                Task {
+                    switch mode {
+                    case .local(let listId?):
+                        try? await localVM?.renameList(id: listId, name: name)
+                        await refreshLocalState()
+                    case .network(let sourceId, let folderId?, _):
+                        try? await container.sourceFavoritesRepository.rename(
+                            sourceId: sourceId,
+                            folderId: folderId,
+                            name: name
+                        )
+                        mode = .network(sourceId: sourceId, folderId: folderId, folderName: name)
+                        await loadNetworkFolders(for: sourceId)
+                    default:
+                        break
+                    }
+                }
+            }
+        }
+        .confirmationDialog("确定删除此文件夹？", isPresented: $showDeleteListConfirm, titleVisibility: .visible) {
+            Button("删除文件夹", role: .destructive) {
+                Task {
+                    switch mode {
+                    case .local(let listId?):
+                        try? await localVM?.deleteList(id: listId)
+                        mode = .local(listId: nil)
+                        await refreshLocalState()
+                    case .network(let sourceId, let folderId?, _):
+                        try? await container.sourceFavoritesRepository.delete(
+                            sourceId: sourceId,
+                            folderId: folderId
+                        )
+                        mode = .local(listId: nil)
+                        await refreshLocalState()
+                    default:
+                        break
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    // MARK: - Content
+
+    @ViewBuilder
+    private var contentList: some View {
+        switch mode {
+        case .local:
+            if displayedLocal.isEmpty && !isLoading {
+                ContentUnavailableView(
+                    "暂无收藏",
+                    systemImage: "bookmark",
+                    description: Text("在漫画详情页点击收藏即可添加到这里")
+                )
+            } else {
+                List(displayedLocal, id: \.identity.key) { item in
+                    let summary = snapshot.summary(for: item)
+                    let history = historyByKey[item.identity.key]
+                    localRow(summary: summary, history: history)
+                }
+                .listStyle(.plain)
+            }
+        case .network:
+            let filtered = filteredNetworkItems
+            if filtered.isEmpty && !networkPagination.isLoading {
+                ContentUnavailableView(
+                    "暂无网络收藏",
+                    systemImage: "icloud",
+                    description: Text("当前网络收藏夹为空")
+                )
+            } else {
+                List(filtered, id: \.key) { item in
+                    networkRow(item: item)
+                }
+                .listStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func localRow(summary: ComicSummary, history: HistoryEntry?) -> some View {
+        let key = summary.identity.key
+        let row = ComicRowView(
+            comic: summary,
+            footer: history.map { "第 \($0.chapterNumber) 章 · \($0.pageIndex + 1)/\($0.pageCount)" },
+            sourceBadge: sourceNames[summary.sourceId] ?? summary.sourceId,
+            isFavorited: true,
+            progressBadge: history?.progressLabel,
+            isSelecting: isSelecting,
+            isSelected: selectedKeys.contains(key)
+        )
+
+        if isSelecting {
+            Button {
+                toggleSelection(key)
+            } label: {
+                row
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink(value: OhoRoute.comicDetail(summary)) { row }
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        Task {
+                            if case .local(let listId) = mode {
+                                try? await localVM?.removeComic(identity: summary.identity, from: listId)
+                                await refreshLocalState()
+                            }
+                        }
+                    } label: {
+                        Label("取消收藏", systemImage: "bookmark.slash")
+                    }
+                }
+                .contextMenu {
+                    Button {
+                        isSelecting = true
+                        selectedKeys.insert(key)
+                    } label: {
+                        Label("多选", systemImage: "checkmark.circle")
+                    }
+                    Button {
+                        Task { await refreshInfo(for: [summary.identity]) }
+                    } label: {
+                        Label("刷新信息", systemImage: "arrow.clockwise")
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func networkRow(item: NetworkFavoriteComic) -> some View {
+        let row = ComicRowView(
+            comic: item.summary,
+            sourceBadge: sourceNames[item.summary.sourceId] ?? item.summary.sourceId,
+            isFavorited: true,
+            isSelecting: isSelecting,
+            isSelected: selectedKeys.contains(item.key)
+        )
+
+        if isSelecting {
+            Button {
+                toggleSelection(item.key)
+            } label: {
+                row
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink(value: OhoRoute.comicDetail(item.summary)) { row }
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        Task { await removeNetworkItems([item]) }
+                    } label: {
+                        Label("取消收藏", systemImage: "bookmark.slash")
+                    }
+                }
+                .contextMenu {
+                    Button {
+                        isSelecting = true
+                        selectedKeys.insert(item.key)
+                    } label: {
+                        Label("多选", systemImage: "checkmark.circle")
+                    }
+                    Button {
+                        Task {
+                            _ = try? await localVM?.copyToLocal(comics: [item.summary])
+                            statusMessage = "已复制到本地收藏"
+                        }
+                    } label: {
+                        Label("添加到本地收藏", systemImage: "bookmark.fill")
+                    }
+                }
+        }
+    }
+
+    // MARK: - Menus & Sheets
+
+    private var folderMenu: some View {
+        Menu {
+            switch mode {
+            case .local(let listId):
+                Button {
+                    isSelecting.toggle()
+                    if !isSelecting { selectedKeys.removeAll() }
+                } label: {
+                    Label(isSelecting ? "退出多选" : "多选", systemImage: "checkmark.circle")
+                }
+                if let listId, let list = snapshot.lists.first(where: { $0.id == listId }) {
+                    Button {
+                        renameListName = list.name
+                        showRenameListAlert = true
+                    } label: {
+                        Label("重命名", systemImage: "pencil")
+                    }
+                    Button {
+                        showComicOrderSheet = true
+                    } label: {
+                        Label("自定义排序", systemImage: "arrow.up.arrow.down")
+                    }
+                    Button(role: .destructive) {
+                        showDeleteListConfirm = true
+                    } label: {
+                        Label("删除文件夹", systemImage: "trash")
+                    }
+                }
+            case .network(let sourceId, let folderId, let folderName):
+                Button {
+                    isSelecting.toggle()
+                    if !isSelecting { selectedKeys.removeAll() }
+                } label: {
+                    Label(isSelecting ? "退出多选" : "多选", systemImage: "checkmark.circle")
+                }
+                Button {
+                    Task { await convertNetworkFolderToLocal(sourceId: sourceId, folderId: folderId, name: folderName) }
+                } label: {
+                    Label("转换为本地", systemImage: "square.and.arrow.down.on.square")
+                }
+                if folderId != nil {
+                    Button {
+                        renameListName = folderName
+                        showRenameListAlert = true
+                    } label: {
+                        Label("重命名", systemImage: "pencil")
+                    }
+                    Button(role: .destructive) {
+                        showDeleteListConfirm = true
+                    } label: {
+                        Label("删除文件夹", systemImage: "trash")
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("更多操作")
+    }
+
+    private var folderSwitcherSheet: some View {
+        NavigationStack {
+            List {
+                Section("本地收藏") {
+                    Button {
+                        mode = .local(listId: nil)
+                        showFolderSwitcher = false
+                        Task {
+                            try? await localVM?.selectList(nil)
+                            await refreshLocalState()
+                        }
+                    } label: {
+                        HStack {
+                            Label("全部收藏", systemImage: "bookmark.fill")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text("\(snapshot.comics.count)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    ForEach(snapshot.lists) { list in
+                        Button {
+                            mode = .local(listId: list.id)
+                            showFolderSwitcher = false
+                            Task {
+                                try? await localVM?.selectList(list.id)
+                                await refreshLocalState()
+                            }
+                        } label: {
+                            HStack {
+                                Label(list.name, systemImage: "folder")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(snapshot.inList(list.id).count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    Button {
+                        showFolderSwitcher = false
+                        newListName = ""
+                        showCreateListAlert = true
+                    } label: {
+                        Label("新建文件夹", systemImage: "folder.badge.plus")
+                    }
+
+                    if snapshot.lists.count > 1 {
+                        Button {
+                            showFolderSwitcher = false
+                            showListOrderSheet = true
+                        } label: {
+                            Label("文件夹排序", systemImage: "arrow.up.arrow.down")
+                        }
+                    }
+                }
+
+                if !networkSources.isEmpty {
+                    Section("网络收藏") {
+                        ForEach(networkSources, id: \.id) { source in
+                            let folders = networkFoldersBySource[source.id] ?? []
+                            if folders.isEmpty {
+                                Button {
+                                    mode = .network(sourceId: source.id, folderId: nil, folderName: source.name)
+                                    showFolderSwitcher = false
+                                    Task { await loadNetworkPage(direction: .reset) }
+                                } label: {
+                                    Label(source.name, systemImage: "icloud")
+                                        .foregroundStyle(.primary)
+                                }
+                            } else {
+                                ForEach(folders) { folder in
+                                    Button {
+                                        mode = .network(
+                                            sourceId: source.id,
+                                            folderId: folder.id,
+                                            folderName: "\(source.name) · \(folder.name)"
+                                        )
+                                        showFolderSwitcher = false
+                                        Task { await loadNetworkPage(direction: .reset) }
+                                    } label: {
+                                        HStack {
+                                            Label("\(source.name) · \(folder.name)", systemImage: "icloud")
+                                                .foregroundStyle(.primary)
+                                            Spacer()
+                                            if let count = folder.count {
+                                                Text("\(count)")
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("收藏夹")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showFolderSwitcher = false }
+                }
+            }
+        }
+    }
+
+    private var filterSortSheet: some View {
+        NavigationStack {
+            Form {
+                Section("阅读状态") {
+                    ForEach(FavoriteReadState.allCases, id: \.self) { state in
+                        Toggle(
+                            state.label,
+                            isOn: Binding(
+                                get: { viewSettings.states.contains(state) },
+                                set: { _ in
+                                    Task {
+                                        try? await localVM?.toggleReadState(state)
+                                        await refreshLocalState()
+                                    }
+                                }
+                            ))
+                    }
+                }
+
+                Section("排序方式") {
+                    ForEach(FavoriteSort.allCases, id: \.self) { sort in
+                        Button {
+                            Task {
+                                try? await localVM?.setSort(sort)
+                                await refreshLocalState()
+                            }
+                        } label: {
+                            HStack {
+                                Text(sort.label)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                if viewSettings.sort == sort {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("筛选与排序")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showFilterSort = false }
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers & Actions
+
+    private var currentTitle: String {
+        switch mode {
+        case .local(let listId):
+            if let listId, let list = snapshot.lists.first(where: { $0.id == listId }) {
+                return list.name
+            }
+            return "收藏"
+        case .network(_, _, let folderName):
+            return folderName
+        }
+    }
+
+    private var filteredNetworkItems: [NetworkFavoriteComic] {
+        let needle = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return networkItems }
+        return networkItems.filter { $0.summary.title.lowercased().contains(needle) }
+    }
+
+    private var multiSelectActions: [MultiSelectAction] {
+        let disabled = selectedKeys.isEmpty
+        return [
+            MultiSelectAction(title: "导出", systemImage: "square.and.arrow.up", isDisabled: disabled) {
+                Task { await exportSelected() }
+            },
+            MultiSelectAction(title: "加入收藏", systemImage: "bookmark.badge.plus", isDisabled: disabled) {
+                Task { await copySelectedToLocal() }
+            },
+            MultiSelectAction(title: "刷新信息", systemImage: "arrow.clockwise", isDisabled: disabled) {
+                Task { await refreshSelectedInfo() }
+            },
+            MultiSelectAction(
+                title: "取消收藏",
+                systemImage: "bookmark.slash",
+                role: .destructive,
+                isDisabled: disabled
+            ) {
+                Task { await removeSelected() }
+            },
+        ]
+    }
+
+    private func reloadCurrent() async {
+        isLoading = true
+        defer { isLoading = false }
+        errorMessage = nil
+
+        if let installed = try? await container.sourceRepository.listInstalled() {
+            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0.name) })
+            networkSources = installed.filter { $0.enabled && $0.capabilities.contains("favorites") }
+            for source in networkSources {
+                await loadNetworkFolders(for: source.id)
+            }
+        }
+
+        switch mode {
+        case .local:
+            await refreshLocalState()
+        case .network:
+            await loadNetworkPage(direction: .reset)
+        }
+    }
+
+    private func refreshLocalState() async {
+        guard let localVM else { return }
+        await localVM.load()
+        snapshot = await localVM.snapshot
+        displayedLocal = await localVM.displayedComics
+        historyByKey = await localVM.historyByKey
+        viewSettings = await localVM.viewSettings
+        errorMessage = await localVM.error
+    }
+
+    private func loadNetworkFolders(for sourceId: String) async {
+        if let folders = try? await container.sourceFavoritesRepository.folders(sourceId: sourceId) {
+            networkFoldersBySource[sourceId] = folders
+        }
+    }
+
+    private enum PageDirection {
+        case reset, previous, next
+        case jump(Int)
+    }
+
+    private func loadNetworkPage(direction: PageDirection) async {
+        guard case .network(let sourceId, let folderId, _) = mode else { return }
+        let navigation: ListNavigation
+        let targetPage: Int
+        switch direction {
+        case .reset:
+            navigation = ListNavigation(page: 1)
+            targetPage = 1
+        case .previous:
+            if networkPagination.pagination == "cursor", let cursor = networkPagination.prevCursor {
+                navigation = .cursor(cursor)
+                targetPage = max(1, networkPagination.page - 1)
+            } else {
+                targetPage = max(1, networkPagination.page - 1)
+                navigation = ListNavigation(page: targetPage)
+            }
+        case .next:
+            if networkPagination.pagination == "cursor", let cursor = networkPagination.nextCursor {
+                navigation = .cursor(cursor)
+                targetPage = networkPagination.page + 1
+            } else {
+                targetPage = networkPagination.page + 1
+                navigation = ListNavigation(page: targetPage)
+            }
+        case .jump(let page):
+            targetPage = max(1, page)
+            navigation = ListNavigation(page: targetPage)
+        }
+
+        networkPagination.beginLoad(reset: true)
+        do {
+            let result = try await container.sourceFavoritesRepository.page(
+                sourceId: sourceId,
+                folderId: folderId,
+                navigation: navigation
+            )
+            networkItems = result.items
+            networkPagination.finishLoad(
+                page: targetPage,
+                nextCursor: result.nextCursor,
+                prevCursor: result.prevCursor,
+                totalPages: result.totalPages,
+                hasMore: result.pagination == "cursor"
+                    ? result.nextCursor != nil
+                    : (result.totalPages.map { targetPage < $0 } ?? !result.items.isEmpty),
+                pagination: result.pagination,
+                position: result.position,
+                seek: result.seek
+            )
+        } catch {
+            networkPagination.fail("\(error)")
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func convertNetworkFolderToLocal(sourceId: String, folderId: String?, name: String) async {
+        do {
+            let all = try await container.sourceFavoritesRepository.allComics(sourceId: sourceId, folderId: folderId)
+            _ = try await localVM?.copyToLocal(comics: all.map(\.summary), newListName: name)
+            statusMessage = "已将 \(all.count) 本漫画复制到本地收藏夹“\(name)”"
+            await refreshLocalState()
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func toggleSelection(_ key: String) {
+        if selectedKeys.contains(key) {
+            selectedKeys.remove(key)
+        } else {
+            selectedKeys.insert(key)
+        }
+    }
+
+    private func selectAll() {
+        switch mode {
+        case .local:
+            selectedKeys = Set(displayedLocal.map(\.identity.key))
+        case .network:
+            selectedKeys = Set(filteredNetworkItems.map(\.key))
+        }
+    }
+
+    private func invertSelection() {
+        let all: Set<String>
+        switch mode {
+        case .local:
+            all = Set(displayedLocal.map(\.identity.key))
+        case .network:
+            all = Set(filteredNetworkItems.map(\.key))
+        }
+        selectedKeys = all.symmetricDifference(selectedKeys)
+    }
+
+    private func removeSelected() async {
+        switch mode {
+        case .local(let listId):
+            let targets = displayedLocal.filter { selectedKeys.contains($0.identity.key) }
+            for comic in targets {
+                try? await localVM?.removeComic(identity: comic.identity, from: listId)
+            }
+            selectedKeys.removeAll()
+            isSelecting = false
+            await refreshLocalState()
+        case .network:
+            let targets = filteredNetworkItems.filter { selectedKeys.contains($0.key) }
+            await removeNetworkItems(targets)
+            selectedKeys.removeAll()
+            isSelecting = false
+        }
+    }
+
+    private func removeNetworkItems(_ items: [NetworkFavoriteComic]) async {
+        guard case .network(let sourceId, let folderId, _) = mode else { return }
+        let favoriteIds = items.map(\.favoriteId)
+        try? await container.sourceFavoritesRepository.removeEntries(
+            sourceId: sourceId,
+            favoriteIds: favoriteIds,
+            folderId: folderId
+        )
+        await loadNetworkPage(direction: .reset)
+    }
+
+    private func copySelectedToLocal() async {
+        let summaries: [ComicSummary]
+        switch mode {
+        case .local:
+            summaries =
+                displayedLocal
+                .filter { selectedKeys.contains($0.identity.key) }
+                .map { snapshot.summary(for: $0) }
+        case .network:
+            summaries =
+                filteredNetworkItems
+                .filter { selectedKeys.contains($0.key) }
+                .map(\.summary)
+        }
+        _ = try? await localVM?.copyToLocal(comics: summaries)
+        statusMessage = "已复制 \(summaries.count) 项到本地收藏"
+        await refreshLocalState()
+    }
+
+    private func refreshSelectedInfo() async {
+        let identities: [ComicIdentity]
+        switch mode {
+        case .local:
+            identities =
+                displayedLocal
+                .filter { selectedKeys.contains($0.identity.key) }
+                .map(\.identity)
+        case .network:
+            identities =
+                filteredNetworkItems
+                .filter { selectedKeys.contains($0.key) }
+                .map(\.summary.identity)
+        }
+        await refreshInfo(for: identities)
+    }
+
+    private func refreshInfo(for identities: [ComicIdentity]) async {
+        var count = 0
+        for id in identities {
+            if (try? await container.comicRepository.refreshInformation(identity: id)) != nil {
+                count += 1
+            }
+        }
+        statusMessage = "已刷新 \(count)/\(identities.count) 项信息"
+        await refreshLocalState()
+    }
+
+    private func exportSelected() async {
+        let lines: [String]
+        switch mode {
+        case .local:
+            lines =
+                displayedLocal
+                .filter { selectedKeys.contains($0.identity.key) }
+                .map { "\($0.title) [\($0.source):\($0.comicId)]" }
+        case .network:
+            lines =
+                filteredNetworkItems
+                .filter { selectedKeys.contains($0.key) }
+                .map { "\($0.summary.title) [\($0.summary.sourceId):\($0.summary.id)]" }
+        }
+        let data = Data(lines.joined(separator: "\n").utf8)
+        exportURL = try? DocumentPickerIO.writeTemporaryExport(data: data, filename: "oho-favorites.txt")
+    }
+}
+
+// MARK: - Favorite Selection View
+
+/// Sheet for adding/removing a comic across Local favorite folders and (when supported) Network folders.
+struct FavoriteSelectionView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var container: OhoAppContainer
+
+    let comic: ComicSummary
+    var onSaved: () -> Void = {}
+
+    @State private var selectedTab = 0
+    @State private var localLists: [FavoriteList] = []
+    @State private var selectedLocalIds: Set<Int> = []
+    @State private var supportsNetwork = false
+    @State private var networkFolders: [NetworkFavoriteFolder] = []
+    @State private var selectedNetworkIds: Set<String> = []
+    @State private var showCreateLocalAlert = false
+    @State private var showCreateNetworkAlert = false
+    @State private var newFolderName = ""
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if supportsNetwork {
+                    Picker("收藏位置", selection: $selectedTab) {
+                        Text("本地").tag(0)
+                        Text("网络").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding()
+                }
+
+                List {
+                    if selectedTab == 0 {
+                        localSection
+                    } else {
+                        networkSection
+                    }
+
+                    if let errorMessage {
+                        Section {
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("收藏到")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        Task { await save() }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .task {
+                await load()
+            }
+            .alert("新建本地文件夹", isPresented: $showCreateLocalAlert) {
+                TextField("文件夹名称", text: $newFolderName)
+                Button("取消", role: .cancel) {}
+                Button("创建") {
+                    let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !name.isEmpty else { return }
+                    Task {
+                        if let id = try? await container.favoritesRepository.createList(name: name) {
+                            selectedLocalIds.insert(id)
+                            let snapshot = try? await container.favoritesRepository.load()
+                            localLists = snapshot?.lists ?? []
+                        }
+                        newFolderName = ""
+                    }
+                }
+            }
+            .alert("新建网络文件夹", isPresented: $showCreateNetworkAlert) {
+                TextField("文件夹名称", text: $newFolderName)
+                Button("取消", role: .cancel) {}
+                Button("创建") {
+                    let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !name.isEmpty else { return }
+                    Task {
+                        if let folder = try? await container.sourceFavoritesRepository.create(
+                            sourceId: comic.sourceId,
+                            name: name
+                        ) {
+                            selectedNetworkIds.insert(folder.id)
+                            networkFolders =
+                                (try? await container.sourceFavoritesRepository.folders(
+                                    sourceId: comic.sourceId
+                                )) ?? networkFolders
+                        }
+                        newFolderName = ""
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var localSection: some View {
+        Section {
+            ForEach(localLists) { list in
+                Button {
+                    if selectedLocalIds.contains(list.id) {
+                        selectedLocalIds.remove(list.id)
+                    } else {
+                        selectedLocalIds.insert(list.id)
+                    }
+                } label: {
+                    HStack {
+                        Text(list.name)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if selectedLocalIds.contains(list.id) {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+            }
+
+            Button {
+                newFolderName = ""
+                showCreateLocalAlert = true
+            } label: {
+                Label("新建文件夹", systemImage: "plus")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var networkSection: some View {
+        Section {
+            ForEach(networkFolders) { folder in
+                Button {
+                    if selectedNetworkIds.contains(folder.id) {
+                        selectedNetworkIds.remove(folder.id)
+                    } else {
+                        selectedNetworkIds.insert(folder.id)
+                    }
+                } label: {
+                    HStack {
+                        Text(folder.name)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if selectedNetworkIds.contains(folder.id) {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+            }
+
+            Button {
+                newFolderName = ""
+                showCreateNetworkAlert = true
+            } label: {
+                Label("新建网络文件夹", systemImage: "plus")
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            let snapshot = try await container.favoritesRepository.load()
+            localLists = snapshot.lists
+            let existingMemberships = snapshot.memberships.filter { $0.identity == comic.identity }
+            selectedLocalIds = Set(existingMemberships.map(\.listId))
+
+            let installed = try await container.sourceRepository.listInstalled()
+            if let source = installed.first(where: { $0.id == comic.sourceId }),
+                source.capabilities.contains("favorites")
+            {
+                supportsNetwork = true
+                networkFolders =
+                    (try? await container.sourceFavoritesRepository.folders(sourceId: comic.sourceId)) ?? []
+                let states =
+                    (try? await container.sourceFavoritesRepository.states(
+                        sourceId: comic.sourceId,
+                        comicIds: [comic.id]
+                    )) ?? []
+                if let ids = states.first?.folderIds {
+                    selectedNetworkIds = Set(ids)
+                }
+            }
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func save() async {
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            if selectedTab == 0 {
+                let snapshot = try await container.favoritesRepository.load()
+                let currentIds = Set(snapshot.memberships.filter { $0.identity == comic.identity }.map(\.listId))
+                if selectedLocalIds.isEmpty {
+                    try await container.favoritesRepository.remove(identity: comic.identity)
+                } else {
+                    for listId in currentIds.subtracting(selectedLocalIds) {
+                        try await container.favoritesRepository.remove(identity: comic.identity, from: listId)
+                    }
+                    try await container.favoritesRepository.copyToLocal(comics: [comic])
+                    for listId in selectedLocalIds.subtracting(currentIds) {
+                        try await container.favoritesRepository.copyToLocal(comics: [comic], targetListId: listId)
+                    }
+                }
+            } else {
+                _ = try await container.sourceFavoritesRepository.set(
+                    sourceId: comic.sourceId,
+                    comicId: comic.id,
+                    isFavorited: !selectedNetworkIds.isEmpty,
+                    folderIds: Array(selectedNetworkIds)
+                )
+            }
+            onSaved()
+            dismiss()
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+}
+
+// MARK: - Favorite Order View
+
+/// Drag-and-drop reorder list for favorite folders or comics inside a folder.
+struct FavoriteOrderView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let title: String
+    @State private var items: [(id: String, title: String)]
+    let onSave: ([String]) -> Void
+
+    init(title: String, items: [(id: String, title: String)], onSave: @escaping ([String]) -> Void) {
+        self.title = title
+        self._items = State(initialValue: items)
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(items, id: \.id) { item in
+                    HStack {
+                        Image(systemName: "line.3.horizontal")
+                            .foregroundStyle(.secondary)
+                        Text(item.title)
+                    }
+                }
+                .onMove { source, destination in
+                    items.move(fromOffsets: source, toOffset: destination)
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        onSave(items.map(\.id))
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}

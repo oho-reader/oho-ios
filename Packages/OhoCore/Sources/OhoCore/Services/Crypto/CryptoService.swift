@@ -421,9 +421,15 @@ public enum AES: Sendable {
         init(key: [UInt8]) throws {
             let nk: Int
             switch key.count {
-            case 16: nk = 4; rounds = 10
-            case 24: nk = 6; rounds = 12
-            case 32: nk = 8; rounds = 14
+            case 16:
+                nk = 4
+                rounds = 10
+            case 24:
+                nk = 6
+                rounds = 12
+            case 32:
+                nk = 8
+                rounds = 14
             default: throw CryptoError.invalidKeyLength(key.count)
             }
             let totalWords = 4 * (rounds + 1)
@@ -493,22 +499,43 @@ public enum AES: Sendable {
 
         private func shiftRows(_ s: inout [UInt8]) {
             let t = s
-            s[1] = t[5]; s[5] = t[9]; s[9] = t[13]; s[13] = t[1]
-            s[2] = t[10]; s[6] = t[14]; s[10] = t[2]; s[14] = t[6]
-            s[3] = t[15]; s[7] = t[3]; s[11] = t[7]; s[15] = t[11]
+            s[1] = t[5]
+            s[5] = t[9]
+            s[9] = t[13]
+            s[13] = t[1]
+            s[2] = t[10]
+            s[6] = t[14]
+            s[10] = t[2]
+            s[14] = t[6]
+            s[3] = t[15]
+            s[7] = t[3]
+            s[11] = t[7]
+            s[15] = t[11]
         }
 
         private func invShiftRows(_ s: inout [UInt8]) {
             let t = s
-            s[5] = t[1]; s[9] = t[5]; s[13] = t[9]; s[1] = t[13]
-            s[10] = t[2]; s[14] = t[6]; s[2] = t[10]; s[6] = t[14]
-            s[15] = t[3]; s[3] = t[7]; s[7] = t[11]; s[11] = t[15]
+            s[5] = t[1]
+            s[9] = t[5]
+            s[13] = t[9]
+            s[1] = t[13]
+            s[10] = t[2]
+            s[14] = t[6]
+            s[2] = t[10]
+            s[6] = t[14]
+            s[15] = t[3]
+            s[3] = t[7]
+            s[7] = t[11]
+            s[11] = t[15]
         }
 
         private func mixColumns(_ s: inout [UInt8]) {
             for col in 0..<4 {
                 let i = col * 4
-                let a0 = s[i], a1 = s[i + 1], a2 = s[i + 2], a3 = s[i + 3]
+                let a0 = s[i]
+                let a1 = s[i + 1]
+                let a2 = s[i + 2]
+                let a3 = s[i + 3]
                 s[i] = gfMul(a0, 2) ^ gfMul(a1, 3) ^ a2 ^ a3
                 s[i + 1] = a0 ^ gfMul(a1, 2) ^ gfMul(a2, 3) ^ a3
                 s[i + 2] = a0 ^ a1 ^ gfMul(a2, 2) ^ gfMul(a3, 3)
@@ -519,7 +546,10 @@ public enum AES: Sendable {
         private func invMixColumns(_ s: inout [UInt8]) {
             for col in 0..<4 {
                 let i = col * 4
-                let a0 = s[i], a1 = s[i + 1], a2 = s[i + 2], a3 = s[i + 3]
+                let a0 = s[i]
+                let a1 = s[i + 1]
+                let a2 = s[i + 2]
+                let a3 = s[i + 3]
                 s[i] = gfMul(a0, 14) ^ gfMul(a1, 11) ^ gfMul(a2, 13) ^ gfMul(a3, 9)
                 s[i + 1] = gfMul(a0, 9) ^ gfMul(a1, 14) ^ gfMul(a2, 11) ^ gfMul(a3, 13)
                 s[i + 2] = gfMul(a0, 13) ^ gfMul(a1, 9) ^ gfMul(a2, 14) ^ gfMul(a3, 11)
@@ -821,14 +851,15 @@ public enum CryptoEncoding: Sendable {
         var padding = 0
         for i in bytes.indices {
             let b = bytes[i]
-            let isAlphaNum = (b >= 0x41 && b <= 0x5A)
+            let isAlphaNum =
+                (b >= 0x41 && b <= 0x5A)
                 || (b >= 0x61 && b <= 0x7A)
                 || (b >= 0x30 && b <= 0x39)
-                || b == 0x2B // '+'
-                || b == 0x2F // '/'
+                || b == 0x2B  // '+'
+                || b == 0x2F  // '/'
             if isAlphaNum {
                 if padding > 0 { return false }
-            } else if b == 0x3D { // '='
+            } else if b == 0x3D {  // '='
                 padding += 1
                 if padding > 2 || i < bytes.count - 2 { return false }
             } else {

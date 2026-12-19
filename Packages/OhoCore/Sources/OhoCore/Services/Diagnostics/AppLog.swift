@@ -55,10 +55,11 @@ public enum LogRedactor: Sendable {
     ]
 
     private static func normalizeKey(_ key: String) -> String {
-        String(key.lowercased().unicodeScalars.filter {
-            let v = $0.value
-            return (v >= 0x30 && v <= 0x39) || (v >= 0x61 && v <= 0x7A)
-        })
+        String(
+            key.lowercased().unicodeScalars.filter {
+                let v = $0.value
+                return (v >= 0x30 && v <= 0x39) || (v >= 0x61 && v <= 0x7A)
+            })
     }
 
     public static func isSensitiveHeader(_ name: String) -> Bool {
@@ -116,7 +117,8 @@ public enum LogRedactor: Sendable {
         // Header fields with sensitive names (bounded to token/value, preserving trailing text/URLs).
         result = replaceRegex(
             in: result,
-            pattern: #"\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*:\s*(?:(?:Bearer|Basic)\s+)?[^\s\r\n]+"#,
+            pattern:
+                #"\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*:\s*(?:(?:Bearer|Basic)\s+)?[^\s\r\n]+"#,
             options: [.caseInsensitive],
             template: "$1: \(marker)"
         )
@@ -141,7 +143,8 @@ public enum LogRedactor: Sendable {
         // Inline credential assignments.
         result = replaceRegex(
             in: result,
-            pattern: #"(["']?)(password|passwd|passphrase|api_key|apiKey|access_token|accessToken|refresh_token|refreshToken|client_secret|clientSecret|private_key|privateKey|secret|token)\1\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}\]\r\n]+)"#,
+            pattern:
+                #"(["']?)(password|passwd|passphrase|api_key|apiKey|access_token|accessToken|refresh_token|refreshToken|client_secret|clientSecret|private_key|privateKey|secret|token)\1\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}\]\r\n]+)"#,
             options: [.caseInsensitive],
             template: "$1$2$1: \"\(marker)\""
         )
@@ -462,11 +465,13 @@ public actor AppLog {
     }
 
     private static func logFiles(in directory: URL) -> [URL] {
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard
+            let items = try? FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
             return []
         }
         return items.filter { url in
@@ -522,13 +527,13 @@ public actor AppLog {
 
     private static func decodeJSONLine(_ line: String) -> LogEntry? {
         guard let parsed = try? JSONValue.parse(string: line),
-              let map = parsed.objectValue,
-              let id = map["id"]?.stringValue,
-              let rawTime = map["time"]?.stringValue,
-              let time = SourceConstraints.parseISODate(rawTime),
-              let rawLevel = map["level"]?.stringValue,
-              let tag = map["tag"]?.stringValue,
-              let message = map["message"]?.stringValue
+            let map = parsed.objectValue,
+            let id = map["id"]?.stringValue,
+            let rawTime = map["time"]?.stringValue,
+            let time = SourceConstraints.parseISODate(rawTime),
+            let rawLevel = map["level"]?.stringValue,
+            let tag = map["tag"]?.stringValue,
+            let message = map["message"]?.stringValue
         else {
             return nil
         }

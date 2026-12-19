@@ -243,9 +243,8 @@ public actor ChapterDirectory {
         var ids = Set(existing.map(\.id))
         var lastOrder = existing.last?.order
         for chapter in page.items {
-            if !ids.insert(chapter.id).inserted ||
-                !chapter.order.isFinite ||
-                (lastOrder.map { chapter.order < $0 } ?? false)
+            if !ids.insert(chapter.id).inserted || !chapter.order.isFinite
+                || (lastOrder.map { chapter.order < $0 } ?? false)
             {
                 throw SourceException(code: "invalidData", message: "章节必须按 order 升序且 ID 唯一")
             }

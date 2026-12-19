@@ -40,8 +40,8 @@ public protocol HTMLQueryEngine: Sendable {
     func query(html: String, specs: [HTMLQuerySpec]) throws -> [[HTMLNodeResult]]
 }
 
-public extension HTMLQueryEngine {
-    func query(html: String, specs: [HTMLQuerySpec]) throws -> [[HTMLNodeResult]] {
+extension HTMLQueryEngine {
+    public func query(html: String, specs: [HTMLQuerySpec]) throws -> [[HTMLNodeResult]] {
         try specs.map { try select(html: html, spec: $0) }
     }
 }
@@ -242,7 +242,7 @@ public struct BasicHTMLQueryEngine: HTMLQueryEngine, Sendable {
         switch combinator {
         case .child:
             guard ancestor != 0,
-                  matchesCompound(prevStep.compound, nodeIndex: ancestor, in: tree)
+                matchesCompound(prevStep.compound, nodeIndex: ancestor, in: tree)
             else {
                 return false
             }
@@ -250,7 +250,7 @@ public struct BasicHTMLQueryEngine: HTMLQueryEngine, Sendable {
         case .descendant:
             while ancestor != 0 {
                 if matchesCompound(prevStep.compound, nodeIndex: ancestor, in: tree),
-                   matchesPrevious(chain, stepIndex: stepIndex - 1, currentNode: ancestor, in: tree)
+                    matchesPrevious(chain, stepIndex: stepIndex - 1, currentNode: ancestor, in: tree)
                 {
                     return true
                 }
@@ -269,7 +269,7 @@ public struct BasicHTMLQueryEngine: HTMLQueryEngine, Sendable {
         in tree: DOMTree
     ) -> Bool {
         let node = tree.nodes[nodeIndex]
-        guard case let .element(tag) = node.kind else { return false }
+        guard case .element(let tag) = node.kind else { return false }
 
         if let requiredTag = compound.tag, requiredTag != "*", requiredTag != tag {
             return false
@@ -682,7 +682,7 @@ public struct BasicHTMLQueryEngine: HTMLQueryEngine, Sendable {
 
         private static func unwindStack(_ stack: inout [Int], forClosingTag tag: String, in tree: DOMTree) {
             for pos in stride(from: stack.count - 1, through: 1, by: -1) {
-                if case let .element(openTag) = tree.nodes[stack[pos]].kind, openTag == tag {
+                if case .element(let openTag) = tree.nodes[stack[pos]].kind, openTag == tag {
                     stack.removeSubrange(pos..<stack.count)
                     return
                 }
@@ -873,14 +873,14 @@ public struct BasicHTMLQueryEngine: HTMLQueryEngine, Sendable {
             case "nbsp": return "\u{00A0}"
             default:
                 if entity.hasPrefix("#x") || entity.hasPrefix("#X"),
-                   let code = UInt32(entity.dropFirst(2), radix: 16),
-                   let scalar = Unicode.Scalar(code)
+                    let code = UInt32(entity.dropFirst(2), radix: 16),
+                    let scalar = Unicode.Scalar(code)
                 {
                     return String(scalar)
                 }
                 if entity.hasPrefix("#"),
-                   let code = UInt32(entity.dropFirst(1), radix: 10),
-                   let scalar = Unicode.Scalar(code)
+                    let code = UInt32(entity.dropFirst(1), radix: 10),
+                    let scalar = Unicode.Scalar(code)
                 {
                     return String(scalar)
                 }

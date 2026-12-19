@@ -1,0 +1,792 @@
+import OhoCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - LocalComicsView
+
+/// Displays locally imported comics alongside downloaded offline chapters.
+public struct LocalComicsView: View {
+    @EnvironmentObject private var container: OhoAppContainer
+
+    @State private var viewModel: LocalComicsViewModel?
+    @State private var items: [LocalComicItem] = []
+    @State private var searchText: String = ""
+    @State private var isSelecting: Bool = false
+    @State private var selectedIds: Set<String> = []
+    @State private var isLoading: Bool = false
+    @State private var errorMessage: String?
+    @State private var statusBanner: String?
+
+    @State private var showImportSheet: Bool = false
+    @State private var showDownloadsSheet: Bool = false
+    @State private var selectedForChapters: LocalComicItem?
+    @State private var showChaptersDestination: Bool = false
+    @State private var deleteTargets: [LocalComicItem] = []
+    @State private var showDeleteConfirm: Bool = false
+    @State private var exportURLs: [URL] = []
+    @State private var showExportSheet: Bool = false
+
+    public init() {}
+
+    public var body: some View {
+        List {
+            if let statusBanner {
+                Section {
+                    Label(statusBanner, systemImage: "checkmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let errorMessage {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if items.isEmpty && !isLoading {
+                ContentUnavailableView(
+                    "暂无本地漫画",
+                    systemImage: "tray",
+                    description: Text("导入 ZIP/CBZ 压缩包，或从漫画详情页下载章节。")
+                )
+                .listRowBackground(Color.clear)
+            } else {
+                ForEach(items) { item in
+                    row(for: item)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("本地漫画")
+        .searchable(text: $searchText, prompt: "搜索标题或作者")
+        .onChange(of: searchText) { _, next in
+            Task { await applySearch(next) }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if isSelecting {
+                    Button("全选") {
+                        selectedIds = Set(items.map(\.id))
+                    }
+                    Button("完成") {
+                        isSelecting = false
+                        selectedIds.removeAll()
+                    }
+                } else {
+                    Button {
+                        showImportSheet = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .accessibilityLabel("导入漫画")
+
+                    Button {
+                        showDownloadsSheet = true
+                    } label: {
+                        Image(systemName: "arrow.down.circle")
+                    }
+                    .accessibilityLabel("下载队列")
+
+                    Menu {
+                        Button {
+                            isSelecting = true
+                            selectedIds.removeAll()
+                        } label: {
+                            Label("多选", systemImage: "checklist")
+                        }
+                        Button {
+                            showImportSheet = true
+                        } label: {
+                            Label("导入 ZIP / CBZ", systemImage: "doc.zipper")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                selectionBar
+            }
+        }
+        .refreshable {
+            await reload()
+        }
+        .task {
+            await initializeIfNeeded()
+            await reload()
+        }
+        .sheet(
+            isPresented: $showImportSheet,
+            onDismiss: {
+                Task { await reload() }
+            }
+        ) {
+            NavigationStack {
+                ImportComicsSheet()
+            }
+        }
+        .sheet(
+            isPresented: $showDownloadsSheet,
+            onDismiss: {
+                Task { await reload() }
+            }
+        ) {
+            NavigationStack {
+                DownloadsView()
+            }
+        }
+        .navigationDestination(isPresented: $showChaptersDestination) {
+            if let item = selectedForChapters {
+                LocalChaptersView(item: item) {
+                    Task { await reload() }
+                }
+            }
+        }
+        .sheet(isPresented: $showExportSheet) {
+            LocalActivityShareView(items: exportURLs)
+        }
+        .confirmationDialog(
+            deleteTargets.count == 1 ? "确认删除「\(deleteTargets[0].title)」？" : "确认删除所选的 \(deleteTargets.count) 本漫画？",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                let targets = deleteTargets
+                deleteTargets = []
+                Task { await deleteItems(targets) }
+            }
+            Button("取消", role: .cancel) {
+                deleteTargets = []
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func row(for item: LocalComicItem) -> some View {
+        Button {
+            if isSelecting {
+                toggleSelection(item.id)
+            } else {
+                selectedForChapters = item
+                showChaptersDestination = true
+            }
+        } label: {
+            HStack(spacing: 12) {
+                if isSelecting {
+                    Image(systemName: selectedIds.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selectedIds.contains(item.id) ? Color.accentColor : .secondary)
+                }
+
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color(.secondarySystemGroupedBackground))
+                    .frame(width: 48, height: 64)
+                    .overlay {
+                        Image(systemName: item.isImported ? "doc.zipper" : "arrow.down.doc")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+
+                    HStack(spacing: 8) {
+                        Text(item.isImported ? "导入" : "下载")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(.tertiarySystemFill), in: Capsule())
+                            .foregroundStyle(.secondary)
+
+                        Text("\(item.chapterCount) 章节 · \(item.pageCount) 页")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                if !isSelecting {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                selectedForChapters = item
+                showChaptersDestination = true
+            } label: {
+                Label("查看章节", systemImage: "list.bullet")
+            }
+
+            if case .downloaded(let comic, _) = item {
+                NavigationLink(value: OhoRoute.comicDetail(comic)) {
+                    Label("跳转详情", systemImage: "info.circle")
+                }
+            }
+
+            Button {
+                Task { await addToFavorites([item]) }
+            } label: {
+                Label("添加收藏", systemImage: "star")
+            }
+
+            Button {
+                Task { await exportItems([item]) }
+            } label: {
+                Label("导出漫画", systemImage: "square.and.arrow.up")
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                deleteTargets = [item]
+                showDeleteConfirm = true
+            } label: {
+                Label("删除漫画", systemImage: "trash")
+            }
+        }
+    }
+
+    private var selectionBar: some View {
+        let targets = items.filter { selectedIds.contains($0.id) }
+        return HStack(spacing: 12) {
+            Button {
+                Task { await exportItems(targets) }
+            } label: {
+                Label("导出 ZIP", systemImage: "square.and.arrow.up")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(targets.isEmpty)
+
+            Button {
+                Task { await addToFavorites(targets) }
+            } label: {
+                Label("添加收藏", systemImage: "star")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(targets.isEmpty)
+
+            Button(role: .destructive) {
+                deleteTargets = targets
+                showDeleteConfirm = true
+            } label: {
+                Label("删除", systemImage: "trash")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(targets.isEmpty)
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.bar)
+    }
+
+    private func initializeIfNeeded() async {
+        guard viewModel == nil else { return }
+        viewModel = LocalComicsViewModel(
+            downloadRepository: container.downloadRepository,
+            importedComicsRepository: container.importedComicsRepository
+        )
+    }
+
+    private func reload() async {
+        await initializeIfNeeded()
+        guard let viewModel else { return }
+        isLoading = true
+        defer { isLoading = false }
+        await viewModel.load()
+        items = await viewModel.filteredItems
+        errorMessage = await viewModel.error
+    }
+
+    private func applySearch(_ query: String) async {
+        guard let viewModel else { return }
+        await viewModel.setSearchQuery(query)
+        items = await viewModel.filteredItems
+    }
+
+    private func toggleSelection(_ id: String) {
+        if selectedIds.contains(id) {
+            selectedIds.remove(id)
+        } else {
+            selectedIds.insert(id)
+        }
+    }
+
+    private func deleteItems(_ targets: [LocalComicItem]) async {
+        guard let viewModel else { return }
+        do {
+            for target in targets {
+                try await viewModel.deleteComic(id: target.id)
+            }
+            selectedIds.removeAll()
+            isSelecting = false
+            items = await viewModel.filteredItems
+            statusBanner = "已删除 \(targets.count) 本漫画"
+            errorMessage = nil
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func addToFavorites(_ targets: [LocalComicItem]) async {
+        guard !targets.isEmpty else { return }
+        do {
+            let favItems: [FavoriteItem] = targets.map { item in
+                switch item {
+                case .imported(let comic):
+                    return FavoriteItem(identity: .local(comic.id), title: comic.title, summary: comic.summary)
+                case .downloaded(let comic, _):
+                    return FavoriteItem(identity: comic.identity, title: comic.title, summary: comic)
+                }
+            }
+            let snapshot = try await container.favoritesRepository.load()
+            let targetListId: Int
+            if let existing = snapshot.lists.first {
+                targetListId = existing.id
+            } else {
+                targetListId = try await container.favoritesRepository.createList(name: "默认收藏")
+            }
+            try await container.favoritesRepository.addToList(listId: targetListId, items: favItems)
+            selectedIds.removeAll()
+            isSelecting = false
+            statusBanner = "已添加 \(targets.count) 本漫画到收藏"
+            errorMessage = nil
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func exportItems(_ targets: [LocalComicItem]) async {
+        guard let viewModel, !targets.isEmpty else { return }
+        do {
+            var urls: [URL] = []
+            for target in targets {
+                let data = try await viewModel.exportComic(id: target.id, codec: container.deflateCodec)
+                let filename = sanitizeFilename("\(target.title).cbz")
+                let url = try DocumentPickerIO.writeTemporaryExport(data: data, filename: filename)
+                urls.append(url)
+            }
+            exportURLs = urls
+            showExportSheet = !urls.isEmpty
+            errorMessage = nil
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func sanitizeFilename(_ raw: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/\\?%*|\"<>:")
+        let cleaned = raw.components(separatedBy: invalid).joined(separator: "_")
+        return cleaned.isEmpty ? "comic.cbz" : cleaned
+    }
+}
+
+extension LocalComicItem {
+    fileprivate var isImported: Bool {
+        if case .imported = self { return true }
+        return false
+    }
+}
+
+// MARK: - LocalChaptersView
+
+/// Displays chapters of a single local (imported or downloaded) comic with multi-select delete/export.
+public struct LocalChaptersView: View {
+    @EnvironmentObject private var container: OhoAppContainer
+    @Environment(\.dismiss) private var dismiss
+
+    public let item: LocalComicItem
+    public let onChanged: (() -> Void)?
+
+    @State private var isSelecting: Bool = false
+    @State private var selectedIds: Set<String> = []
+    @State private var showDeleteConfirm: Bool = false
+    @State private var exportURLs: [URL] = []
+    @State private var showExportSheet: Bool = false
+    @State private var errorMessage: String?
+
+    public init(item: LocalComicItem, onChanged: (() -> Void)? = nil) {
+        self.item = item
+        self.onChanged = onChanged
+    }
+
+    private struct ChapterRow: Identifiable {
+        let id: String
+        let title: String
+        let pageCount: Int
+    }
+
+    private var chapterRows: [ChapterRow] {
+        switch item {
+        case .imported(let comic):
+            return comic.chapters.map { ChapterRow(id: $0.id, title: $0.title, pageCount: $0.pageCount) }
+        case .downloaded(_, let chapters):
+            return chapters.map { ChapterRow(id: $0.id, title: $0.chapter.title, pageCount: $0.pageCount) }
+        }
+    }
+
+    public var body: some View {
+        List {
+            if let errorMessage {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            Section {
+                ForEach(chapterRows) { row in
+                    Button {
+                        if isSelecting {
+                            if selectedIds.contains(row.id) {
+                                selectedIds.remove(row.id)
+                            } else {
+                                selectedIds.insert(row.id)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            if isSelecting {
+                                Image(systemName: selectedIds.contains(row.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(selectedIds.contains(row.id) ? Color.accentColor : .secondary)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                Text("\(row.pageCount) 页")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("共 \(chapterRows.count) 章节")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(item.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(isSelecting ? "完成" : "多选") {
+                    isSelecting.toggle()
+                    if !isSelecting { selectedIds.removeAll() }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                HStack(spacing: 12) {
+                    Button {
+                        Task { await exportComicArchive() }
+                    } label: {
+                        Label("导出", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(selectedIds.isEmpty)
+
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label("删除 (\(selectedIds.count))", systemImage: "trash")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(selectedIds.isEmpty)
+                }
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(.bar)
+            }
+        }
+        .sheet(isPresented: $showExportSheet) {
+            LocalActivityShareView(items: exportURLs)
+        }
+        .confirmationDialog(
+            "确认删除所选的 \(selectedIds.count) 个章节？",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                Task { await deleteSelectedChapters() }
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private func deleteSelectedChapters() async {
+        let ids = Array(selectedIds)
+        guard !ids.isEmpty else { return }
+        do {
+            switch item {
+            case .imported(let comic):
+                try await container.importedComicsRepository.deleteChapters(comicId: comic.id, chapterIds: ids)
+            case .downloaded:
+                try await container.downloadRepository.deleteChapters(ids: ids)
+            }
+            selectedIds.removeAll()
+            isSelecting = false
+            onChanged?()
+            dismiss()
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func exportComicArchive() async {
+        do {
+            let vm = LocalComicsViewModel(
+                downloadRepository: container.downloadRepository,
+                importedComicsRepository: container.importedComicsRepository
+            )
+            await vm.load()
+            let data = try await vm.exportComic(id: item.id, codec: container.deflateCodec)
+            let url = try DocumentPickerIO.writeTemporaryExport(data: data, filename: "\(item.title).cbz")
+            exportURLs = [url]
+            showExportSheet = true
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+}
+
+// MARK: - ImportComicsSheet
+
+/// Guides the user through picking `.zip`/`.cbz` archives, previewing conflicts, and importing.
+public struct ImportComicsSheet: View {
+    @EnvironmentObject private var container: OhoAppContainer
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showFileImporter: Bool = false
+    @State private var isWorking: Bool = false
+    @State private var candidates: [ImportCandidate] = []
+    @State private var selectedCandidateIndices: Set<Int> = []
+    @State private var replaceExisting: Bool = false
+    @State private var result: ImportResult?
+    @State private var errorMessage: String?
+
+    private static let supportedTypes: [UTType] = {
+        var types: [UTType] = [.zip]
+        if let cbz = UTType(filenameExtension: "cbz") {
+            types.append(cbz)
+        }
+        return types
+    }()
+
+    public init() {}
+
+    public var body: some View {
+        List {
+            if isWorking {
+                Section {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("正在处理压缩包...")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            if let errorMessage {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if let result {
+                Section("导入结果") {
+                    LabeledContent("已导入", value: "\(result.imported.count)")
+                    LabeledContent("已跳过", value: "\(result.skipped.count)")
+                    LabeledContent("失败", value: "\(result.failed.count)")
+                    if !result.failed.isEmpty {
+                        ForEach(Array(result.failed.enumerated()), id: \.offset) { _, entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.0)
+                                    .font(.subheadline.weight(.medium))
+                                Text(entry.1)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                    }
+                }
+            } else if !candidates.isEmpty {
+                Section {
+                    Toggle("替换已存在", isOn: $replaceExisting)
+                } footer: {
+                    Text("开启后，同名漫画将被新导入的压缩包覆盖。")
+                }
+
+                Section("预览清单 (\(selectedCandidateIndices.count)/\(candidates.count))") {
+                    ForEach(Array(candidates.enumerated()), id: \.offset) { index, candidate in
+                        Button {
+                            if selectedCandidateIndices.contains(index) {
+                                selectedCandidateIndices.remove(index)
+                            } else {
+                                selectedCandidateIndices.insert(index)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(
+                                    systemName: selectedCandidateIndices.contains(index)
+                                        ? "checkmark.circle.fill"
+                                        : "circle"
+                                )
+                                .foregroundStyle(
+                                    selectedCandidateIndices.contains(index)
+                                        ? Color.accentColor
+                                        : .secondary
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(candidate.title)
+                                            .font(.body)
+                                            .foregroundStyle(.primary)
+                                        if candidate.isConflict {
+                                            Text("已存在")
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.orange.opacity(0.18), in: Capsule())
+                                                .foregroundStyle(.orange)
+                                        }
+                                    }
+                                    let pageTotal = candidate.chapters.reduce(0) { $0 + $1.pages.count }
+                                    Text("\(candidate.chapters.count) 章节 · \(pageTotal) 页")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else if !isWorking {
+                Section {
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("选择 ZIP / CBZ 文件", systemImage: "doc.badge.plus")
+                    }
+                } footer: {
+                    Text("支持多选包含图片或 ComicInfo.xml 的压缩包。")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("导入漫画")
+        .navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(isWorking)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(result == nil ? "取消" : "关闭") {
+                    dismiss()
+                }
+                .disabled(isWorking)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                if result == nil && !candidates.isEmpty {
+                    Button("导入") {
+                        Task { await commitImport() }
+                    }
+                    .disabled(isWorking || selectedCandidateIndices.isEmpty)
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: Self.supportedTypes,
+            allowsMultipleSelection: true
+        ) { fileResult in
+            Task { await handlePickedFiles(fileResult) }
+        }
+    }
+
+    private func handlePickedFiles(_ fileResult: Result<[URL], Error>) async {
+        switch fileResult {
+        case .failure(let error):
+            errorMessage = "\(error)"
+        case .success(let urls):
+            guard !urls.isEmpty else { return }
+            isWorking = true
+            errorMessage = nil
+            result = nil
+            defer { isWorking = false }
+
+            var prepared: [ImportCandidate] = []
+            for url in urls {
+                do {
+                    let data = try DocumentPickerIO.readSecurityScopedData(from: url)
+                    let candidate = try await container.importedComicsRepository.prepareZIPImport(
+                        archiveData: data,
+                        filename: url.lastPathComponent,
+                        codec: container.deflateCodec
+                    )
+                    prepared.append(candidate)
+                } catch {
+                    errorMessage = "\(url.lastPathComponent): \(error)"
+                }
+            }
+            candidates = prepared
+            selectedCandidateIndices = Set(prepared.indices)
+        }
+    }
+
+    private func commitImport() async {
+        let chosen = candidates.enumerated()
+            .filter { selectedCandidateIndices.contains($0.offset) }
+            .map(\.element)
+        guard !chosen.isEmpty else { return }
+
+        isWorking = true
+        errorMessage = nil
+        defer { isWorking = false }
+        do {
+            result = try await container.importedComicsRepository.importCandidates(
+                chosen,
+                replaceConflicts: replaceExisting
+            )
+            candidates = []
+            selectedCandidateIndices = []
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+}
+
+// MARK: - Share Sheet Helper
+
+struct LocalActivityShareView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}

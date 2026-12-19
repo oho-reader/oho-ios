@@ -100,9 +100,9 @@ public actor KeychainSourceSecrets: SourceSecretsStore {
         var exported: [String: String] = [:]
         for item in items {
             guard let acct = item[kSecAttrAccount as String] as? String,
-                  acct.hasPrefix(targetPrefix),
-                  let data = item[kSecValueData as String] as? Data,
-                  let value = String(data: data, encoding: .utf8)
+                acct.hasPrefix(targetPrefix),
+                let data = item[kSecValueData as String] as? Data,
+                let value = String(data: data, encoding: .utf8)
             else {
                 continue
             }
@@ -277,7 +277,7 @@ public actor UserDefaultsPreferencesStore: PreferencesStore {
 
     public func getJSONMap(_ key: PrefKey) async -> [String: JSONValue]? {
         guard let raw = defaults.string(forKey: storageKey(key)),
-              let parsed = try? JSONValue.parse(string: raw)
+            let parsed = try? JSONValue.parse(string: raw)
         else {
             return nil
         }
@@ -405,16 +405,19 @@ public enum PhotosGallerySaver: Sendable {
             throw SaveError.permissionDenied
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            PHPhotoLibrary.shared().performChanges({
-                let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, data: data, options: nil)
-            }, completionHandler: { success, error in
-                if success {
-                    continuation.resume()
-                } else {
-                    continuation.resume(throwing: SaveError.saveFailed("\(error?.localizedDescription ?? "Unknown")"))
-                }
-            })
+            PHPhotoLibrary.shared().performChanges(
+                {
+                    let request = PHAssetCreationRequest.forAsset()
+                    request.addResource(with: .photo, data: data, options: nil)
+                },
+                completionHandler: { success, error in
+                    if success {
+                        continuation.resume()
+                    } else {
+                        continuation.resume(
+                            throwing: SaveError.saveFailed("\(error?.localizedDescription ?? "Unknown")"))
+                    }
+                })
         }
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OhoCore
 
 // MARK: - Test Helpers
@@ -13,15 +14,15 @@ private func makeTempDirectory(_ prefix: String) throws -> URL {
 
 private func makeScriptData(id: String, name: String, version: String = "1.0.0") -> Data {
     let script = """
-    /* @oho-source
-    {
-      "id": "\(id)",
-      "name": "\(name)",
-      "version": "\(version)",
-      "apiVersion": 1
-    }
-    */
-    """
+        /* @oho-source
+        {
+          "id": "\(id)",
+          "name": "\(name)",
+          "version": "\(version)",
+          "apiVersion": 1
+        }
+        */
+        """
     return Data(script.utf8)
 }
 
@@ -79,7 +80,7 @@ private actor ScriptedJSRuntimeFactory: JSRuntimeFactory {
 
     func start(sourceId: String) async throws -> any JSRuntime {
         guard let descriptor = descriptors[sourceId],
-              let handler = handlers[sourceId]
+            let handler = handlers[sourceId]
         else {
             throw SourceException(code: "notFound", message: "No mock runtime for \(sourceId)")
         }
@@ -111,12 +112,13 @@ private func makeFullDescriptor(
     display: SourceDisplay? = nil
 ) -> JSONValue {
     var obj: [String: JSONValue] = [
-        "methods": .array([
-            "getComic", "getChapter", "resolveImage",
-            "getHome", "getList", "getCategories", "search",
-            "getFavoriteFolders", "getFavoriteComics", "getFavoriteStates",
-            "setFavorite", "formatTagQuery", "resolveInput",
-        ].map { .string($0) }),
+        "methods": .array(
+            [
+                "getComic", "getChapter", "resolveImage",
+                "getHome", "getList", "getCategories", "search",
+                "getFavoriteFolders", "getFavoriteComics", "getFavoriteStates",
+                "setFavorite", "formatTagQuery", "resolveInput",
+            ].map { .string($0) }),
         "readingMode": .string("chapters"),
         "pagination": .string("page"),
         "explore": .array(explore),
@@ -225,14 +227,14 @@ struct ComicAndReadingTests {
                         ])
                     case "getChapter":
                         return .object([
-                            "pages": .array([.object(["url": .string("https://example.com/remote-page.jpg")])]),
+                            "pages": .array([.object(["url": .string("https://example.com/remote-page.jpg")])])
                         ])
                     case "resolveImage":
                         return .object(["url": .string("https://example.com/remote-page.jpg")])
                     default:
                         return .null
                     }
-                },
+                }
             ]
         )
 
@@ -246,13 +248,16 @@ struct ComicAndReadingTests {
 
         let localFiles = ImportedComicFileStore(baseDirectory: root)
         let localRepo = ImportedComicsRepository(store: db.importedComics, files: localFiles, historyStore: db.history)
-        let importResult = try await localRepo.importCandidates([
-            ImportCandidate(title: "Local Comic", chapters: [(title: "Local Ch 1", pages: [Data("LOCAL".utf8)])]),
-        ], replaceConflicts: true)
+        let importResult = try await localRepo.importCandidates(
+            [
+                ImportCandidate(title: "Local Comic", chapters: [(title: "Local Ch 1", pages: [Data("LOCAL".utf8)])])
+            ], replaceConflicts: true)
         let localComic = try #require(importResult.imported.first)
 
-        let downloadFiles = DownloadFileStore(rootDirectory: root.appendingPathComponent("downloads", isDirectory: true))
-        let downloadCovers = DownloadCoverStore(rootDirectory: root.appendingPathComponent("dlcovers", isDirectory: true))
+        let downloadFiles = DownloadFileStore(
+            rootDirectory: root.appendingPathComponent("downloads", isDirectory: true))
+        let downloadCovers = DownloadCoverStore(
+            rootDirectory: root.appendingPathComponent("dlcovers", isDirectory: true))
         let downloadRepo = DownloadRepository(
             store: db.downloads,
             fileStore: downloadFiles,
@@ -315,7 +320,7 @@ struct ComicAndReadingTests {
                         ])
                     }
                     return .null
-                },
+                }
             ]
         )
         let sourceRepo = SourceRepository(
@@ -440,7 +445,7 @@ struct FollowingCheckCoordinatorTests {
                         ])
                     }
                     return .null
-                },
+                }
             ]
         )
 
@@ -500,7 +505,7 @@ struct DiscoveryRepositoriesTests {
                 "id": .string("hot"),
                 "title": .string("Hot"),
                 "target": .object(["kind": .string("hot")]),
-            ]),
+            ])
         ]
 
         let factory = ScriptedJSRuntimeFactory(
@@ -515,8 +520,8 @@ struct DiscoveryRepositoriesTests {
                                     "id": .string("s1"),
                                     "title": .string("Top"),
                                     "comics": .array([comicJSON(id: "1", title: "Home One")]),
-                                ]),
-                            ]),
+                                ])
+                            ])
                         ])
                     case "getList":
                         return .object([
@@ -532,10 +537,10 @@ struct DiscoveryRepositoriesTests {
                                         .object([
                                             "title": .string("Action"),
                                             "target": .object(["genre": .string("action")]),
-                                        ]),
+                                        ])
                                     ]),
-                                ]),
-                            ]),
+                                ])
+                            ])
                         ])
                     case "search":
                         return .object([
@@ -549,16 +554,17 @@ struct DiscoveryRepositoriesTests {
                     case "getFavoriteStates":
                         let ids = args.objectValue?["comicIds"]?.arrayValue?.compactMap(\.stringValue) ?? []
                         await batchRecorder.recordBatch(ids)
-                        return .array(ids.map { id in
-                            .object([
-                                "comicId": .string(id),
-                                "isFavorited": .bool(true),
-                            ])
-                        })
+                        return .array(
+                            ids.map { id in
+                                .object([
+                                    "comicId": .string(id),
+                                    "isFavorited": .bool(true),
+                                ])
+                            })
                     default:
                         return .null
                     }
-                },
+                }
             ]
         )
 

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OhoCore
 
 @Suite("Persistence")
@@ -104,7 +105,8 @@ struct PersistenceTests {
         #expect(afterSave?.count == 1)
         #expect(afterSave?.first?.comicTitle == "Original Title")
 
-        let updatedSummary = ComicSummary(sourceId: "s1", id: "c1", title: "Updated Title", coverUrl: "https://ex/c.jpg")
+        let updatedSummary = ComicSummary(
+            sourceId: "s1", id: "c1", title: "Updated Title", coverUrl: "https://ex/c.jpg")
         try await snapshots.saveSnapshot(updatedSummary)
         let afterSnapshot = await iterator.next()
         #expect(afterSnapshot?.first?.comicTitle == "Updated Title")
@@ -167,8 +169,10 @@ struct PersistenceTests {
         let db = try InMemoryOhoDatabase()
         let sources = db.sources
 
-        let srcA = StoredSourceRecord(id: "alpha", manifestJson: "{}", scriptName: "alpha.js", enabled: true, sortOrder: 0)
-        let srcB = StoredSourceRecord(id: "beta", manifestJson: "{}", scriptName: "beta.js", enabled: true, sortOrder: 1)
+        let srcA = StoredSourceRecord(
+            id: "alpha", manifestJson: "{}", scriptName: "alpha.js", enabled: true, sortOrder: 0)
+        let srcB = StoredSourceRecord(
+            id: "beta", manifestJson: "{}", scriptName: "beta.js", enabled: true, sortOrder: 1)
         try await sources.upsertSource(srcA)
         try await sources.upsertSource(srcB)
         try await sources.saveSetting(sourceId: "alpha", key: "domain", value: .string("example.com"), secret: false)
@@ -197,7 +201,8 @@ struct PersistenceTests {
 
         let comic = ComicSummary(sourceId: "s1", id: "c1", title: "Book")
         let chapter = ChapterInfo(id: "ch1", title: "Chapter 1", order: 1)
-        let info = ChapterDownloadInfo(id: "0123456789abcdef0123456789abcdef", comic: comic, chapter: chapter, pageCount: 12)
+        let info = ChapterDownloadInfo(
+            id: "0123456789abcdef0123456789abcdef", comic: comic, chapter: chapter, pageCount: 12)
         let task = DownloadTask(content: info, state: .downloading, completed: 12)
 
         try await downloads.upsertTask(task)
@@ -217,7 +222,8 @@ struct PersistenceTests {
         let db1 = try InMemoryOhoDatabase()
         let listId = try await db1.favorites.createList(name: "Saved")
         let comic1 = ComicSummary(sourceId: "s1", id: "1", title: "First")
-        try await db1.favorites.addComic(FavoriteItem(identity: comic1.identity, title: comic1.title, summary: comic1), to: [listId])
+        try await db1.favorites.addComic(
+            FavoriteItem(identity: comic1.identity, title: comic1.title, summary: comic1), to: [listId])
         try await db1.history.save(
             HistoryEntry(
                 identity: comic1.identity,
@@ -236,7 +242,8 @@ struct PersistenceTests {
         let db2 = try InMemoryOhoDatabase()
         let existingList = try await db2.favorites.createList(name: "Existing")
         let comic2 = ComicSummary(sourceId: "s1", id: "2", title: "Second")
-        try await db2.favorites.addComic(FavoriteItem(identity: comic2.identity, title: comic2.title, summary: comic2), to: [existingList])
+        try await db2.favorites.addComic(
+            FavoriteItem(identity: comic2.identity, title: comic2.title, summary: comic2), to: [existingList])
         try await db2.history.save(
             HistoryEntry(
                 identity: comic1.identity,

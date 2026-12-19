@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OhoCore
 
 // MARK: - Test Helpers
@@ -13,16 +14,16 @@ private func makeTempDir(_ prefix: String) throws -> URL {
 
 private func sampleSourceScript(id: String = "demo", name: String = "Demo", version: String = "1.0.0") -> Data {
     let text = """
-    /* @oho-source
-    {
-      "id": "\(id)",
-      "name": "\(name)",
-      "version": "\(version)",
-      "apiVersion": 1
-    }
-    */
-    // stub script
-    """
+        /* @oho-source
+        {
+          "id": "\(id)",
+          "name": "\(name)",
+          "version": "\(version)",
+          "apiVersion": 1
+        }
+        */
+        // stub script
+        """
     return Data(text.utf8)
 }
 
@@ -46,7 +47,7 @@ private actor RepoMockJSRuntime: JSRuntime {
 
     func invoke(method: String, args: SourceHostBridgeValue) async throws -> SourceHostBridgeValue {
         if method == "onSettingChanged", let obj = args.jsonValue?.objectValue,
-           let key = obj["key"]?.stringValue
+            let key = obj["key"]?.stringValue
         {
             settingChanges.append((key, obj["value"] ?? .null))
         }
@@ -143,7 +144,7 @@ private func sampleTagDictionaryData() -> Data {
                 "namespace": .string("artist"),
                 "frontMatters": .object(["name": .string("作者")]),
                 "data": .object([
-                    "alice": .object(["name": .string("爱丽丝")]),
+                    "alice": .object(["name": .string("爱丽丝")])
                 ]),
             ]),
         ]),
@@ -357,7 +358,8 @@ struct BackupRepositoryTests {
 
         let listId = try await dbA.favorites.createList(name: "Favs")
         let comic1 = ComicSummary(sourceId: "src1", id: "100", title: "Book One")
-        try await dbA.favorites.addComic(FavoriteItem(identity: comic1.identity, title: comic1.title, summary: comic1), to: [listId])
+        try await dbA.favorites.addComic(
+            FavoriteItem(identity: comic1.identity, title: comic1.title, summary: comic1), to: [listId])
 
         let backupA = BackupRepository(backupStore: dbA.backup, preferencesStore: prefsA, sourceRepository: sourcesA)
         let coordinatorA = BackupCoordinator(repository: backupA)

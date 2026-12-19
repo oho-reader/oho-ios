@@ -1,6 +1,7 @@
 import Foundation
-@testable import OhoCore
 import Testing
+
+@testable import OhoCore
 
 // MARK: - Test Doubles
 
@@ -216,7 +217,7 @@ struct LibraryRepositoriesTests {
                 "items": .array([
                     .object(["id": .string("c2"), "title": .string("Search Hit")]),
                     .object(["id": .string("c3"), "title": .string("Ignored"), "observed": .bool(false)]),
-                ]),
+                ])
             ]),
             requestSequence: seq3
         )

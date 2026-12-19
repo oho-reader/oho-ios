@@ -68,11 +68,11 @@ public actor ComicCache {
         guard !loaded else { return }
         loaded = true
         guard let indexURL,
-              let data = try? Data(contentsOf: indexURL),
-              let parsed = try? JSONValue.parse(data: data),
-              let root = parsed.objectValue,
-              let version = root["version"]?.intValue,
-              version == 2 || version == Self.formatVersion
+            let data = try? Data(contentsOf: indexURL),
+            let parsed = try? JSONValue.parse(data: data),
+            let root = parsed.objectValue,
+            let version = root["version"]?.intValue,
+            version == 2 || version == Self.formatVersion
         else {
             return
         }
@@ -105,7 +105,7 @@ public actor ComicCache {
     public func getDetail(for identity: ComicIdentity) -> ComicDetails? {
         initialize()
         guard let data = details[identity.key],
-              let summary = try? ComicSummary.fromJSON(sourceId: identity.source, data)
+            let summary = try? ComicSummary.fromJSON(sourceId: identity.source, data)
         else {
             return nil
         }
@@ -305,19 +305,19 @@ public actor CoverCache {
         guard !loaded else { return }
         loaded = true
         guard let indexURL,
-              let data = try? Data(contentsOf: indexURL),
-              let parsed = try? JSONValue.parse(data: data),
-              let root = parsed.objectValue,
-              root["version"]?.intValue == 1,
-              let rawEntries = root["entries"]?.objectValue
+            let data = try? Data(contentsOf: indexURL),
+            let parsed = try? JSONValue.parse(data: data),
+            let root = parsed.objectValue,
+            root["version"]?.intValue == 1,
+            let rawEntries = root["entries"]?.objectValue
         else {
             return
         }
         for (key, value) in rawEntries {
             if let obj = value.objectValue,
-               let used = obj["used"]?.int64Value,
-               let size = obj["size"]?.intValue,
-               size > 0
+                let used = obj["used"]?.int64Value,
+                let size = obj["size"]?.intValue,
+                size > 0
             {
                 entries[key] = CoverEntry(usedAt: used, size: size)
             }
@@ -533,10 +533,12 @@ public actor FavoriteImageStore {
 
     public func prune(keeping activeKeys: Set<String>) {
         let keepNames = Set(activeKeys.map { sha256Hex($0) })
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: nil
-        ) else {
+        guard
+            let items = try? FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: nil
+            )
+        else {
             return
         }
         for item in items where !keepNames.contains(item.lastPathComponent) {
@@ -587,7 +589,8 @@ public actor ImportedComicFileStore {
     }
 
     public func deleteChapter(comicId: String, chapterId: String) {
-        let dir = rootDirectory
+        let dir =
+            rootDirectory
             .appendingPathComponent(comicId, isDirectory: true)
             .appendingPathComponent(chapterId, isDirectory: true)
         try? FileManager.default.removeItem(at: dir)

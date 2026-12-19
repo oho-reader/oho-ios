@@ -1,6 +1,7 @@
 import Foundation
+
 #if canImport(FoundationNetworking)
-import FoundationNetworking
+    import FoundationNetworking
 #endif
 
 /// Errors thrown by `SourceHTTPClient` and `HTTPTransport` implementations.
@@ -168,10 +169,10 @@ public actor SourceHTTPClient {
             }
 
             guard Self.isRedirectStatus(response.statusCode),
-                  let rawLocation = response.headerValues(for: "Location").first?.trimmingCharacters(
-                      in: .whitespacesAndNewlines
-                  ),
-                  !rawLocation.isEmpty
+                let rawLocation = response.headerValues(for: "Location").first?.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                ),
+                !rawLocation.isEmpty
             else {
                 return response
             }
@@ -242,7 +243,7 @@ public actor SourceHTTPClient {
             throw HTTPClientError.invalidURL(url.absoluteString)
         }
         if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-           components.user != nil || components.password != nil
+            components.user != nil || components.password != nil
         {
             throw HTTPClientError.embeddedCredentials
         }

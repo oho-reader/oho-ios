@@ -340,10 +340,12 @@ public actor SourceInstance {
 
     // 3. getChapter (required for chapters mode)
     public func getChapter(comicId: String, chapterId: String) async throws -> ReadingUnit {
-        let raw = try await invokeJSON(.getChapter, args: .object([
-            "comicId": .string(comicId),
-            "chapterId": .string(chapterId),
-        ]))
+        let raw = try await invokeJSON(
+            .getChapter,
+            args: .object([
+                "comicId": .string(comicId),
+                "chapterId": .string(chapterId),
+            ]))
         return try ReadingUnit.fromJSON(raw)
     }
 
@@ -385,12 +387,14 @@ public actor SourceInstance {
         error: SourceException,
         attempt: Int
     ) async throws -> ImageRequestSpec? {
-        let raw = try await invokeJSON(.onImageError, args: .object([
-            "page": page,
-            "request": .object(request.toJSON()),
-            "error": .object(error.toJSON()),
-            "attempt": .int(Int64(attempt)),
-        ]))
+        let raw = try await invokeJSON(
+            .onImageError,
+            args: .object([
+                "page": page,
+                "request": .object(request.toJSON()),
+                "error": .object(error.toJSON()),
+                "attempt": .int(Int64(attempt)),
+            ]))
         if raw.isNull { return nil }
         let obj = try SourceConstraints.sourceObject(raw, label: "onImageError")
         return try ImageRequestSpec.fromJSON(obj)
@@ -416,10 +420,12 @@ public actor SourceInstance {
 
     // 10. getComments
     public func getComments(comicId: String, page: Int = 1) async throws -> ComicCommentPage {
-        let raw = try await invokeJSON(.getComments, args: .object([
-            "comicId": .string(comicId),
-            "page": .int(Int64(page)),
-        ]))
+        let raw = try await invokeJSON(
+            .getComments,
+            args: .object([
+                "comicId": .string(comicId),
+                "page": .int(Int64(page)),
+            ]))
         let obj = try SourceConstraints.sourceObject(raw, label: "comments")
         return try ComicCommentPage.fromJSON(obj, canReadReplies: supports(.getCommentReplies))
     }
@@ -430,21 +436,25 @@ public actor SourceInstance {
         commentId: String,
         page: Int = 1
     ) async throws -> ComicCommentPage {
-        let raw = try await invokeJSON(.getCommentReplies, args: .object([
-            "comicId": .string(comicId),
-            "commentId": .string(commentId),
-            "page": .int(Int64(page)),
-        ]))
+        let raw = try await invokeJSON(
+            .getCommentReplies,
+            args: .object([
+                "comicId": .string(comicId),
+                "commentId": .string(commentId),
+                "page": .int(Int64(page)),
+            ]))
         let obj = try SourceConstraints.sourceObject(raw, label: "commentReplies")
         return try ComicCommentPage.fromJSON(obj, canReadReplies: false)
     }
 
     // 12. setLike
     public func setLike(comicId: String, isLiked: Bool) async throws -> ComicLike {
-        let raw = try await invokeJSON(.setLike, args: .object([
-            "comicId": .string(comicId),
-            "isLiked": .bool(isLiked),
-        ]))
+        let raw = try await invokeJSON(
+            .setLike,
+            args: .object([
+                "comicId": .string(comicId),
+                "isLiked": .bool(isLiked),
+            ]))
         let obj = try SourceConstraints.sourceObject(raw, label: "setLike")
         return ComicLike(
             isLiked: obj["isLiked"]?.boolValue ?? isLiked,
@@ -474,9 +484,11 @@ public actor SourceInstance {
 
     // 15. getFavoriteStates
     public func getFavoriteStates(comicIds: [String]) async throws -> [NetworkFavoriteState] {
-        let raw = try await invokeJSON(.getFavoriteStates, args: .object([
-            "comicIds": .array(comicIds.map { .string($0) }),
-        ]))
+        let raw = try await invokeJSON(
+            .getFavoriteStates,
+            args: .object([
+                "comicIds": .array(comicIds.map { .string($0) })
+            ]))
         let list = try SourceConstraints.sourceList(raw, label: "favoriteStates")
         return try list.map { item in
             let obj = try SourceConstraints.sourceObject(item, label: "favoriteState")
@@ -524,7 +536,7 @@ public actor SourceInstance {
             throw SourceException(code: "unsupported", message: "Source does not implement transformImage")
         }
         var args: [String: JSONValue] = [
-            "bytesBase64": .string(bytes.base64EncodedString()),
+            "bytesBase64": .string(bytes.base64EncodedString())
         ]
         if let transform { args["transform"] = transform }
         if let page { args["page"] = page }
@@ -538,7 +550,7 @@ public actor SourceInstance {
             return data
         case .json(let value):
             if let b64 = value.objectValue?["bytesBase64"]?.stringValue ?? value.stringValue,
-               let decoded = Data(base64Encoded: b64)
+                let decoded = Data(base64Encoded: b64)
             {
                 return decoded
             }
@@ -677,10 +689,12 @@ public actor SourceInstance {
 
     // 25. renameFavoriteFolder
     public func renameFavoriteFolder(folderId: String, name: String) async throws -> JSONValue {
-        try await invokeJSON(.renameFavoriteFolder, args: .object([
-            "folderId": .string(folderId),
-            "name": .string(name),
-        ]))
+        try await invokeJSON(
+            .renameFavoriteFolder,
+            args: .object([
+                "folderId": .string(folderId),
+                "name": .string(name),
+            ]))
     }
 
     // 26. deleteFavoriteFolder
@@ -705,7 +719,7 @@ public actor SourceInstance {
     // 29. removeFavoriteRecords
     public func removeFavoriteRecords(favoriteIds: [String], folderId: String? = nil) async throws -> JSONValue {
         var args: [String: JSONValue] = [
-            "favoriteIds": .array(favoriteIds.map { .string($0) }),
+            "favoriteIds": .array(favoriteIds.map { .string($0) })
         ]
         if let folderId { args["folderId"] = .string(folderId) }
         return try await invokeJSON(.removeFavoriteRecords, args: .object(args))
@@ -719,18 +733,22 @@ public actor SourceInstance {
 
     // 31. onAction
     public func onAction(key: String, values: [String: JSONValue] = [:]) async throws -> JSONValue {
-        try await invokeJSON(.onAction, args: .object([
-            "key": .string(key),
-            "values": .object(values),
-        ]))
+        try await invokeJSON(
+            .onAction,
+            args: .object([
+                "key": .string(key),
+                "values": .object(values),
+            ]))
     }
 
     // 32. onSettingChanged
     public func onSettingChanged(key: String, value: JSONValue) async throws -> JSONValue {
-        try await invokeJSON(.onSettingChanged, args: .object([
-            "key": .string(key),
-            "value": value,
-        ]))
+        try await invokeJSON(
+            .onSettingChanged,
+            args: .object([
+                "key": .string(key),
+                "value": value,
+            ]))
     }
 
     // MARK: - Image Pipeline (resolveImage + onImageError retry + transformImage)
@@ -770,12 +788,12 @@ public actor SourceInstance {
             } catch let error as SourceException {
                 attempt += 1
                 guard attempt <= allowedRetries, supports(.onImageError),
-                      let alternate = try await onImageError(
-                          page: page,
-                          request: spec,
-                          error: error,
-                          attempt: attempt
-                      )
+                    let alternate = try await onImageError(
+                        page: page,
+                        request: spec,
+                        error: error,
+                        attempt: attempt
+                    )
                 else {
                     throw error
                 }
@@ -784,12 +802,12 @@ public actor SourceInstance {
                 let mapped = SourceException(code: "network", message: "\(httpError)")
                 attempt += 1
                 guard attempt <= allowedRetries, supports(.onImageError),
-                      let alternate = try await onImageError(
-                          page: page,
-                          request: spec,
-                          error: mapped,
-                          attempt: attempt
-                      )
+                    let alternate = try await onImageError(
+                        page: page,
+                        request: spec,
+                        error: mapped,
+                        attempt: attempt
+                    )
                 else {
                     throw mapped
                 }

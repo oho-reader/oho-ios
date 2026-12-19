@@ -142,10 +142,11 @@ public enum SourceHostBridgeValue: Sendable, Equatable {
 }
 
 /// Callback invoked by a JS runtime when a source calls `oho.*`.
-public typealias SourceHostHandler = @Sendable (
-    _ method: String,
-    _ args: SourceHostBridgeValue
-) async throws -> SourceHostBridgeValue
+public typealias SourceHostHandler =
+    @Sendable (
+        _ method: String,
+        _ args: SourceHostBridgeValue
+    ) async throws -> SourceHostBridgeValue
 
 /// Abstraction over a JavaScript runtime capable of hosting an `oho-sources` plugin.
 public protocol JSRuntime: Sendable {

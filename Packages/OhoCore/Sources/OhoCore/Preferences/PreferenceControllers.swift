@@ -30,10 +30,12 @@ public actor ThemePreferences {
     }
 
     public func save(_ state: ThemePreferencesState) async throws {
-        try await store.setJSONMap(.themeSettings, [
-            "mode": .string(state.mode.rawValue),
-            "palette": .string(state.palette.rawValue),
-        ])
+        try await store.setJSONMap(
+            .themeSettings,
+            [
+                "mode": .string(state.mode.rawValue),
+                "palette": .string(state.palette.rawValue),
+            ])
     }
 
     public func setMode(_ mode: ThemeAppearance) async throws {
@@ -110,17 +112,19 @@ public actor HomePreferences {
     }
 
     public func save(_ state: HomePreferencesState) async throws {
-        try await store.setJSONMap(.homeSettings, [
-            "order": .array(state.order.map { .string($0.rawValue) }),
-            "hidden": .array(state.hidden.map { .string($0.rawValue) }),
-            "withoutThumbnails": .array(state.withoutThumbnails.map { .string($0.rawValue) }),
-        ])
+        try await store.setJSONMap(
+            .homeSettings,
+            [
+                "order": .array(state.order.map { .string($0.rawValue) }),
+                "hidden": .array(state.hidden.map { .string($0.rawValue) }),
+                "withoutThumbnails": .array(state.withoutThumbnails.map { .string($0.rawValue) }),
+            ])
     }
 
     public func reorder(from oldIndex: Int, to newIndex: Int) async throws {
         var state = await load()
         guard state.order.indices.contains(oldIndex),
-              (0..<state.order.count).contains(newIndex)
+            (0..<state.order.count).contains(newIndex)
         else { return }
         let card = state.order.remove(at: oldIndex)
         state.order.insert(card, at: newIndex)
@@ -179,10 +183,12 @@ public actor ComicCardPreferences {
     }
 
     public func save(_ state: ComicCardPreferencesState) async throws {
-        try await store.setJSONMap(.comicCardSettings, [
-            "showFavoriteBadge": .bool(state.showFavoriteBadge),
-            "showProgressBadge": .bool(state.showProgressBadge),
-        ])
+        try await store.setJSONMap(
+            .comicCardSettings,
+            [
+                "showFavoriteBadge": .bool(state.showFavoriteBadge),
+                "showProgressBadge": .bool(state.showProgressBadge),
+            ])
     }
 
     public func setShowFavoriteBadge(_ value: Bool) async throws {
@@ -287,8 +293,8 @@ public actor SearchPreferences {
             var seen: Set<String> = []
             for item in rawHistory {
                 guard let trimmed = item.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !trimmed.isEmpty,
-                      seen.insert(trimmed).inserted
+                    !trimmed.isEmpty,
+                    seen.insert(trimmed).inserted
                 else { continue }
                 history.append(trimmed)
                 if history.count >= Self.historyLimit { break }
@@ -326,13 +332,15 @@ public actor SearchPreferences {
         for (sourceId, values) in state.filters {
             filterJSON[sourceId] = .object(values)
         }
-        try await store.setJSONMap(.searchPreferences, [
-            "source": state.selectedSourceId.map { .string($0) } ?? .null,
-            "history": .array(state.history.prefix(Self.historyLimit).map { .string($0) }),
-            "filters": .object(filterJSON),
-            "order": .array(state.order.map { .string($0) }),
-            "disabled": .array(state.disabled.sorted().map { .string($0) }),
-        ])
+        try await store.setJSONMap(
+            .searchPreferences,
+            [
+                "source": state.selectedSourceId.map { .string($0) } ?? .null,
+                "history": .array(state.history.prefix(Self.historyLimit).map { .string($0) }),
+                "filters": .object(filterJSON),
+                "order": .array(state.order.map { .string($0) }),
+                "disabled": .array(state.disabled.sorted().map { .string($0) }),
+            ])
     }
 
     public func recordQuery(_ query: String) async throws {
@@ -400,7 +408,7 @@ public actor SearchFilterPreferences {
 
     public func loadRules() async -> [SearchFilterRule] {
         guard let map = await store.getJSONMap(.searchSettings),
-              let rawRules = map["rules"]?.arrayValue
+            let rawRules = map["rules"]?.arrayValue
         else {
             return []
         }
@@ -408,9 +416,11 @@ public actor SearchFilterPreferences {
     }
 
     public func saveRules(_ rules: [SearchFilterRule]) async throws {
-        try await store.setJSONMap(.searchSettings, [
-            "rules": .array(rules.map { .object($0.toJSON()) }),
-        ])
+        try await store.setJSONMap(
+            .searchSettings,
+            [
+                "rules": .array(rules.map { .object($0.toJSON()) })
+            ])
     }
 
     public func hides(_ comic: ComicSummary, display: SourceDisplay? = nil) async -> Bool {
@@ -752,7 +762,7 @@ public actor FavoriteOpenActionPreferences {
 
     public func openAction() async -> FavoriteOpenAction {
         guard let name = await store.getString(.favoritesOpenAction),
-              let action = FavoriteOpenAction(rawValue: name)
+            let action = FavoriteOpenAction(rawValue: name)
         else {
             return .menu
         }
@@ -789,7 +799,7 @@ public actor DownloadPreferences {
 
     public func concurrency() async -> Int {
         guard let raw = await store.getString(.downloadsConcurrency),
-              let value = Int(raw)
+            let value = Int(raw)
         else {
             return Self.defaultConcurrency
         }

@@ -234,10 +234,10 @@ public actor SQLiteDatabase {
 
     fileprivate func saveSnapshot(_ summary: ComicSummary) throws {
         let sql = """
-        INSERT INTO comic_snapshots (source, comic_id, content_json, sequences_json)
-        VALUES (?, ?, ?, '{}')
-        ON CONFLICT(source, comic_id) DO UPDATE SET content_json = excluded.content_json;
-        """
+            INSERT INTO comic_snapshots (source, comic_id, content_json, sequences_json)
+            VALUES (?, ?, ?, '{}')
+            ON CONFLICT(source, comic_id) DO UPDATE SET content_json = excluded.content_json;
+            """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: summary.sourceId)
@@ -276,9 +276,9 @@ public actor SQLiteDatabase {
         var result: [String: ComicSummary] = [:]
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let source = columnText(stmt, index: 0),
-                  let text = columnText(stmt, index: 1),
-                  let obj = try? JSONValue.parse(string: text).objectValue,
-                  let summary = try? ComicSummary.fromJSON(sourceId: source, obj)
+                let text = columnText(stmt, index: 1),
+                let obj = try? JSONValue.parse(string: text).objectValue,
+                let summary = try? ComicSummary.fromJSON(sourceId: source, obj)
             else { continue }
             result[summary.identity.key] = summary
         }
@@ -287,10 +287,10 @@ public actor SQLiteDatabase {
 
     fileprivate func saveDisplay(sourceId: String, display: SourceDisplay) throws {
         let sql = """
-        INSERT INTO source_displays (source, declaration_json)
-        VALUES (?, ?)
-        ON CONFLICT(source) DO UPDATE SET declaration_json = excluded.declaration_json;
-        """
+            INSERT INTO source_displays (source, declaration_json)
+            VALUES (?, ?)
+            ON CONFLICT(source) DO UPDATE SET declaration_json = excluded.declaration_json;
+            """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: sourceId)
@@ -317,9 +317,9 @@ public actor SQLiteDatabase {
         var result: [String: SourceDisplay] = [:]
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let source = columnText(stmt, index: 0),
-                  let text = columnText(stmt, index: 1),
-                  let obj = try? JSONValue.parse(string: text).objectValue,
-                  let display = try? SourceDisplay.fromJSON(obj)
+                let text = columnText(stmt, index: 1),
+                let obj = try? JSONValue.parse(string: text).objectValue,
+                let display = try? SourceDisplay.fromJSON(obj)
             else { continue }
             result[source] = display
         }
@@ -356,8 +356,8 @@ public actor SQLiteDatabase {
                 let comic = FavoriteComic(source: source, comicId: comicId, title: title, addedAt: addedAt)
                 comics.append(comic)
                 if let metadata,
-                   let obj = try? JSONValue.parse(string: metadata).objectValue,
-                   let summary = try? ComicSummary.fromJSON(sourceId: source, obj)
+                    let obj = try? JSONValue.parse(string: metadata).objectValue,
+                    let summary = try? ComicSummary.fromJSON(sourceId: source, obj)
                 {
                     summaries[comic.identity.key] = summary
                 }
@@ -636,9 +636,9 @@ public actor SQLiteDatabase {
             defer { sqlite3_finalize(stmt) }
             for (index, key) in keys.enumerated() {
                 guard let pair = try? JSONValue.parse(string: key).arrayValue,
-                      pair.count == 2,
-                      let source = pair[0].stringValue,
-                      let comicId = pair[1].stringValue
+                    pair.count == 2,
+                    let source = pair[0].stringValue,
+                    let comicId = pair[1].stringValue
                 else { continue }
                 sqlite3_reset(stmt)
                 bindInt(stmt, index: 1, value: Int64(index))
@@ -691,12 +691,12 @@ public actor SQLiteDatabase {
 
     fileprivate func listHistory() throws -> [HistoryEntry] {
         let sql = """
-        SELECT source, comic_id, chapter_id, chapter_number, has_multiple_chapters,
-               title, comic_title, summary_json, cover_url, page_count, page_index,
-               page_offset, completed, last_read_at_micros
-        FROM reading_history
-        ORDER BY last_read_at_micros DESC;
-        """
+            SELECT source, comic_id, chapter_id, chapter_number, has_multiple_chapters,
+                   title, comic_title, summary_json, cover_url, page_count, page_index,
+                   page_offset, completed, last_read_at_micros
+            FROM reading_history
+            ORDER BY last_read_at_micros DESC;
+            """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         var result: [HistoryEntry] = []
@@ -763,12 +763,12 @@ public actor SQLiteDatabase {
 
     fileprivate func findHistory(identity: ComicIdentity) throws -> HistoryEntry? {
         let sql = """
-        SELECT source, comic_id, chapter_id, chapter_number, has_multiple_chapters,
-               title, comic_title, summary_json, cover_url, page_count, page_index,
-               page_offset, completed, last_read_at_micros
-        FROM reading_history
-        WHERE source = ? AND comic_id = ?;
-        """
+            SELECT source, comic_id, chapter_id, chapter_number, has_multiple_chapters,
+                   title, comic_title, summary_json, cover_url, page_count, page_index,
+                   page_offset, completed, last_read_at_micros
+            FROM reading_history
+            WHERE source = ? AND comic_id = ?;
+            """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: identity.source)
@@ -779,25 +779,25 @@ public actor SQLiteDatabase {
 
     fileprivate func saveHistory(_ entry: HistoryEntry) throws {
         let sql = """
-        INSERT INTO reading_history (
-            source, comic_id, chapter_id, chapter_number, has_multiple_chapters,
-            title, comic_title, summary_json, cover_url, page_count, page_index,
-            page_offset, completed, last_read_at_micros
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(source, comic_id) DO UPDATE SET
-            chapter_id = excluded.chapter_id,
-            chapter_number = excluded.chapter_number,
-            has_multiple_chapters = excluded.has_multiple_chapters,
-            title = excluded.title,
-            comic_title = excluded.comic_title,
-            summary_json = excluded.summary_json,
-            cover_url = excluded.cover_url,
-            page_count = excluded.page_count,
-            page_index = excluded.page_index,
-            page_offset = excluded.page_offset,
-            completed = excluded.completed,
-            last_read_at_micros = excluded.last_read_at_micros;
-        """
+            INSERT INTO reading_history (
+                source, comic_id, chapter_id, chapter_number, has_multiple_chapters,
+                title, comic_title, summary_json, cover_url, page_count, page_index,
+                page_offset, completed, last_read_at_micros
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source, comic_id) DO UPDATE SET
+                chapter_id = excluded.chapter_id,
+                chapter_number = excluded.chapter_number,
+                has_multiple_chapters = excluded.has_multiple_chapters,
+                title = excluded.title,
+                comic_title = excluded.comic_title,
+                summary_json = excluded.summary_json,
+                cover_url = excluded.cover_url,
+                page_count = excluded.page_count,
+                page_index = excluded.page_index,
+                page_offset = excluded.page_offset,
+                completed = excluded.completed,
+                last_read_at_micros = excluded.last_read_at_micros;
+            """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         let summaryJson = try entry.snapshot.map { try JSONValue.object($0.toJSON()).encodeString() }
@@ -837,10 +837,10 @@ public actor SQLiteDatabase {
 
     fileprivate func listReadLater() throws -> [ReadLaterEntry] {
         let sql = """
-        SELECT source, comic_id, title, summary_json, cover_url, added_at_micros
-        FROM read_later_comics
-        ORDER BY added_at_micros DESC;
-        """
+            SELECT source, comic_id, title, summary_json, cover_url, added_at_micros
+            FROM read_later_comics
+            ORDER BY added_at_micros DESC;
+            """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         var result: [ReadLaterEntry] = []
@@ -856,13 +856,14 @@ public actor SQLiteDatabase {
                     try? ComicSummary.fromJSON(sourceId: source, $0)
                 }
             }
-            result.append(ReadLaterEntry(
-                identity: ComicIdentity(source, comicId),
-                title: title,
-                coverUrl: coverUrl,
-                snapshot: snapshot,
-                addedAt: Date(timeIntervalSince1970: Double(micros) / 1_000_000.0)
-            ))
+            result.append(
+                ReadLaterEntry(
+                    identity: ComicIdentity(source, comicId),
+                    title: title,
+                    coverUrl: coverUrl,
+                    snapshot: snapshot,
+                    addedAt: Date(timeIntervalSince1970: Double(micros) / 1_000_000.0)
+                ))
         }
         return result
     }
@@ -889,14 +890,14 @@ public actor SQLiteDatabase {
 
     fileprivate func addReadLater(_ entry: ReadLaterEntry) throws {
         let sql = """
-        INSERT INTO read_later_comics (source, comic_id, title, summary_json, cover_url, added_at_micros)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(source, comic_id) DO UPDATE SET
-            title = excluded.title,
-            summary_json = excluded.summary_json,
-            cover_url = excluded.cover_url,
-            added_at_micros = excluded.added_at_micros;
-        """
+            INSERT INTO read_later_comics (source, comic_id, title, summary_json, cover_url, added_at_micros)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source, comic_id) DO UPDATE SET
+                title = excluded.title,
+                summary_json = excluded.summary_json,
+                cover_url = excluded.cover_url,
+                added_at_micros = excluded.added_at_micros;
+            """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         let summaryJson = try entry.snapshot.map { try JSONValue.object($0.toJSON()).encodeString() }
@@ -932,8 +933,8 @@ public actor SQLiteDatabase {
         var result: [FollowingEntry] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             if let text = columnText(stmt, index: 0),
-               let obj = try? JSONValue.parse(string: text).objectValue,
-               let entry = try? FollowingEntry.fromJSON(obj)
+                let obj = try? JSONValue.parse(string: text).objectValue,
+                let entry = try? FollowingEntry.fromJSON(obj)
             {
                 result.append(entry)
             }
@@ -999,8 +1000,8 @@ public actor SQLiteDatabase {
         var result: [ImageFavorite] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             if let text = columnText(stmt, index: 0),
-               let obj = try? JSONValue.parse(string: text).objectValue,
-               let item = try? ImageFavorite.fromJSON(obj)
+                let obj = try? JSONValue.parse(string: text).objectValue,
+                let item = try? ImageFavorite.fromJSON(obj)
             {
                 result.append(item)
             }
@@ -1084,8 +1085,8 @@ public actor SQLiteDatabase {
 
     private func readImportedComicRow(_ stmt: OpaquePointer) -> ImportedComic? {
         guard let id = columnText(stmt, index: 0),
-              let title = columnText(stmt, index: 1),
-              let payload = columnText(stmt, index: 4)
+            let title = columnText(stmt, index: 1),
+            let payload = columnText(stmt, index: 4)
         else { return nil }
         let pageCount = Int(sqlite3_column_int64(stmt, 2))
         let importedAt = Date(timeIntervalSince1970: Double(sqlite3_column_int64(stmt, 3)) / 1_000_000.0)
@@ -1185,13 +1186,13 @@ public actor SQLiteDatabase {
         var tasks: [DownloadTask] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let id = columnText(stmt, index: 0),
-                  let metadata = columnText(stmt, index: 1),
-                  let stateRaw = columnText(stmt, index: 2)
+                let metadata = columnText(stmt, index: 1),
+                let stateRaw = columnText(stmt, index: 2)
             else { continue }
             let pageCount = Int(sqlite3_column_int64(stmt, 3))
             let error = columnText(stmt, index: 4)
             if let info = try? ChapterDownloadInfo.decode(id: id, metadata: metadata, count: pageCount),
-               let state = DownloadState(rawValue: stateRaw)
+                let state = DownloadState(rawValue: stateRaw)
             {
                 tasks.append(DownloadTask(content: info, state: state, error: error))
             } else if let decoded = try? decodeJSON(DownloadTask.self, from: metadata) {
@@ -1207,7 +1208,7 @@ public actor SQLiteDatabase {
         var items: [ChapterDownloadInfo] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let id = columnText(stmt, index: 0),
-                  let metadata = columnText(stmt, index: 1)
+                let metadata = columnText(stmt, index: 1)
             else { continue }
             let pageCount = Int(sqlite3_column_int64(stmt, 2))
             if let info = try? ChapterDownloadInfo.decode(id: id, metadata: metadata, count: pageCount) {
@@ -1309,13 +1310,14 @@ public actor SQLiteDatabase {
         defer { sqlite3_finalize(stmt) }
         var result: [StoredSourceRecord] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            result.append(StoredSourceRecord(
-                id: columnText(stmt, index: 0) ?? "",
-                manifestJson: columnText(stmt, index: 1) ?? "{}",
-                scriptName: columnText(stmt, index: 2) ?? "",
-                enabled: sqlite3_column_int64(stmt, 3) != 0,
-                sortOrder: Int(sqlite3_column_int64(stmt, 4))
-            ))
+            result.append(
+                StoredSourceRecord(
+                    id: columnText(stmt, index: 0) ?? "",
+                    manifestJson: columnText(stmt, index: 1) ?? "{}",
+                    scriptName: columnText(stmt, index: 2) ?? "",
+                    enabled: sqlite3_column_int64(stmt, 3) != 0,
+                    sortOrder: Int(sqlite3_column_int64(stmt, 4))
+                ))
         }
         return result
     }
@@ -1385,12 +1387,13 @@ public actor SQLiteDatabase {
         bindText(stmt, index: 1, value: sourceId)
         var result: [StoredSourceSetting] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            result.append(StoredSourceSetting(
-                sourceId: columnText(stmt, index: 0) ?? "",
-                key: columnText(stmt, index: 1) ?? "",
-                valueJson: columnText(stmt, index: 2),
-                secret: sqlite3_column_int64(stmt, 3) != 0
-            ))
+            result.append(
+                StoredSourceSetting(
+                    sourceId: columnText(stmt, index: 0) ?? "",
+                    key: columnText(stmt, index: 1) ?? "",
+                    valueJson: columnText(stmt, index: 2),
+                    secret: sqlite3_column_int64(stmt, 3) != 0
+                ))
         }
         return result
     }
@@ -1400,12 +1403,13 @@ public actor SQLiteDatabase {
         defer { sqlite3_finalize(stmt) }
         var result: [StoredSourceSetting] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            result.append(StoredSourceSetting(
-                sourceId: columnText(stmt, index: 0) ?? "",
-                key: columnText(stmt, index: 1) ?? "",
-                valueJson: columnText(stmt, index: 2),
-                secret: sqlite3_column_int64(stmt, 3) != 0
-            ))
+            result.append(
+                StoredSourceSetting(
+                    sourceId: columnText(stmt, index: 0) ?? "",
+                    key: columnText(stmt, index: 1) ?? "",
+                    valueJson: columnText(stmt, index: 2),
+                    secret: sqlite3_column_int64(stmt, 3) != 0
+                ))
         }
         return result
     }
@@ -1435,8 +1439,8 @@ public actor SQLiteDatabase {
         var result: [String: JSONValue] = [:]
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let key = columnText(stmt, index: 0),
-                  let text = columnText(stmt, index: 1),
-                  let parsed = try? JSONValue.parse(string: text)
+                let text = columnText(stmt, index: 1),
+                let parsed = try? JSONValue.parse(string: text)
             else { continue }
             result[key] = parsed
         }
@@ -1449,9 +1453,9 @@ public actor SQLiteDatabase {
         var result: [String: [String: JSONValue]] = [:]
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let sourceId = columnText(stmt, index: 0),
-                  let key = columnText(stmt, index: 1),
-                  let text = columnText(stmt, index: 2),
-                  let parsed = try? JSONValue.parse(string: text)
+                let key = columnText(stmt, index: 1),
+                let text = columnText(stmt, index: 2),
+                let parsed = try? JSONValue.parse(string: text)
             else { continue }
             result[sourceId, default: [:]][key] = parsed
         }

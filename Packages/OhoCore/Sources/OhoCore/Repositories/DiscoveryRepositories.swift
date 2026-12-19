@@ -59,17 +59,18 @@ private func encodeComicPage(_ page: ComicPage) -> [String: JSONValue] {
 
 private func encodeExploreSections(_ sections: [ExploreSection]) -> [String: JSONValue] {
     [
-        "sections": .array(sections.map { section in
-            var obj: [String: JSONValue] = [
-                "id": .string(section.id),
-                "title": .string(section.title),
-                "comics": .array(section.comics.map { .object($0.toJSON()) }),
-            ]
-            if let more = section.more {
-                obj["more"] = .object(more)
-            }
-            return .object(obj)
-        }),
+        "sections": .array(
+            sections.map { section in
+                var obj: [String: JSONValue] = [
+                    "id": .string(section.id),
+                    "title": .string(section.title),
+                    "comics": .array(section.comics.map { .object($0.toJSON()) }),
+                ]
+                if let more = section.more {
+                    obj["more"] = .object(more)
+                }
+                return .object(obj)
+            })
     ]
 }
 
@@ -137,9 +138,9 @@ public actor ExploreRepository {
     public func getHome(entry: SourceExplore, forceRefresh: Bool = false) async throws -> [ExploreSection] {
         let key = encodeCacheKey([.string("home"), .string(entry.sourceId), .string(entry.id)])
         if !forceRefresh,
-           !(await comicCache.isListStale(key: key)),
-           let cached = await comicCache.getList(key: key),
-           let rawSections = cached["sections"]?.arrayValue
+            !(await comicCache.isListStale(key: key)),
+            let cached = await comicCache.getList(key: key),
+            let rawSections = cached["sections"]?.arrayValue
         {
             return try rawSections.map {
                 try ExploreSection.fromJSON(
@@ -180,8 +181,8 @@ public actor ExploreRepository {
             .object(filters),
         ])
         if !forceRefresh,
-           !(await comicCache.isListStale(key: cacheKey)),
-           let cached = await comicCache.getList(key: cacheKey)
+            !(await comicCache.isListStale(key: cacheKey)),
+            let cached = await comicCache.getList(key: cacheKey)
         {
             return try ComicPage.fromJSON(sourceId: entry.sourceId, cached, pagination: entry.pagination)
         }
@@ -236,7 +237,7 @@ public actor CategoryRepository {
         var result: [CategorySource] = []
         for source in installed where source.enabled && source.error == nil {
             guard prefs.isEnabled(source.manifest.id),
-                  let instance = try? await sourceRepository.load(sourceId: source.manifest.id)
+                let instance = try? await sourceRepository.load(sourceId: source.manifest.id)
             else {
                 continue
             }
@@ -293,8 +294,8 @@ public actor CategoryRepository {
             .object(filters),
         ])
         if !forceRefresh,
-           !(await comicCache.isListStale(key: cacheKey)),
-           let cached = await comicCache.getList(key: cacheKey)
+            !(await comicCache.isListStale(key: cacheKey)),
+            let cached = await comicCache.getList(key: cacheKey)
         {
             return try ComicPage.fromJSON(sourceId: entry.source.id, cached, pagination: entry.source.pagination)
         }
@@ -355,8 +356,8 @@ public actor SearchRepository {
         var result: [SearchSource] = []
         for source in installed where source.enabled && source.error == nil {
             guard !prefs.disabled.contains(source.manifest.id),
-                  let instance = try? await sourceRepository.load(sourceId: source.manifest.id),
-                  await instance.supports(.search)
+                let instance = try? await sourceRepository.load(sourceId: source.manifest.id),
+                await instance.supports(.search)
             else {
                 continue
             }

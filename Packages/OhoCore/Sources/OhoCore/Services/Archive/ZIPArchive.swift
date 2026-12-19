@@ -121,33 +121,33 @@ public enum ZIPArchive: Sendable {
             appendLE16(&archive, versionNeeded)
             appendLE16(&archive, utf8Flag)
             appendLE16(&archive, method)
-            appendLE16(&archive, 0) // mod time
-            appendLE16(&archive, 0) // mod date
+            appendLE16(&archive, 0)  // mod time
+            appendLE16(&archive, 0)  // mod date
             appendLE32(&archive, crc)
             appendLE32(&archive, UInt32(payload.count))
             appendLE32(&archive, UInt32(entry.data.count))
             appendLE16(&archive, UInt16(nameBytes.count))
-            appendLE16(&archive, 0) // extra length
+            appendLE16(&archive, 0)  // extra length
             archive.append(nameBytes)
             archive.append(payload)
 
             // Central directory header
             appendLE32(&centralDir, centralDirSignature)
-            appendLE16(&centralDir, (3 << 8) | versionNeeded) // Unix + version
+            appendLE16(&centralDir, (3 << 8) | versionNeeded)  // Unix + version
             appendLE16(&centralDir, versionNeeded)
             appendLE16(&centralDir, utf8Flag)
             appendLE16(&centralDir, method)
-            appendLE16(&centralDir, 0) // mod time
-            appendLE16(&centralDir, 0) // mod date
+            appendLE16(&centralDir, 0)  // mod time
+            appendLE16(&centralDir, 0)  // mod date
             appendLE32(&centralDir, crc)
             appendLE32(&centralDir, UInt32(payload.count))
             appendLE32(&centralDir, UInt32(entry.data.count))
             appendLE16(&centralDir, UInt16(nameBytes.count))
-            appendLE16(&centralDir, 0) // extra length
-            appendLE16(&centralDir, 0) // comment length
-            appendLE16(&centralDir, 0) // disk number start
-            appendLE16(&centralDir, 0) // internal attrs
-            appendLE32(&centralDir, 0o100644 << 16) // regular file mode
+            appendLE16(&centralDir, 0)  // extra length
+            appendLE16(&centralDir, 0)  // comment length
+            appendLE16(&centralDir, 0)  // disk number start
+            appendLE16(&centralDir, 0)  // internal attrs
+            appendLE32(&centralDir, 0o100644 << 16)  // regular file mode
             appendLE32(&centralDir, localOffset)
             centralDir.append(nameBytes)
         }
@@ -158,13 +158,13 @@ public enum ZIPArchive: Sendable {
 
         // End of central directory record
         appendLE32(&archive, endOfCentralDirSignature)
-        appendLE16(&archive, 0) // disk number
-        appendLE16(&archive, 0) // central dir disk
+        appendLE16(&archive, 0)  // disk number
+        appendLE16(&archive, 0)  // central dir disk
         appendLE16(&archive, UInt16(entries.count))
         appendLE16(&archive, UInt16(entries.count))
         appendLE32(&archive, centralSize)
         appendLE32(&archive, centralOffset)
-        appendLE16(&archive, 0) // comment length
+        appendLE16(&archive, 0)  // comment length
 
         return archive
     }

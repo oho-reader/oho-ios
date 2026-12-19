@@ -68,26 +68,27 @@ public struct SourceManifest: Sendable, Codable, Equatable, Hashable {
         if script.utf8.count > maxScriptBytes || script.contains("\u{0000}") {
             throw SourceException(code: "invalidManifest", message: "Invalid or oversized script")
         }
-        guard let groups = SourceConstraints.firstRegexGroups(
-            script,
-            pattern: #"^\s*/\*\s*@oho-source\s*\n([\s\S]*?)\*/"#
-        ) else {
+        guard
+            let groups = SourceConstraints.firstRegexGroups(
+                script,
+                pattern: #"^\s*/\*\s*@oho-source\s*\n([\s\S]*?)\*/"#
+            )
+        else {
             throw SourceException(code: "invalidManifest", message: "Missing @oho-source JSON header")
         }
         do {
             let parsed = try JSONValue.parse(string: groups[1])
             let json = try SourceConstraints.sourceObject(parsed, label: "manifest")
             let id = try SourceConstraints.sourceString(json["id"], label: "id")
-            if id == "local" ||
-                id.count > 128 ||
-                !SourceConstraints.matchesRegex(id, pattern: #"^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"#)
+            if id == "local" || id.count > 128
+                || !SourceConstraints.matchesRegex(id, pattern: #"^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"#)
             {
                 throw SourceException(code: "invalidManifest", message: "Invalid or reserved source id")
             }
             _ = try SourceConstraints.sourceString(json["name"], label: "name")
             _ = try SourceConstraints.sourceString(json["version"], label: "version")
             guard case .int(let apiVersionValue) = json["apiVersion"],
-                  apiVersionValue == Int64(Self.apiVersion)
+                apiVersionValue == Int64(Self.apiVersion)
             else {
                 throw SourceException(code: "incompatibleApi", message: "Only apiVersion 1 is supported")
             }
@@ -178,9 +179,8 @@ public struct SearchFilter: Sendable, Codable, Equatable, Hashable {
         if multiple {
             guard let items = value.arrayValue else { return false }
             let strings = items.compactMap(\.stringValue)
-            return strings.count == items.count &&
-                Set(strings).count == strings.count &&
-                strings.allSatisfy { validValues.contains($0) }
+            return strings.count == items.count && Set(strings).count == strings.count
+                && strings.allSatisfy { validValues.contains($0) }
         } else {
             guard let str = value.stringValue else { return false }
             return validValues.contains(str)
@@ -338,9 +338,9 @@ public struct SourceExplore: Sendable, Codable, Equatable, Hashable {
         }
         for item in rawFilters {
             guard let obj = item.objectValue,
-                  let key = obj["key"]?.stringValue,
-                  let defaultValue = obj["default"],
-                  !defaultValue.isNull
+                let key = obj["key"]?.stringValue,
+                let defaultValue = obj["default"],
+                !defaultValue.isNull
             else {
                 continue
             }

@@ -51,7 +51,8 @@ public struct TagDictionary: Sendable {
     }
 
     public static func verifySHA256(_ data: Data, expectedHex: String) -> Bool {
-        let normalized = expectedHex
+        let normalized =
+            expectedHex
             .lowercased()
             .replacingOccurrences(of: "sha256:", with: "")
         guard normalized.count == 64 else { return false }
@@ -68,7 +69,7 @@ public struct TagDictionary: Sendable {
             throw TagDictionaryError.unsupportedFormat("Root JSON must be an object")
         }
         guard root["version"]?.intValue == supportedVersion,
-              let groups = root["data"]?.arrayValue
+            let groups = root["data"]?.arrayValue
         else {
             throw TagDictionaryError.unsupportedFormat("Only EhTagTranslation version 7 data is supported")
         }
@@ -79,15 +80,15 @@ public struct TagDictionary: Sendable {
 
         for rawGroup in groups {
             guard let group = rawGroup.objectValue,
-                  let namespace = group["namespace"]?.stringValue,
-                  !namespace.isEmpty,
-                  let dataMap = group["data"]?.objectValue
+                let namespace = group["namespace"]?.stringValue,
+                !namespace.isEmpty,
+                let dataMap = group["data"]?.objectValue
             else {
                 throw TagDictionaryError.invalidEntry("Missing namespace or data map")
             }
 
             if let frontName = group["frontMatters"]?.objectValue?["name"]?.stringValue,
-               !frontName.isEmpty
+                !frontName.isEmpty
             {
                 groupNames[namespace] = frontName
             }
@@ -96,8 +97,8 @@ public struct TagDictionary: Sendable {
             records.reserveCapacity(dataMap.count)
             for (tagName, rawTag) in dataMap {
                 guard let tagObj = rawTag.objectValue,
-                      let translated = tagObj["name"]?.stringValue,
-                      translated.count <= 2048
+                    let translated = tagObj["name"]?.stringValue,
+                    translated.count <= 2048
                 else {
                     throw TagDictionaryError.invalidEntry("Invalid tag record '\(namespace):\(tagName)'")
                 }

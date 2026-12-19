@@ -33,7 +33,8 @@ public struct SourceDisplayField: Sendable, Codable, Equatable, Hashable {
         let label = try SourceConstraints.sourceString(data["label"], label: "field.label")
         let type = try SourceConstraints.sourceString(data["type"], label: "field.type")
         let action = try SourceConstraints.sourceString(data["action"], label: "field.action")
-        let role: String? = data.keys.contains("role")
+        let role: String? =
+            data.keys.contains("role")
             ? try SourceConstraints.sourceString(data["role"], label: "field.role")
             : nil
         let validType = type == "text" || type == "rating"
@@ -332,7 +333,8 @@ public struct ComicDisplayItem: Sendable, Codable, Equatable, Hashable {
         }
         try checkAllowedKeys(data, allowed: ["text", "query", "target", "translation"])
         let text = try SourceConstraints.sourceString(data["text"], label: "item.text")
-        let query: String? = data.keys.contains("query")
+        let query: String? =
+            data.keys.contains("query")
             ? try SourceConstraints.sourceString(data["query"], label: "item.query")
             : nil
         var target: [String: JSONValue]?
@@ -358,7 +360,7 @@ public struct ComicDisplayItem: Sendable, Codable, Equatable, Hashable {
             return rating.toJSON()
         }
         var result: [String: JSONValue] = [
-            "text": text.map { .string($0) } ?? .null,
+            "text": text.map { .string($0) } ?? .null
         ]
         if let query {
             result["query"] = .string(query)
@@ -434,8 +436,8 @@ public struct ComicProjection: Sendable {
 
         func compatible(_ id: String) -> Bool {
             guard let field = summary.fields[id],
-                  let declaration = display.fields[id],
-                  field.state == "value"
+                let declaration = display.fields[id],
+                field.state == "value"
             else {
                 return false
             }

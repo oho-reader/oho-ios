@@ -215,7 +215,8 @@ public enum ImageSniffer {
             guard segmentLength >= 2 && idx + segmentLength <= bytes.count else { break }
 
             // Start Of Frame markers (baseline, extended, progressive, etc.)
-            let isSOF = (marker >= 0xC0 && marker <= 0xC3)
+            let isSOF =
+                (marker >= 0xC0 && marker <= 0xC3)
                 || (marker >= 0xC5 && marker <= 0xC7)
                 || (marker >= 0xC9 && marker <= 0xCB)
                 || (marker >= 0xCD && marker <= 0xCF)
@@ -346,18 +347,18 @@ public enum ImageHostValidator {
         var totalCopiedPixels: Int64 = 0
         for (index, piece) in request.pieces.enumerated() {
             guard piece.sx >= 0, piece.sy >= 0, piece.dx >= 0, piece.dy >= 0,
-                  piece.width > 0, piece.height > 0
+                piece.width > 0, piece.height > 0
             else {
                 throw ImageHostError.invalidPieceBounds(index: index)
             }
             guard piece.dx + piece.width <= request.width,
-                  piece.dy + piece.height <= request.height
+                piece.dy + piece.height <= request.height
             else {
                 throw ImageHostError.invalidPieceBounds(index: index)
             }
             if let src = resolvedSource {
                 guard piece.sx + piece.width <= src.width,
-                      piece.sy + piece.height <= src.height
+                    piece.sy + piece.height <= src.height
                 else {
                     throw ImageHostError.invalidPieceBounds(index: index)
                 }

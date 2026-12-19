@@ -34,8 +34,8 @@ public actor TagTranslationRepository {
     public func restore() async {
         enabled = await preferencesStore.getBool(.tagTranslationEnabled) ?? false
         if let data = try? Data(contentsOf: cacheFileURL),
-           data.count <= Self.maxDownloadBytes,
-           let parsed = try? TagDictionary.parse(data: data)
+            data.count <= Self.maxDownloadBytes,
+            let parsed = try? TagDictionary.parse(data: data)
         {
             dictionary = parsed
         }
@@ -84,8 +84,8 @@ public actor TagTranslationRepository {
 
         // 15-minute Wi-Fi probe throttle.
         if let lastProbeRaw = await preferencesStore.getString(.tagTranslationLastWifiProbe),
-           let lastProbe = SourceConstraints.parseISODate(lastProbeRaw),
-           now.timeIntervalSince(lastProbe) < Self.probeThrottleSeconds
+            let lastProbe = SourceConstraints.parseISODate(lastProbeRaw),
+            now.timeIntervalSince(lastProbe) < Self.probeThrottleSeconds
         {
             return false
         }
@@ -93,9 +93,9 @@ public actor TagTranslationRepository {
 
         // Weekly update interval (skip only if a dictionary is already loaded).
         if dictionary != nil,
-           let lastAttemptRaw = await preferencesStore.getString(.tagTranslationLastAttempt),
-           let lastAttempt = SourceConstraints.parseISODate(lastAttemptRaw),
-           now.timeIntervalSince(lastAttempt) < Self.updateIntervalSeconds
+            let lastAttemptRaw = await preferencesStore.getString(.tagTranslationLastAttempt),
+            let lastAttempt = SourceConstraints.parseISODate(lastAttemptRaw),
+            now.timeIntervalSince(lastAttempt) < Self.updateIntervalSeconds
         {
             return false
         }

@@ -622,7 +622,7 @@ public actor NetworkFavoritesViewModel {
             var supported: [InstalledSource] = []
             for source in installed where source.enabled && source.error == nil {
                 guard let instance = try? await sourceRepository.load(sourceId: source.manifest.id),
-                      await instance.supports(.getFavoriteFolders)
+                    await instance.supports(.getFavoriteFolders)
                 else {
                     continue
                 }
@@ -777,7 +777,8 @@ public actor NetworkFavoritesViewModel {
         guard let sourceId = selectedSourceId else {
             throw LibraryValidationError("未选择网络收藏来源")
         }
-        try await sourceFavoritesRepository.add(sourceId: sourceId, comicId: comicId, folderId: folderId ?? selectedFolderId)
+        try await sourceFavoritesRepository.add(
+            sourceId: sourceId, comicId: comicId, folderId: folderId ?? selectedFolderId)
     }
 
     public func remove(comicId: String, folderId: String? = nil) async throws {
@@ -901,18 +902,19 @@ public actor FavoriteSelectionViewModel {
             )
 
             if comic.sourceId != "local",
-               let sourceFavoritesRepository,
-               let sourceRepository,
-               let instance = try? await sourceRepository.load(sourceId: comic.sourceId),
-               await instance.supports(.getFavoriteFolders)
+                let sourceFavoritesRepository,
+                let sourceRepository,
+                let instance = try? await sourceRepository.load(sourceId: comic.sourceId),
+                await instance.supports(.getFavoriteFolders)
             {
                 supportsNetworkFolders = true
                 networkFolders = (try? await sourceFavoritesRepository.folders(sourceId: comic.sourceId)) ?? []
                 if await instance.supports(.getFavoriteStates) {
-                    let states = (try? await sourceFavoritesRepository.states(
-                        sourceId: comic.sourceId,
-                        comicIds: [comic.id]
-                    )) ?? []
+                    let states =
+                        (try? await sourceFavoritesRepository.states(
+                            sourceId: comic.sourceId,
+                            comicIds: [comic.id]
+                        )) ?? []
                     if let folderIds = states.first?.folderIds {
                         selectedNetworkFolderIds = Set(folderIds)
                     }

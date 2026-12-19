@@ -150,7 +150,7 @@ public actor ComicRepository {
         var suggestions: [ComicInputSuggestion] = []
         for source in targets {
             guard let instance = try? await sourceRepository.load(sourceId: source.manifest.id),
-                  await instance.supports(.resolveInput)
+                await instance.supports(.resolveInput)
             else {
                 continue
             }
@@ -235,7 +235,7 @@ public actor ComicRepository {
             }
             if details.readingMode == "gallery" {
                 return try ChapterDirectory(items: [
-                    ChapterInfo(id: galleryChapterId, title: details.summary.title, order: 1),
+                    ChapterInfo(id: galleryChapterId, title: details.summary.title, order: 1)
                 ])
             }
         }
@@ -246,7 +246,7 @@ public actor ComicRepository {
             }
             if loaded.readingMode == "gallery" {
                 return try ChapterDirectory(items: [
-                    ChapterInfo(id: galleryChapterId, title: loaded.summary.title, order: 1),
+                    ChapterInfo(id: galleryChapterId, title: loaded.summary.title, order: 1)
                 ])
             }
         }
@@ -257,7 +257,7 @@ public actor ComicRepository {
 
         if comic.readingMode == "gallery" {
             return try ChapterDirectory(items: [
-                ChapterInfo(id: galleryChapterId, title: comic.title, order: 1),
+                ChapterInfo(id: galleryChapterId, title: comic.title, order: 1)
             ])
         }
 
@@ -276,7 +276,7 @@ public actor ComicRepository {
         if let downloadRepository {
             let downloaded = await downloadRepository.forComic(comic.identity)
             if let match = downloaded.first(where: { $0.chapter.id == chapterId }),
-               let content = await downloadRepository.chapterContent(downloadId: match.id)
+                let content = await downloadRepository.chapterContent(downloadId: match.id)
             {
                 return content
             }
@@ -309,7 +309,7 @@ public actor ComicRepository {
 
     private func loadLocalDetails(comicId: String) async throws -> ComicDetails {
         guard let importedComicsRepository,
-              let comic = try await importedComicsRepository.find(id: comicId)
+            let comic = try await importedComicsRepository.find(id: comicId)
         else {
             throw SourceException(code: "notFound", message: "本地漫画不存在: \(comicId)")
         }

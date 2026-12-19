@@ -45,8 +45,8 @@ public actor CookieJar {
     public init(fileURL: URL? = nil, initialCookies: [StoredCookie] = []) {
         self.fileURL = fileURL
         if let fileURL, initialCookies.isEmpty,
-           let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([StoredCookie].self, from: data)
+            let data = try? Data(contentsOf: fileURL),
+            let decoded = try? JSONDecoder().decode([StoredCookie].self, from: data)
         {
             self.storedCookies = decoded.map(Self.normalize)
         } else {
@@ -57,9 +57,9 @@ public actor CookieJar {
     /// Returns all non-expired cookies matching `url`, ordered by longest path first.
     public func cookies(for url: URL, now: Date = Date()) -> [StoredCookie] {
         guard let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = url.host?.lowercased(),
-              !host.isEmpty
+            scheme == "http" || scheme == "https",
+            let host = url.host?.lowercased(),
+            !host.isEmpty
         else {
             return []
         }
@@ -68,7 +68,8 @@ public actor CookieJar {
         let isHTTPS = scheme == "https"
         let requestPath = url.path.isEmpty ? "/" : url.path
 
-        return storedCookies
+        return
+            storedCookies
             .filter { cookie in
                 if cookie.isSecure && !isHTTPS {
                     return false
@@ -97,9 +98,9 @@ public actor CookieJar {
     /// or one of its parent domains.
     public func setCookies(_ cookies: [StoredCookie], for url: URL) throws {
         guard let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = url.host?.lowercased(),
-              !host.isEmpty
+            scheme == "http" || scheme == "https",
+            let host = url.host?.lowercased(),
+            !host.isEmpty
         else {
             throw CookieJarError.invalidURL
         }
@@ -143,9 +144,9 @@ public actor CookieJar {
     /// Headers with mismatched domains are silently ignored.
     public func storeResponseHeaders(_ setCookieHeaders: [String], for url: URL, now: Date = Date()) {
         guard let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = url.host?.lowercased(),
-              !host.isEmpty
+            scheme == "http" || scheme == "https",
+            let host = url.host?.lowercased(),
+            !host.isEmpty
         else {
             return
         }

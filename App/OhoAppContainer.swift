@@ -63,10 +63,12 @@ public final class OhoAppContainer: ObservableObject {
 
     public init(baseDirectory: URL? = nil) throws {
         let fm = FileManager.default
-        let appSupport = baseDirectory
+        let appSupport =
+            baseDirectory
             ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.temporaryDirectory.appendingPathComponent("Oho", isDirectory: true)
-        let cachesDir = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let cachesDir =
+            fm.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? appSupport.appendingPathComponent("Caches", isDirectory: true)
 
         try fm.createDirectory(at: appSupport, withIntermediateDirectories: true)

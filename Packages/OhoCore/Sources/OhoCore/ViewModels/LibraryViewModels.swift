@@ -412,7 +412,8 @@ public actor FollowingViewModel {
     }
 
     public func removeSelected() async throws {
-        let identities = entries
+        let identities =
+            entries
             .filter { selection.contains($0.comic.identity.key) }
             .map(\.comic.identity)
         guard !identities.isEmpty else { return }
@@ -475,7 +476,8 @@ public actor HistoryViewModel {
     }
 
     public func deleteSelected() async throws {
-        let identities = entries
+        let identities =
+            entries
             .filter { selection.contains($0.identity.key) }
             .map(\.identity)
         guard !identities.isEmpty else { return }
@@ -546,7 +548,8 @@ public actor ReadLaterViewModel {
     }
 
     public func removeSelected() async throws {
-        let identities = entries
+        let identities =
+            entries
             .filter { selection.contains($0.identity.key) }
             .map(\.identity)
         guard !identities.isEmpty else { return }
@@ -707,7 +710,8 @@ public actor ImageFavoritesViewModel {
             }
         }
         availableSources = sources.sorted()
-        availableComics = comicsByKey
+        availableComics =
+            comicsByKey
             .map { ImageFavoriteComicFilter(id: $0.key, title: $0.value) }
             .sorted { NaturalCompare.compare($0.title, $1.title) == .orderedAscending }
     }

@@ -245,13 +245,16 @@ public struct ComicDetails: Sendable, Codable, Equatable, Hashable {
             merged[key] = value
         }
         let summary = try ComicSummary.fromJSON(sourceId: previous.sourceId, merged)
-        let detailSubtitle: String? = data.keys.contains("detailSubtitle")
+        let detailSubtitle: String? =
+            data.keys.contains("detailSubtitle")
             ? data["detailSubtitle"]?.stringValue
             : previousDetails?.detailSubtitle
-        let description: String? = data.keys.contains("description")
+        let description: String? =
+            data.keys.contains("description")
             ? data["description"]?.stringValue
             : previousDetails?.description
-        let status: String? = data.keys.contains("status")
+        let status: String? =
+            data.keys.contains("status")
             ? data["status"]?.stringValue
             : previousDetails?.status
         let likesCount = data["likesCount"]?.intValue

@@ -126,7 +126,8 @@ public actor ImportedComicsRepository {
 
         let metadata = Self.extractMetadata(from: filtered)
         let fallbackTitle = Self.stripExtension(filename)
-        let resolvedTitle = Self.nonEmpty(metadata.title)
+        let resolvedTitle =
+            Self.nonEmpty(metadata.title)
             ?? Self.nonEmpty(metadata.series)
             ?? (fallbackTitle.isEmpty ? "未命名漫画" : fallbackTitle)
 
@@ -377,7 +378,8 @@ public actor ImportedComicsRepository {
 
     private static func splitList(_ raw: String?) -> [String] {
         guard let raw else { return [] }
-        return raw
+        return
+            raw
             .split(whereSeparator: { $0 == "," || $0 == "、" || $0 == ";" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }

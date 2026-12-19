@@ -1,6 +1,7 @@
 import Foundation
-@testable import OhoCore
 import Testing
+
+@testable import OhoCore
 
 private func makeTempDirectory(prefix: String) throws -> URL {
     let url = FileManager.default.temporaryDirectory
@@ -204,8 +205,9 @@ struct PreferencesTests {
 struct AppLogTests {
     @Test("LogRedactor strips headers, bearer tokens, passwords, and sensitive URL params")
     func redaction() {
-        let msg = "Authorization: Bearer supersecret123 cookie: sid=abc password=hunter2 " +
-            "https://example.com/api?token=xyz&page=2"
+        let msg =
+            "Authorization: Bearer supersecret123 cookie: sid=abc password=hunter2 "
+            + "https://example.com/api?token=xyz&page=2"
         let redacted = LogRedactor.redactText(msg)
         #expect(!redacted.contains("supersecret123"))
         #expect(!redacted.contains("sid=abc"))
@@ -349,37 +351,37 @@ struct DiskCacheTests {
 @Suite("Tag Translation Service")
 struct TagTranslationTests {
     private static let sampleJSON = """
-    {
-      "version": 7,
-      "repo": "https://github.com/EhTagTranslation/Database",
-      "head": { "sha": "0123456789abcdef0123456789abcdef01234567" },
-      "data": [
         {
-          "namespace": "rows",
-          "frontMatters": { "name": "行" },
-          "data": {
-            "female": { "name": "女性", "intro": "女性标签" },
-            "male": { "name": "男性", "intro": "男性标签" }
-          }
-        },
-        {
-          "namespace": "female",
-          "frontMatters": { "name": "女性" },
-          "data": {
-            "glasses": { "name": "眼镜", "intro": "佩戴眼镜" },
-            "long hair": { "name": "长发", "intro": "" }
-          }
-        },
-        {
-          "namespace": "male",
-          "frontMatters": { "name": "男性" },
-          "data": {
-            "glasses": { "name": "眼镜", "intro": "佩戴眼镜" }
-          }
+          "version": 7,
+          "repo": "https://github.com/EhTagTranslation/Database",
+          "head": { "sha": "0123456789abcdef0123456789abcdef01234567" },
+          "data": [
+            {
+              "namespace": "rows",
+              "frontMatters": { "name": "行" },
+              "data": {
+                "female": { "name": "女性", "intro": "女性标签" },
+                "male": { "name": "男性", "intro": "男性标签" }
+              }
+            },
+            {
+              "namespace": "female",
+              "frontMatters": { "name": "女性" },
+              "data": {
+                "glasses": { "name": "眼镜", "intro": "佩戴眼镜" },
+                "long hair": { "name": "长发", "intro": "" }
+              }
+            },
+            {
+              "namespace": "male",
+              "frontMatters": { "name": "男性" },
+              "data": {
+                "glasses": { "name": "眼镜", "intro": "佩戴眼镜" }
+              }
+            }
+          ]
         }
-      ]
-    }
-    """
+        """
 
     @Test("TagDictionary parses v7 JSON, verifies SHA-256, and translates tags/groups")
     func dictionaryParseAndLookup() throws {

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import OhoCore
 
 private actor MockHTTPTransport: HTTPTransport {
@@ -91,7 +92,8 @@ struct CookieJarTests {
         let jar = CookieJar()
         let url = try #require(URL(string: "https://comic.example.com/"))
 
-        await #expect(throws: CookieJarError.domainMismatch(cookieDomain: "evil.com", requestHost: "comic.example.com")) {
+        await #expect(throws: CookieJarError.domainMismatch(cookieDomain: "evil.com", requestHost: "comic.example.com"))
+        {
             try await jar.setCookies(
                 [StoredCookie(name: "sid", value: "abc", domain: "evil.com")],
                 for: url
@@ -214,7 +216,8 @@ struct SourceHTTPClientTests {
     @Test("Throws tooManyRedirects after 5 hops")
     func maxRedirects() async throws {
         let transport = MockHTTPTransport { request in
-            let nextHop = request.url.path == "/loop/6" ? "/loop/0" : "/loop/\((Int(request.url.lastPathComponent) ?? 0) + 1)"
+            let nextHop =
+                request.url.path == "/loop/6" ? "/loop/0" : "/loop/\((Int(request.url.lastPathComponent) ?? 0) + 1)"
             let nextURL = URL(string: "https://example.test\(nextHop)")!
             return HTTPResponseData(
                 statusCode: 302,
@@ -253,20 +256,20 @@ struct SourceHTTPClientTests {
 @Suite("HTMLQueryService")
 struct HTMLQueryServiceTests {
     private let sampleHTML = """
-    <!DOCTYPE html>
-    <html>
-      <body>
-        <div id="main" class="container wide">
-          <ul class="list">
-            <li class="item" data-id="1"><a href="/c/1">One &amp; Only</a></li>
-            <li class="item featured" data-id="2"><a href="/c/2">Two</a></li>
-          </ul>
-          <p class="note">Direct child</p>
-          <div><p class="note">Nested</p></div>
-        </div>
-      </body>
-    </html>
-    """
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <div id="main" class="container wide">
+              <ul class="list">
+                <li class="item" data-id="1"><a href="/c/1">One &amp; Only</a></li>
+                <li class="item featured" data-id="2"><a href="/c/2">Two</a></li>
+              </ul>
+              <p class="note">Direct child</p>
+              <div><p class="note">Nested</p></div>
+            </div>
+          </body>
+        </html>
+        """
 
     @Test("Supports tag, #id, .class, [attr], descendant, child, and comma selectors")
     func selectors() throws {
@@ -296,7 +299,8 @@ struct HTMLQueryServiceTests {
         let comma = try engine.select(html: sampleHTML, spec: HTMLQuerySpec(selector: "li.featured, p.note"))
         #expect(comma.count == 3)
 
-        let noHTML = try engine.select(html: sampleHTML, spec: HTMLQuerySpec(selector: "li.featured", includeHTML: false))
+        let noHTML = try engine.select(
+            html: sampleHTML, spec: HTMLQuerySpec(selector: "li.featured", includeHTML: false))
         #expect(noHTML.count == 1)
         #expect(noHTML[0].html == nil)
 
@@ -423,14 +427,17 @@ struct ImageHostServiceTests {
 
         var sideTooBig = valid
         sideTooBig.width = ImageHostLimits.maxSide + 1
-        #expect(throws: ImageHostError.sideTooLarge(side: ImageHostLimits.maxSide + 1, limitSide: ImageHostLimits.maxSide)) {
+        #expect(
+            throws: ImageHostError.sideTooLarge(side: ImageHostLimits.maxSide + 1, limitSide: ImageHostLimits.maxSide)
+        ) {
             try ImageHostValidator.validateComposeRequest(sideTooBig)
         }
 
         var outOfBounds = valid
         outOfBounds.pieces = [ImageComposePiece(sx: 0, sy: 0, width: 60, height: 60, dx: 50, dy: 50)]
         #expect(throws: ImageHostError.invalidPieceBounds(index: 0)) {
-            try ImageHostValidator.validateComposeRequest(outOfBounds, sourceDimensions: ImageDimensions(width: 100, height: 100))
+            try ImageHostValidator.validateComposeRequest(
+                outOfBounds, sourceDimensions: ImageDimensions(width: 100, height: 100))
         }
     }
 }

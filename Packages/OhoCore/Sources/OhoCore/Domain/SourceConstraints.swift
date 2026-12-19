@@ -10,7 +10,7 @@ public enum SourceConstraints {
 
     public static func sourceString(_ value: JSONValue?, label: String) throws -> String {
         guard case .string(let text) = value,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             throw SourceException(code: "invalidData", message: "\(label) must be a non-empty string")
         }
@@ -45,11 +45,13 @@ public enum SourceConstraints {
             throw invalid
         }
         let urlString = input.contains("://") ? input : "https://\(input)"
-        guard let groups = firstRegexGroups(
-            urlString,
-            pattern: #"^https?://([^/?#]+)(/[^?#]*)?$"#,
-            caseInsensitive: true
-        ) else {
+        guard
+            let groups = firstRegexGroups(
+                urlString,
+                pattern: #"^https?://([^/?#]+)(/[^?#]*)?$"#,
+                caseInsensitive: true
+            )
+        else {
             throw invalid
         }
         let authority = groups[1]
@@ -64,10 +66,10 @@ public enum SourceConstraints {
             throw invalid
         }
         guard let components = URLComponents(string: urlString),
-              let scheme = components.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let rawHost = components.host,
-              !rawHost.isEmpty
+            let scheme = components.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let rawHost = components.host,
+            !rawHost.isEmpty
         else {
             throw invalid
         }
@@ -83,11 +85,13 @@ public enum SourceConstraints {
             }
             let labels = trimmedHost.split(separator: ".", omittingEmptySubsequences: false)
             for label in labels {
-                if label.isEmpty || label.count > 63 || !matchesRegex(
-                    String(label),
-                    pattern: #"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"#,
-                    caseInsensitive: true
-                ) {
+                if label.isEmpty || label.count > 63
+                    || !matchesRegex(
+                        String(label),
+                        pattern: #"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"#,
+                        caseInsensitive: true
+                    )
+                {
                     throw invalid
                 }
             }
@@ -232,9 +236,9 @@ public enum SourceConstraints {
                     if type == "multiselect" {
                         if let list = defaultValue.arrayValue {
                             let strings = list.compactMap(\.stringValue)
-                            validDefault = strings.count == list.count &&
-                                Set(strings).count == strings.count &&
-                                strings.allSatisfy { values.contains($0) }
+                            validDefault =
+                                strings.count == list.count && Set(strings).count == strings.count
+                                && strings.allSatisfy { values.contains($0) }
                         } else {
                             validDefault = false
                         }
@@ -247,8 +251,8 @@ public enum SourceConstraints {
                 }
             }
             if let defaultValue = setting["default"], !defaultValue.isNull {
-                if (type == "textfield" && defaultValue.stringValue == nil) ||
-                    (type == "switch" && defaultValue.boolValue == nil)
+                if (type == "textfield" && defaultValue.stringValue == nil)
+                    || (type == "switch" && defaultValue.boolValue == nil)
                 {
                     throw SourceException(code: "invalidData", message: "Invalid setting default")
                 }
@@ -268,10 +272,10 @@ public enum SourceConstraints {
                 let key = try sourceString(raw, label: "login.form key")
                 let matches = settings.filter { $0["key"]?.stringValue == key }
                 guard used.insert(key).inserted,
-                      matches.count == 1,
-                      matches[0]["role"] == nil || matches[0]["role"]?.isNull == true,
-                      let matchType = matches[0]["type"]?.stringValue,
-                      formAllowedTypes.contains(matchType)
+                    matches.count == 1,
+                    matches[0]["role"] == nil || matches[0]["role"]?.isNull == true,
+                    let matchType = matches[0]["type"]?.stringValue,
+                    formAllowedTypes.contains(matchType)
                 else {
                     throw SourceException(code: "invalidData", message: "Invalid login form item")
                 }
@@ -317,12 +321,12 @@ public enum SourceConstraints {
 
     public static func validateComicRating(_ rating: [String: JSONValue]) throws {
         guard let value = rating["value"]?.doubleValue,
-              let max = rating["max"]?.doubleValue,
-              value.isFinite,
-              max.isFinite,
-              max > 0,
-              value >= 0,
-              value <= max
+            let max = rating["max"]?.doubleValue,
+            value.isFinite,
+            max.isFinite,
+            max > 0,
+            value >= 0,
+            value <= max
         else {
             throw SourceException(code: "invalidData", message: "Invalid rating range")
         }
@@ -342,12 +346,12 @@ public enum SourceConstraints {
     public static func validateSourceUrl(_ value: JSONValue?) throws {
         let raw = try sourceString(value, label: "url")
         guard let components = URLComponents(string: raw),
-              let scheme = components.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = components.host,
-              !host.isEmpty,
-              components.user == nil,
-              components.password == nil
+            let scheme = components.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let host = components.host,
+            !host.isEmpty,
+            components.user == nil,
+            components.password == nil
         else {
             throw SourceException(
                 code: "invalidData",
@@ -359,8 +363,8 @@ public enum SourceConstraints {
     /// Dates must carry an explicit timezone (`Z` or `±HH:MM`).
     public static func validateSourceDate(_ value: JSONValue?) throws {
         guard case .string(let text) = value,
-              matchesRegex(text, pattern: #"^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$"#),
-              parseISODate(text) != nil
+            matchesRegex(text, pattern: #"^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$"#),
+            parseISODate(text) != nil
         else {
             throw SourceException(code: "invalidData", message: "Expected ISO date-time with timezone")
         }

@@ -679,13 +679,15 @@ public actor ReaderViewModel {
         guard let imageFavoritesRepository, session.comic.sourceId != "local" else {
             return false
         }
-        guard let item = try? ImageFavorite(
-            comic: session.comic,
-            chapterId: chapter.id,
-            chapterTitle: chapter.title,
-            pageIndex: pageIndex,
-            addedAt: Date()
-        ) else {
+        guard
+            let item = try? ImageFavorite(
+                comic: session.comic,
+                chapterId: chapter.id,
+                chapterTitle: chapter.title,
+                pageIndex: pageIndex,
+                addedAt: Date()
+            )
+        else {
             return false
         }
         return (try? await imageFavoritesRepository.contains(item)) ?? false

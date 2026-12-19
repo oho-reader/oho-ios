@@ -113,9 +113,11 @@ public enum ComicInfoXML: Sendable {
             return text
         }
         if bytes.count >= 2 {
-            let isLE = (bytes[0] == 0xFF && bytes[1] == 0xFE)
+            let isLE =
+                (bytes[0] == 0xFF && bytes[1] == 0xFE)
                 || (bytes[0] == 0x3C && bytes[1] == 0x00)
-            let isBE = (bytes[0] == 0xFE && bytes[1] == 0xFF)
+            let isBE =
+                (bytes[0] == 0xFE && bytes[1] == 0xFF)
                 || (bytes[0] == 0x00 && bytes[1] == 0x3C)
             if isLE || isBE {
                 guard bytes.count.isMultiple(of: 2) else {

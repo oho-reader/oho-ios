@@ -1,6 +1,7 @@
 import Foundation
-@testable import OhoCore
 import Testing
+
+@testable import OhoCore
 
 private actor RecordedPositions {
     var items: [ReadingPosition] = []
@@ -82,44 +83,44 @@ struct SourceManifestAndConstraintsTests {
     @Test("SourceManifest.parse accepts valid header and rejects invalid cases")
     func manifestParse() throws {
         let valid = """
-        /* @oho-source
-        {
-          "id": "demo.source_1",
-          "name": "Demo",
-          "version": "1.0.0",
-          "apiVersion": 1
-        }
-        */
-        console.log("hi");
-        """
+            /* @oho-source
+            {
+              "id": "demo.source_1",
+              "name": "Demo",
+              "version": "1.0.0",
+              "apiVersion": 1
+            }
+            */
+            console.log("hi");
+            """
         let manifest = try SourceManifest.parse(valid)
         #expect(manifest.id == "demo.source_1")
         #expect(manifest.name == "Demo")
         #expect(manifest.version == "1.0.0")
 
         let missingName = """
-        /* @oho-source
-        {
-          "id": "demo",
-          "version": "1.0.0",
-          "apiVersion": 1
-        }
-        */
-        """
+            /* @oho-source
+            {
+              "id": "demo",
+              "version": "1.0.0",
+              "apiVersion": 1
+            }
+            */
+            """
         #expect(throws: SourceException.self) {
             try SourceManifest.parse(missingName)
         }
 
         let wrongApi = """
-        /* @oho-source
-        {
-          "id": "demo",
-          "name": "Demo",
-          "version": "1.0.0",
-          "apiVersion": 2
-        }
-        */
-        """
+            /* @oho-source
+            {
+              "id": "demo",
+              "name": "Demo",
+              "version": "1.0.0",
+              "apiVersion": 2
+            }
+            */
+            """
         do {
             _ = try SourceManifest.parse(wrongApi)
             Issue.record("Expected incompatibleApi")
@@ -128,15 +129,15 @@ struct SourceManifestAndConstraintsTests {
         }
 
         let localId = """
-        /* @oho-source
-        {
-          "id": "local",
-          "name": "Local",
-          "version": "1.0.0",
-          "apiVersion": 1
-        }
-        */
-        """
+            /* @oho-source
+            {
+              "id": "local",
+              "name": "Local",
+              "version": "1.0.0",
+              "apiVersion": 1
+            }
+            */
+            """
         #expect(throws: SourceException.self) {
             try SourceManifest.parse(localId)
         }
@@ -173,7 +174,7 @@ struct PaginationAndFollowingTests {
     func seekValidation() throws {
         let caps = try ComicSeekCapabilities.fromJSON([
             "directions": .array([
-                .object(["id": .string("older"), "label": .string("Older")]),
+                .object(["id": .string("older"), "label": .string("Older")])
             ]),
             "types": .array([
                 .object([
@@ -206,14 +207,16 @@ struct PaginationAndFollowingTests {
             _ = try ComicSeekRequest(anchor: "a1", kind: "timeOffset", value: .int(0), direction: "older", unit: "day")
         }
 
-        let validDate = try ComicSeekRequest(anchor: "a1", kind: "date", value: .string("2024-02-29"), direction: "older")
+        let validDate = try ComicSeekRequest(
+            anchor: "a1", kind: "date", value: .string("2024-02-29"), direction: "older")
         #expect(caps.allows(validDate))
 
         #expect(throws: ComicSeekError.self) {
             _ = try ComicSeekRequest(anchor: "a1", kind: "date", value: .string("2023-02-29"), direction: "older")
         }
 
-        let validId = try ComicSeekRequest(anchor: "a1", kind: "identifier", value: .string("12345"), direction: "older")
+        let validId = try ComicSeekRequest(
+            anchor: "a1", kind: "identifier", value: .string("12345"), direction: "older")
         #expect(caps.allows(validId))
 
         let badId = try ComicSeekRequest(anchor: "a1", kind: "identifier", value: .string("abc"), direction: "older")
@@ -264,7 +267,7 @@ struct DirectoryAndProgressTests {
             }
             return ChapterDirectoryPage(
                 items: [
-                    ChapterInfo(id: "c3", title: "Extra", order: 3, group: "Extra", groupId: "g2"),
+                    ChapterInfo(id: "c3", title: "Extra", order: 3, group: "Extra", groupId: "g2")
                 ],
                 nextCursor: nil
             )

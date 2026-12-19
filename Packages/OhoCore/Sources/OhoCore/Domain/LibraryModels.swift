@@ -83,11 +83,12 @@ public struct FavoritesSnapshot: Sendable, Equatable {
     }
 
     public func summary(for comic: FavoriteComic) -> ComicSummary {
-        summaries[comic.identity.key] ?? ComicSummary(
-            sourceId: comic.source,
-            id: comic.comicId,
-            title: comic.title
-        )
+        summaries[comic.identity.key]
+            ?? ComicSummary(
+                sourceId: comic.source,
+                id: comic.comicId,
+                title: comic.title
+            )
     }
 
     public func contains(_ comic: ComicIdentity) -> Bool {
@@ -101,7 +102,8 @@ public struct FavoritesSnapshot: Sendable, Equatable {
         for member in memberships where member.listId == listId {
             order[member.identity.key] = member.addedAt
         }
-        return comics
+        return
+            comics
             .filter { order[$0.identity.key] != nil }
             .sorted { (order[$0.identity.key] ?? 0) > (order[$1.identity.key] ?? 0) }
     }
@@ -180,8 +182,8 @@ public struct FavoriteViewSettings: Sendable, Codable, Equatable, Hashable {
 
     public static func decode(_ value: String?) -> FavoriteViewSettings {
         guard let value,
-              let parsed = try? JSONValue.parse(string: value),
-              let map = parsed.objectValue
+            let parsed = try? JSONValue.parse(string: value),
+            let map = parsed.objectValue
         else {
             return FavoriteViewSettings()
         }
@@ -382,10 +384,8 @@ public struct FollowingEntry: Sendable, Codable, Equatable, Hashable {
                 throw LibraryValidationError("Invalid following chapter identities")
             }
             let values = raw.compactMap(\.stringValue)
-            if values.count != raw.count ||
-                values.count > 100_000 ||
-                Set(values).count != values.count ||
-                values.contains(where: { $0.isEmpty || $0.count > 4096 })
+            if values.count != raw.count || values.count > 100_000 || Set(values).count != values.count
+                || values.contains(where: { $0.isEmpty || $0.count > 4096 })
             {
                 throw LibraryValidationError("Invalid following chapter identities")
             }
@@ -393,22 +393,17 @@ public struct FollowingEntry: Sendable, Codable, Equatable, Hashable {
         }
 
         guard let source = json["source"]?.stringValue,
-              let rawComic = json["comic"]?.objectValue,
-              let addedAt = json["addedAt"]?.int64Value,
-              let rawUnread = json["unread"]?.arrayValue
+            let rawComic = json["comic"]?.objectValue,
+            let addedAt = json["addedAt"]?.int64Value,
+            let rawUnread = json["unread"]?.arrayValue
         else {
             throw LibraryValidationError("Invalid following entry")
         }
         let comic = try ComicSummary.fromJSON(sourceId: source, rawComic)
         let known = try readIds("known")
         let opened = try readIds("opened")
-        if source.isEmpty ||
-            source.count > 1024 ||
-            comic.id.isEmpty ||
-            comic.id.count > 4096 ||
-            comic.title.isEmpty ||
-            addedAt < 0 ||
-            rawUnread.count > 100_000
+        if source.isEmpty || source.count > 1024 || comic.id.isEmpty || comic.id.count > 4096 || comic.title.isEmpty
+            || addedAt < 0 || rawUnread.count > 100_000
         {
             throw LibraryValidationError("Invalid following entry")
         }
@@ -416,9 +411,8 @@ public struct FollowingEntry: Sendable, Codable, Equatable, Hashable {
             try ChapterInfo.fromJSON(try SourceConstraints.sourceObject(value, label: "chapter"))
         }
         let pending = Set(unread.map(\.id))
-        if pending.count != unread.count ||
-            !pending.isSubset(of: known) ||
-            pending.contains(where: { opened.contains($0) })
+        if pending.count != unread.count || !pending.isSubset(of: known)
+            || pending.contains(where: { opened.contains($0) })
         {
             throw LibraryValidationError("Invalid following updates")
         }
@@ -466,12 +460,13 @@ public struct HistoryEntry: Sendable, Codable, Equatable, Hashable {
     }
 
     public var summary: ComicSummary {
-        snapshot ?? ComicSummary(
-            sourceId: identity.source,
-            id: identity.id,
-            title: comicTitle ?? title,
-            coverUrl: coverUrl
-        )
+        snapshot
+            ?? ComicSummary(
+                sourceId: identity.source,
+                id: identity.id,
+                title: comicTitle ?? title,
+                coverUrl: coverUrl
+            )
     }
 
     public var source: String { identity.source }
@@ -499,18 +494,9 @@ public struct ImageFavorite: Sendable, Codable, Equatable, Hashable {
         pageIndex: Int,
         addedAt: Date
     ) throws {
-        if comic.sourceId.isEmpty ||
-            comic.sourceId == "local" ||
-            comic.sourceId.count > 1024 ||
-            comic.id.isEmpty ||
-            comic.id.count > 4096 ||
-            comic.title.isEmpty ||
-            chapterId.isEmpty ||
-            chapterId.count > 4096 ||
-            chapterTitle.count > 4096 ||
-            pageIndex < 0 ||
-            pageIndex > 1_000_000 ||
-            addedAt.timeIntervalSince1970 < 0
+        if comic.sourceId.isEmpty || comic.sourceId == "local" || comic.sourceId.count > 1024 || comic.id.isEmpty
+            || comic.id.count > 4096 || comic.title.isEmpty || chapterId.isEmpty || chapterId.count > 4096
+            || chapterTitle.count > 4096 || pageIndex < 0 || pageIndex > 1_000_000 || addedAt.timeIntervalSince1970 < 0
         {
             throw LibraryValidationError("无效的图片收藏")
         }
@@ -550,12 +536,12 @@ public struct ImageFavorite: Sendable, Codable, Equatable, Hashable {
 
     public static func fromJSON(_ data: [String: JSONValue]) throws -> ImageFavorite {
         guard let source = data["source"]?.stringValue,
-              let rawComic = data["comic"]?.objectValue,
-              let chapter = data["chapterId"]?.stringValue,
-              let title = data["chapterTitle"]?.stringValue,
-              let page = data["pageIndex"]?.intValue,
-              let rawDate = data["addedAt"]?.stringValue,
-              let time = SourceConstraints.parseISODate(rawDate)
+            let rawComic = data["comic"]?.objectValue,
+            let chapter = data["chapterId"]?.stringValue,
+            let title = data["chapterTitle"]?.stringValue,
+            let page = data["pageIndex"]?.intValue,
+            let rawDate = data["addedAt"]?.stringValue,
+            let time = SourceConstraints.parseISODate(rawDate)
         else {
             throw LibraryValidationError("无效的图片收藏")
         }
@@ -642,7 +628,8 @@ public struct ImportedComic: Sendable, Codable, Equatable, Hashable, Identifiabl
     }
 
     private static func localField(_ values: [String]) -> ComicField {
-        let items = values
+        let items =
+            values
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .map { ComicDisplayItem(text: $0) }
         return items.isEmpty ? ComicField(state: "empty") : ComicField(state: "value", items: items)

@@ -137,7 +137,8 @@ public actor InMemoryOhoDatabase {
             state.snapshots[key] = summary
             return
         }
-        let needsCover = (existing.coverUrl == nil || existing.coverUrl?.isEmpty == true)
+        let needsCover =
+            (existing.coverUrl == nil || existing.coverUrl?.isEmpty == true)
             && (summary.coverUrl?.isEmpty == false)
         let needsTitle = existing.title == summary.id && !summary.title.isEmpty && summary.title != summary.id
         if needsCover || needsTitle {
@@ -341,11 +342,13 @@ public actor InMemoryOhoDatabase {
                 throw PersistenceError("收藏列表已不存在")
             }
         }
-        let summary = item.summary ?? ComicSummary(
-            sourceId: item.identity.source,
-            id: item.identity.id,
-            title: item.title
-        )
+        let summary =
+            item.summary
+            ?? ComicSummary(
+                sourceId: item.identity.source,
+                id: item.identity.id,
+                title: item.title
+            )
         seedSnapshotIfMissing(summary)
 
         let key = item.identity.key
@@ -361,7 +364,8 @@ public actor InMemoryOhoDatabase {
         for listId in listIds {
             let memberKey = Self.membershipKey(listId: listId, identityKey: key)
             guard state.favoriteMemberships[memberKey] == nil else { continue }
-            let maxOrder = state.favoriteMemberships.values
+            let maxOrder =
+                state.favoriteMemberships.values
                 .filter { $0.listId == listId }
                 .map(\.sortOrder)
                 .max() ?? -1
@@ -479,12 +483,14 @@ public actor InMemoryOhoDatabase {
     }
 
     fileprivate func saveHistory(_ entry: HistoryEntry) throws {
-        let summary = entry.snapshot ?? ComicSummary(
-            sourceId: entry.identity.source,
-            id: entry.identity.id,
-            title: entry.comicTitle ?? entry.title,
-            coverUrl: entry.coverUrl
-        )
+        let summary =
+            entry.snapshot
+            ?? ComicSummary(
+                sourceId: entry.identity.source,
+                id: entry.identity.id,
+                title: entry.comicTitle ?? entry.title,
+                coverUrl: entry.coverUrl
+            )
         seedSnapshotIfMissing(summary)
         let stored = HistoryEntry(
             identity: entry.identity,
@@ -932,9 +938,11 @@ public actor InMemoryOhoDatabase {
             }
         }
         let sortedMemberships = payload.favoriteMemberships.sorted { lhs, rhs in
-            let lOrder = membershipOrderMap[Self.membershipKey(listId: lhs.listId, identityKey: lhs.identity.key)]
+            let lOrder =
+                membershipOrderMap[Self.membershipKey(listId: lhs.listId, identityKey: lhs.identity.key)]
                 ?? Int.max
-            let rOrder = membershipOrderMap[Self.membershipKey(listId: rhs.listId, identityKey: rhs.identity.key)]
+            let rOrder =
+                membershipOrderMap[Self.membershipKey(listId: rhs.listId, identityKey: rhs.identity.key)]
                 ?? Int.max
             if lOrder != rOrder { return lOrder < rOrder }
             return lhs.addedAt < rhs.addedAt
@@ -958,7 +966,7 @@ public actor InMemoryOhoDatabase {
         for (key, settings) in payload.favoriteViews {
             var targetKey = key
             if key.hasPrefix("local/"), key != "local/all",
-               let oldId = Int(key.dropFirst("local/".count))
+                let oldId = Int(key.dropFirst("local/".count))
             {
                 guard let mappedId = listIdMapping[oldId] else { continue }
                 targetKey = "local/\(mappedId)"
@@ -969,8 +977,8 @@ public actor InMemoryOhoDatabase {
         }
 
         if let lastId = payload.lastVisitedListId,
-           let mappedId = listIdMapping[lastId],
-           mode == .overwrite || state.lastVisitedListId == nil
+            let mappedId = listIdMapping[lastId],
+            mode == .overwrite || state.lastVisitedListId == nil
         {
             state.lastVisitedListId = mappedId
         }

@@ -70,18 +70,18 @@ public enum PrefKey: String, CaseIterable, Sendable, Hashable {
     public var valueType: PreferenceValueType {
         switch self {
         case .themeSettings, .homeSettings, .comicCardSettings,
-             .readerSettings, .searchSettings, .searchPreferences,
-             .exploreFilters, .categoryFilters:
+            .readerSettings, .searchSettings, .searchPreferences,
+            .exploreFilters, .categoryFilters:
             return .jsonMap
         case .commentKeywords, .exploreOrder, .exploreDisabled,
-             .categoryOrder, .categoryDisabled:
+            .categoryOrder, .categoryDisabled:
             return .stringList
         case .downloadsWifiOnly, .tagTranslationEnabled,
-             .followingAutoCheck, .imageFavoritesMasonry:
+            .followingAutoCheck, .imageFavoritesMasonry:
             return .boolean
         case .favoritesOpenAction, .categorySource, .downloadsConcurrency,
-             .tagTranslationLastAttempt, .tagTranslationLastWifiProbe,
-             .followingLastAutomaticDay:
+            .tagTranslationLastAttempt, .tagTranslationLastWifiProbe,
+            .followingLastAutomaticDay:
             return .string
         }
     }
@@ -119,9 +119,9 @@ public enum PrefKey: String, CaseIterable, Sendable, Hashable {
         guard value.count == 10 else { return false }
         let parts = value.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3,
-              parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
-              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
-              (1...9999).contains(year), (1...12).contains(month), (1...31).contains(day)
+            parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+            let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+            (1...9999).contains(year), (1...12).contains(month), (1...31).contains(day)
         else {
             return false
         }
@@ -158,8 +158,8 @@ public protocol PreferencesStore: Sendable {
     func changes(for keys: Set<PrefKey>?) async -> AsyncStream<Set<PrefKey>>
 }
 
-public extension PreferencesStore {
-    func changes() async -> AsyncStream<Set<PrefKey>> {
+extension PreferencesStore {
+    public func changes() async -> AsyncStream<Set<PrefKey>> {
         await changes(for: nil)
     }
 }
@@ -281,7 +281,7 @@ public actor InMemoryPreferencesStore: PreferencesStore {
 
     public func getJSONMap(_ key: PrefKey) async -> [String: JSONValue]? {
         guard let raw = values[key]?.stringValue,
-              let parsed = try? JSONValue.parse(string: raw)
+            let parsed = try? JSONValue.parse(string: raw)
         else {
             return nil
         }
@@ -371,8 +371,8 @@ public actor FilePreferencesStore: PreferencesStore {
         guard !loaded else { return }
         loaded = true
         guard let data = try? Data(contentsOf: fileURL),
-              let parsed = try? JSONValue.parse(data: data),
-              let map = parsed.objectValue
+            let parsed = try? JSONValue.parse(data: data),
+            let map = parsed.objectValue
         else {
             return
         }
@@ -489,7 +489,7 @@ public actor FilePreferencesStore: PreferencesStore {
     public func getJSONMap(_ key: PrefKey) async -> [String: JSONValue]? {
         ensureLoaded()
         guard let raw = values[key]?.stringValue,
-              let parsed = try? JSONValue.parse(string: raw)
+            let parsed = try? JSONValue.parse(string: raw)
         else {
             return nil
         }

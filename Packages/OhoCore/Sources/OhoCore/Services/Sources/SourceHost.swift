@@ -140,7 +140,8 @@ public actor SourceHost {
             timeoutSeconds = HTTPRequestOptions.defaultTimeoutSeconds
         }
         let responseType = payload["responseType"]?.stringValue?.lowercased() ?? "text"
-        let maxResponseBytes = responseType == "bytes"
+        let maxResponseBytes =
+            responseType == "bytes"
             ? HTTPRequestOptions.maxBinaryResponseBytes
             : HTTPRequestOptions.defaultMaxResponseBytes
 
@@ -168,13 +169,14 @@ public actor SourceHost {
         switch responseType {
         case "bytes":
             let bodyBase64 = response.body.base64EncodedString()
-            return .json(.object([
-                "status": .int(Int64(response.statusCode)),
-                "url": .string(response.url.absoluteString),
-                "headers": .object(responseHeaders),
-                "bodyBase64": .string(bodyBase64),
-                "body": .array(response.body.map { .int(Int64($0)) }),
-            ]))
+            return .json(
+                .object([
+                    "status": .int(Int64(response.statusCode)),
+                    "url": .string(response.url.absoluteString),
+                    "headers": .object(responseHeaders),
+                    "bodyBase64": .string(bodyBase64),
+                    "body": .array(response.body.map { .int(Int64($0)) }),
+                ]))
         case "json":
             let parsedBody: JSONValue
             if response.body.isEmpty {
@@ -186,22 +188,24 @@ public actor SourceHost {
                     throw SourceException(code: "invalidData", message: "Response is not valid JSON")
                 }
             }
-            return .json(.object([
-                "status": .int(Int64(response.statusCode)),
-                "url": .string(response.url.absoluteString),
-                "headers": .object(responseHeaders),
-                "body": parsedBody,
-                "data": parsedBody,
-            ]))
+            return .json(
+                .object([
+                    "status": .int(Int64(response.statusCode)),
+                    "url": .string(response.url.absoluteString),
+                    "headers": .object(responseHeaders),
+                    "body": parsedBody,
+                    "data": parsedBody,
+                ]))
         default:
             let text = String(data: response.body, encoding: .utf8) ?? ""
-            return .json(.object([
-                "status": .int(Int64(response.statusCode)),
-                "url": .string(response.url.absoluteString),
-                "headers": .object(responseHeaders),
-                "body": .string(text),
-                "text": .string(text),
-            ]))
+            return .json(
+                .object([
+                    "status": .int(Int64(response.statusCode)),
+                    "url": .string(response.url.absoluteString),
+                    "headers": .object(responseHeaders),
+                    "body": .string(text),
+                    "text": .string(text),
+                ]))
         }
     }
 
@@ -280,14 +284,16 @@ public actor SourceHost {
         specs.reserveCapacity(rawQueries.count)
         for item in rawQueries {
             if let selector = item.stringValue {
-                specs.append(HTMLQuerySpec(
-                    selector: selector,
-                    includeHTML: defaultIncludeHTML,
-                    limit: defaultLimit
-                ))
+                specs.append(
+                    HTMLQuerySpec(
+                        selector: selector,
+                        includeHTML: defaultIncludeHTML,
+                        limit: defaultLimit
+                    ))
             } else if let obj = item.objectValue {
                 let selector = try SourceConstraints.sourceString(obj["selector"], label: "html.selector")
-                let includeHTML = obj["includeHtml"]?.boolValue
+                let includeHTML =
+                    obj["includeHtml"]?.boolValue
                     ?? obj["includeHTML"]?.boolValue
                     ?? defaultIncludeHTML
                 let limit = obj["limit"]?.intValue ?? defaultLimit
@@ -445,15 +451,16 @@ public actor SourceHost {
             if let expStr = obj["expiresAt"]?.stringValue {
                 expiresAt = SourceConstraints.parseISODate(expStr)
             }
-            parsed.append(StoredCookie(
-                name: name,
-                value: value,
-                domain: domain,
-                path: path,
-                isSecure: isSecure,
-                isHTTPOnly: isHTTPOnly,
-                expiresAt: expiresAt
-            ))
+            parsed.append(
+                StoredCookie(
+                    name: name,
+                    value: value,
+                    domain: domain,
+                    path: path,
+                    isSecure: isSecure,
+                    isHTTPOnly: isHTTPOnly,
+                    expiresAt: expiresAt
+                ))
         }
         do {
             try await cookieJar.setCookies(parsed, for: url)
@@ -626,10 +633,11 @@ public actor SourceHost {
         do {
             try ImageHostValidator.validateBytes(bytes)
             let dims = try await imageService.info(bytes: bytes)
-            return .json(.object([
-                "width": .int(Int64(dims.width)),
-                "height": .int(Int64(dims.height)),
-            ]))
+            return .json(
+                .object([
+                    "width": .int(Int64(dims.width)),
+                    "height": .int(Int64(dims.height)),
+                ]))
         } catch let error as ImageHostError {
             throw SourceException(code: "invalidData", message: "Image error: \(error)")
         }
@@ -641,7 +649,7 @@ public actor SourceHost {
         }
         let bytes = try extractRequiredBytes(payload["bytes"], rawBytes: nil, label: "image.bytes")
         guard let width = payload["width"]?.intValue,
-              let height = payload["height"]?.intValue
+            let height = payload["height"]?.intValue
         else {
             throw SourceException(code: "invalidData", message: "image.compose requires width and height")
         }
@@ -649,11 +657,11 @@ public actor SourceHost {
         let pieces = try rawPieces.map { item -> ImageComposePiece in
             let obj = try SourceConstraints.sourceObject(item, label: "image.piece")
             guard let sx = obj["sx"]?.intValue,
-                  let sy = obj["sy"]?.intValue,
-                  let w = obj["width"]?.intValue,
-                  let h = obj["height"]?.intValue,
-                  let dx = obj["dx"]?.intValue,
-                  let dy = obj["dy"]?.intValue
+                let sy = obj["sy"]?.intValue,
+                let w = obj["width"]?.intValue,
+                let h = obj["height"]?.intValue,
+                let dx = obj["dx"]?.intValue,
+                let dy = obj["dy"]?.intValue
             else {
                 throw SourceException(code: "invalidData", message: "Invalid image.compose piece")
             }

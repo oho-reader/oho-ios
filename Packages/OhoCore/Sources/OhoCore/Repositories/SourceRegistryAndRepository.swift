@@ -295,8 +295,8 @@ public actor SourceRegistry {
             }
         case "dropdown":
             guard let str = value.stringValue,
-                  let options = declaration["options"]?.arrayValue,
-                  options.contains(where: { $0.objectValue?["value"]?.stringValue == str })
+                let options = declaration["options"]?.arrayValue,
+                options.contains(where: { $0.objectValue?["value"]?.stringValue == str })
             else {
                 throw SourceException(code: "invalidData", message: "Invalid dropdown option value")
             }
@@ -309,8 +309,8 @@ public actor SourceRegistry {
             )
             let strings = list.compactMap(\.stringValue)
             guard strings.count == list.count,
-                  Set(strings).count == strings.count,
-                  strings.allSatisfy({ allowed.contains($0) })
+                Set(strings).count == strings.count,
+                strings.allSatisfy({ allowed.contains($0) })
             else {
                 throw SourceException(code: "invalidData", message: "Invalid multiselect option values")
             }
@@ -380,7 +380,7 @@ public actor SourceRepository {
         for record in records {
             let manifest: SourceManifest
             if let parsed = try? JSONValue.parse(string: record.manifestJson),
-               let obj = parsed.objectValue
+                let obj = parsed.objectValue
             {
                 manifest = SourceManifest(obj)
             } else {
@@ -394,7 +394,8 @@ public actor SourceRepository {
                 continue
             }
             let scriptURL = scriptsDirectory.appendingPathComponent(record.scriptName)
-            let error: String? = FileManager.default.fileExists(atPath: scriptURL.path)
+            let error: String? =
+                FileManager.default.fileExists(atPath: scriptURL.path)
                 ? nil
                 : "Script file missing"
             result.append(InstalledSource(manifest, enabled: record.enabled, error: error))
@@ -419,7 +420,7 @@ public actor SourceRepository {
         let manifest = SourceManifest(manifestObj)
         let scriptURL = try validatedScriptURL(name: record.scriptName)
         guard let scriptData = try? Data(contentsOf: scriptURL),
-              let script = String(data: scriptData, encoding: .utf8)
+            let script = String(data: scriptData, encoding: .utf8)
         else {
             throw SourceException(code: "notFound", message: "Script missing for \(sourceId)")
         }
@@ -491,13 +492,14 @@ public actor SourceRepository {
             await oldInstance.close()
         }
         if let oldScriptName = existing?.scriptName,
-           oldScriptName != scriptName,
-           let oldURL = try? validatedScriptURL(name: oldScriptName)
+            oldScriptName != scriptName,
+            let oldURL = try? validatedScriptURL(name: oldScriptName)
         {
             try? FileManager.default.removeItem(at: oldURL)
         }
 
-        await log?.info(tag: "Source", message: "Installed source \(manifest.id) v\(manifest.version)", sourceId: manifest.id)
+        await log?.info(
+            tag: "Source", message: "Installed source \(manifest.id) v\(manifest.version)", sourceId: manifest.id)
         return manifest
     }
 
@@ -521,7 +523,7 @@ public actor SourceRepository {
         let cookieFile = cookieFileURL(for: sourceId)
         try? FileManager.default.removeItem(at: cookieFile)
         if let scriptName = existing?.scriptName,
-           let scriptURL = try? validatedScriptURL(name: scriptName)
+            let scriptURL = try? validatedScriptURL(name: scriptName)
         {
             try? FileManager.default.removeItem(at: scriptURL)
         }
@@ -626,7 +628,7 @@ public actor SourceRepository {
         }
         for entry in entries {
             guard let scriptData = entry.script.data(using: .utf8),
-                  scriptData.count <= Self.maxScriptBytes
+                scriptData.count <= Self.maxScriptBytes
             else {
                 throw SourceException(code: "invalidManifest", message: "Invalid backup script for \(entry.id)")
             }
@@ -646,8 +648,8 @@ public actor SourceRepository {
             )
             try await registry.upsertSource(record)
             if let oldName = existing?.scriptName,
-               oldName != scriptName,
-               let oldURL = try? validatedScriptURL(name: oldName)
+                oldName != scriptName,
+                let oldURL = try? validatedScriptURL(name: oldName)
             {
                 try? FileManager.default.removeItem(at: oldURL)
             }

@@ -79,9 +79,10 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
 
                 // Validate and extract source descriptor via __ohoLoad().
                 guard let loadFn = ctx.objectForKeyedSubscript("__ohoLoad"),
-                      let resultValue = loadFn.call(withArguments: [])
+                    let resultValue = loadFn.call(withArguments: [])
                 else {
-                    let error = Self.consumeException(in: ctx)
+                    let error =
+                        Self.consumeException(in: ctx)
                         ?? SourceException(code: "invalidPlugin", message: "Missing __ohoLoad function")
                     continuation.resume(throwing: error)
                     return
@@ -124,7 +125,8 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
 
                 let jsArgs = Self.bridgeValueToJS(args, in: ctx)
                 guard let promise = invokeFn.call(withArguments: [method, jsArgs]) else {
-                    let error = Self.consumeException(in: ctx)
+                    let error =
+                        Self.consumeException(in: ctx)
                         ?? SourceException(code: "scriptError", message: "Failed to invoke \(method)")
                     continuation.resume(throwing: error)
                     return
@@ -162,10 +164,12 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
                 }
 
                 if promise.hasProperty("then") {
-                    promise.invokeMethod("then", withArguments: [
-                        JSValue(object: onFulfilled, in: ctx) as Any,
-                        JSValue(object: onRejected, in: ctx) as Any,
-                    ])
+                    promise.invokeMethod(
+                        "then",
+                        withArguments: [
+                            JSValue(object: onFulfilled, in: ctx) as Any,
+                            JSValue(object: onRejected, in: ctx) as Any,
+                        ])
                 } else {
                     onFulfilled(promise)
                 }
@@ -212,8 +216,8 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
 
                     queue.async { [weak self] in
                         guard let self,
-                              !self.stateLock.withLock({ self.closed }),
-                              let activeContext = self.context
+                            !self.stateLock.withLock({ self.closed }),
+                            let activeContext = self.context
                         else {
                             return
                         }
@@ -256,13 +260,16 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
     private static func consumeException(in ctx: JSContext) -> SourceException? {
         guard let exception = ctx.exception else { return nil }
         ctx.exception = nil
-        let code = exception.forProperty("code")?.isString == true
+        let code =
+            exception.forProperty("code")?.isString == true
             ? (exception.forProperty("code")?.toString() ?? "scriptError")
             : "scriptError"
-        let message = exception.forProperty("message")?.isString == true
+        let message =
+            exception.forProperty("message")?.isString == true
             ? (exception.forProperty("message")?.toString() ?? "Script error")
             : (exception.toString() ?? "Script error")
-        let stack = exception.forProperty("stack")?.isString == true
+        let stack =
+            exception.forProperty("stack")?.isString == true
             ? exception.forProperty("stack")?.toString()
             : nil
         return SourceException(code: code, message: message, stack: stack)
@@ -289,7 +296,7 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
 
     private static func dataToUint8Array(_ data: Data, in ctx: JSContext) -> JSValue {
         guard let ctor = ctx.objectForKeyedSubscript("Uint8Array"),
-              let array = ctor.construct(withArguments: [data.count])
+            let array = ctor.construct(withArguments: [data.count])
         else {
             return JSValue(object: [UInt8](data).map { Int($0) }, in: ctx)
         }
@@ -312,7 +319,7 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
         let type = JSValueGetTypedArrayType(ctxRef, value.jsValueRef, nil)
         guard type == kJSTypedArrayTypeUint8Array else { return nil }
         guard let objRef = JSValueToObject(ctxRef, value.jsValueRef, nil),
-              let ptr = JSObjectGetTypedArrayBytesPtr(ctxRef, objRef, nil)
+            let ptr = JSObjectGetTypedArrayBytesPtr(ctxRef, objRef, nil)
         else {
             return Data()
         }
@@ -362,7 +369,7 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
         if value.isNumber {
             let number = value.toDouble()
             if number.isFinite, floor(number) == number,
-               number >= Double(Int64.min), number <= Double(Int64.max)
+                number >= Double(Int64.min), number <= Double(Int64.max)
             {
                 return .int(Int64(number))
             }
@@ -381,7 +388,7 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
             return .array(result)
         }
         if value.isObject, let ctx = value.context,
-           let keysVal = ctx.objectForKeyedSubscript("Object")?.invokeMethod("keys", withArguments: [value])
+            let keysVal = ctx.objectForKeyedSubscript("Object")?.invokeMethod("keys", withArguments: [value])
         {
             let count = Int(keysVal.forProperty("length")?.toInt32() ?? 0)
             var result: [String: JSONValue] = [:]
