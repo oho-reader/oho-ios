@@ -224,8 +224,8 @@ public struct ComicDetailView: View {
                             .font(.caption.weight(.medium))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-                            .foregroundStyle(Color.accentColor)
+                            .background(Capsule().fill(TintShapeStyle.tint.opacity(0.15)))
+                            .foregroundStyle(.tint)
                     }
                 }
 
@@ -328,9 +328,9 @@ public struct ComicDetailView: View {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(active ? Color.accentColor.opacity(0.15) : Color(.secondarySystemGroupedBackground))
+                    .fill(active ? AnyShapeStyle(TintShapeStyle.tint.opacity(0.15)) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)))
             )
-            .foregroundStyle(active ? Color.accentColor : Color.primary)
+            .foregroundStyle(active ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.primary))
         }
         .buttonStyle(.plain)
     }
@@ -357,7 +357,7 @@ public struct ComicDetailView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(.tint))
                     .foregroundStyle(Color.white)
             }
             .buttonStyle(.plain)
@@ -504,9 +504,9 @@ public struct ComicDetailView: View {
                                 .padding(.vertical, 10)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8)
-                                        .fill(isCurrent ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill))
+                                        .fill(isCurrent ? AnyShapeStyle(TintShapeStyle.tint.opacity(0.18)) : AnyShapeStyle(Color(.tertiarySystemFill)))
                                 )
-                                .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                                .foregroundStyle(isCurrent ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.primary))
                         }
                         .buttonStyle(.plain)
                     }
@@ -968,7 +968,7 @@ public struct ComicCommentsView: View {
                             } label: {
                                 Text("\(comment.replyCount) 条回复")
                                     .font(.caption.weight(.medium))
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(.tint)
                             }
                             .buttonStyle(.plain)
                         }

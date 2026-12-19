@@ -1128,12 +1128,12 @@ public struct AboutView: View {
             Section {
                 VStack(spacing: 10) {
                     RoundedRectangle(cornerRadius: 18)
-                        .fill(Color.accentColor.opacity(0.15))
+                        .fill(TintShapeStyle.tint.opacity(0.15))
                         .frame(width: 72, height: 72)
                         .overlay {
                             Image(systemName: "book.pages.fill")
                                 .font(.largeTitle)
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(.tint)
                         }
                     Text("Oho")
                         .font(.title2.bold())

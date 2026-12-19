@@ -189,7 +189,7 @@ public struct LocalComicsView: View {
                 if isSelecting {
                     Image(systemName: selectedIds.contains(item.id) ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(selectedIds.contains(item.id) ? Color.accentColor : .secondary)
+                        .foregroundStyle(selectedIds.contains(item.id) ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
                 }
 
                 RoundedRectangle(cornerRadius: 8)
@@ -474,7 +474,7 @@ public struct LocalChaptersView: View {
                         HStack(spacing: 12) {
                             if isSelecting {
                                 Image(systemName: selectedIds.contains(row.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(selectedIds.contains(row.id) ? Color.accentColor : .secondary)
+                                    .foregroundStyle(selectedIds.contains(row.id) ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
                             }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.title)
@@ -623,8 +623,15 @@ private enum ComicImportMode: String, Identifiable, CaseIterable {
 
     var contentTypes: [UTType] {
         switch self {
-        case .singleArchive, .multipleArchive: return [.item]
+        case .singleArchive, .multipleArchive: return [.data]
         case .singleDirectory, .multipleDirectory: return [.folder]
+        }
+    }
+
+    var asCopy: Bool {
+        switch self {
+        case .singleArchive, .multipleArchive: return true
+        case .singleDirectory, .multipleDirectory: return false
         }
     }
 }
@@ -634,7 +641,8 @@ public struct ImportComicsSheet: View {
     @EnvironmentObject private var container: OhoAppContainer
     @Environment(\.dismiss) private var dismiss
 
-    @State private var activePickerMode: ComicImportMode?
+    @State private var selectedPickerMode: ComicImportMode = .singleArchive
+    @State private var showDocumentPicker: Bool = false
     @State private var isWorking: Bool = false
     @State private var candidates: [ImportCandidate] = []
     @State private var selectedCandidateIndices: Set<Int> = []
@@ -693,16 +701,17 @@ public struct ImportComicsSheet: View {
                 }
             }
         }
-        .sheet(item: $activePickerMode) { mode in
-            DocumentPickerSheet(
-                contentTypes: mode.contentTypes,
-                allowsMultipleSelection: false,
-                onPick: { urls in
-                    guard let url = urls.first else { return }
-                    Task { await handlePickedURL(url, mode: mode) }
-                }
-            )
-        }
+        .documentPicker(
+            isPresented: $showDocumentPicker,
+            contentTypes: selectedPickerMode.contentTypes,
+            asCopy: selectedPickerMode.asCopy,
+            allowsMultipleSelection: false,
+            onPick: { urls in
+                guard let url = urls.first else { return }
+                let mode = selectedPickerMode
+                Task { await handlePickedURL(url, mode: mode) }
+            }
+        )
     }
 
     @ViewBuilder
@@ -752,7 +761,7 @@ public struct ImportComicsSheet: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(candidate.title)
@@ -792,12 +801,13 @@ public struct ImportComicsSheet: View {
 
     private func modeRow(_ mode: ComicImportMode) -> some View {
         Button {
-            activePickerMode = mode
+            selectedPickerMode = mode
+            showDocumentPicker = true
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: mode.systemImage)
                     .font(.title3)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.tint)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(mode.title)

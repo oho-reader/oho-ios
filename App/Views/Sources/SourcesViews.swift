@@ -24,7 +24,7 @@ public struct SourcesView: View {
     @State private var pendingDeleteSource: InstalledSource?
     @State private var showDeleteConfirm: Bool = false
 
-    private static let scriptTypes: [UTType] = [.item]
+    private static let scriptTypes: [UTType] = [.data]
 
     public init() {}
 
@@ -85,16 +85,16 @@ public struct SourcesView: View {
             await initializeIfNeeded()
             await reload()
         }
-        .sheet(isPresented: $showFileImporter) {
-            DocumentPickerSheet(
-                contentTypes: Self.scriptTypes,
-                allowsMultipleSelection: false,
-                onPick: { urls in
-                    guard let url = urls.first else { return }
-                    Task { await handleScriptImport(.success(url)) }
-                }
-            )
-        }
+        .documentPicker(
+            isPresented: $showFileImporter,
+            contentTypes: Self.scriptTypes,
+            asCopy: true,
+            allowsMultipleSelection: false,
+            onPick: { urls in
+                guard let url = urls.first else { return }
+                Task { await handleScriptImport(.success(url)) }
+            }
+        )
         .alert("替换已有漫画源？", isPresented: $showReplaceConfirm) {
             Button("替换", role: .destructive) {
                 if let data = pendingInstallData {

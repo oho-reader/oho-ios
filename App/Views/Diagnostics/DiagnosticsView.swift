@@ -338,7 +338,7 @@ private struct LogFilterSheet: View {
                             Spacer()
                             if selectedLevels.contains(level) {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(.tint)
                             }
                         }
                     }
@@ -362,7 +362,7 @@ private struct LogFilterSheet: View {
                                 Spacer()
                                 if selectedTags.contains(tag) {
                                     Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(.tint)
                                 }
                             }
                         }
@@ -386,7 +386,7 @@ private struct LogFilterSheet: View {
                                 Spacer()
                                 if selectedSources.contains(source) {
                                     Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(.tint)
                                 }
                             }
                         }

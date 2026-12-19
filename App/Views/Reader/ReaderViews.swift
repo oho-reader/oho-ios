@@ -829,7 +829,7 @@ public struct ReaderChaptersView: View {
                             HStack {
                                 Text(chapter.title)
                                     .font(.body.weight(isCurrent ? .semibold : .regular))
-                                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                                    .foregroundStyle(isCurrent ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.primary))
                                 Spacer()
                                 if isDownloaded {
                                     Image(systemName: "arrow.down.circle.fill")
@@ -839,7 +839,7 @@ public struct ReaderChaptersView: View {
                                 if isCurrent {
                                     Image(systemName: "book.fill")
                                         .font(.caption)
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(.tint)
                                 }
                             }
                         }

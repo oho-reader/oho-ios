@@ -34,7 +34,7 @@ public struct BackupView: View {
     @State private var shareURL: URL?
     @State private var showShareSheet: Bool = false
 
-    private static let backupUTTypes: [UTType] = [.item]
+    private static let backupUTTypes: [UTType] = [.data]
 
     public init(favoritesOnly: Bool = false) {
         self.favoritesOnly = favoritesOnly
@@ -198,16 +198,16 @@ public struct BackupView: View {
                 BackupShareSheet(url: shareURL)
             }
         }
-        .sheet(isPresented: $showFileImporter) {
-            DocumentPickerSheet(
-                contentTypes: Self.backupUTTypes,
-                allowsMultipleSelection: false,
-                onPick: { urls in
-                    guard let url = urls.first else { return }
-                    Task { await handleImportFile(.success(url)) }
-                }
-            )
-        }
+        .documentPicker(
+            isPresented: $showFileImporter,
+            contentTypes: Self.backupUTTypes,
+            asCopy: true,
+            allowsMultipleSelection: false,
+            onPick: { urls in
+                guard let url = urls.first else { return }
+                Task { await handleImportFile(.success(url)) }
+            }
+        )
         .alert("确认覆盖恢复？", isPresented: $showOverwriteConfirm) {
             Button("覆盖恢复", role: .destructive) {
                 if let data = pendingImportData {

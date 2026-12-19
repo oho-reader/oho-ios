@@ -166,6 +166,7 @@ struct AppBootstrapView: View {
     @ObservedObject var bootstrap: AppBootstrapController
 
     var body: some View {
+        let accent = OhoTheme.accentColor(for: bootstrap.themeState.palette)
         Group {
             if let container = bootstrap.container, container.isReady {
                 AppLockGateView(bootstrap: bootstrap) {
@@ -179,7 +180,8 @@ struct AppBootstrapView: View {
             }
         }
         .preferredColorScheme(OhoTheme.colorScheme(for: bootstrap.themeState.mode))
-        .tint(OhoTheme.accentColor(for: bootstrap.themeState.palette))
+        .tint(accent)
+        .environment(\.ohoAccentColor, accent)
         .task {
             await bootstrap.start()
         }
@@ -280,7 +282,7 @@ struct AppLockGateView<Content: View>: View {
             VStack(spacing: 20) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 52))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.tint)
 
                 Text("Oho 已锁定")
                     .font(.title2.weight(.semibold))

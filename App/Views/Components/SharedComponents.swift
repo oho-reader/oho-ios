@@ -78,6 +78,17 @@ enum OhoTheme {
     }
 }
 
+private struct OhoAccentColorKey: EnvironmentKey {
+    static let defaultValue: Color = Color(uiColor: .systemBlue)
+}
+
+extension EnvironmentValues {
+    var ohoAccentColor: Color {
+        get { self[OhoAccentColorKey.self] }
+        set { self[OhoAccentColorKey.self] = newValue }
+    }
+}
+
 // MARK: - Icon Edit Button
 
 /// Icon-only edit/reorder mode toggle (`arrow.up.arrow.down` / `checkmark`) for consistent toolbar styling.
@@ -111,62 +122,143 @@ struct ActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-// MARK: - Document Picker Sheet
+// MARK: - Document Picker Presenter
 
-/// Native `UIDocumentPickerViewController` wrapper supporting files and folders reliably on iOS.
-public struct DocumentPickerSheet: UIViewControllerRepresentable {
+/// Presents a native `UIDocumentPickerViewController` modally via UIKit (`present(_:animated:)`),
+/// avoiding SwiftUI `.sheet` child-controller issues on iOS 17/18+.
+public struct DocumentPickerPresenter: UIViewControllerRepresentable {
+    @Binding public var isPresented: Bool
     public let contentTypes: [UTType]
+    public var asCopy: Bool
     public var allowsMultipleSelection: Bool
     public let onPick: ([URL]) -> Void
     public let onCancel: () -> Void
 
     public init(
+        isPresented: Binding<Bool>,
         contentTypes: [UTType],
+        asCopy: Bool = true,
         allowsMultipleSelection: Bool = false,
         onPick: @escaping ([URL]) -> Void,
         onCancel: @escaping () -> Void = {}
     ) {
+        self._isPresented = isPresented
         self.contentTypes = contentTypes
+        self.asCopy = asCopy
         self.allowsMultipleSelection = allowsMultipleSelection
         self.onPick = onPick
         self.onCancel = onCancel
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(onPick: onPick, onCancel: onCancel)
+        Coordinator(parent: self)
     }
 
-    public func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let controller = UIDocumentPickerViewController(
-            forOpeningContentTypes: contentTypes,
-            asCopy: false
-        )
-        controller.allowsMultipleSelection = allowsMultipleSelection
-        controller.delegate = context.coordinator
+    public func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = .clear
+        controller.view.isUserInteractionEnabled = false
         return controller
     }
 
-    public func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+    public func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
+        context.coordinator.parent = self
 
-    public final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let onPick: ([URL]) -> Void
-        private let onCancel: () -> Void
+        if isPresented {
+            guard !context.coordinator.isPresenting else { return }
+            guard uiViewController.view.window != nil else { return }
 
-        init(onPick: @escaping ([URL]) -> Void, onCancel: @escaping () -> Void) {
-            self.onPick = onPick
-            self.onCancel = onCancel
+            var host: UIViewController = uiViewController
+            while let presented = host.presentedViewController, !presented.isBeingDismissed {
+                host = presented
+            }
+            guard !(host is UIDocumentPickerViewController) else { return }
+
+            let includesDirectory = contentTypes.contains { $0.conforms(to: .directory) }
+            let effectiveAsCopy = includesDirectory ? false : asCopy
+            let picker = UIDocumentPickerViewController(
+                forOpeningContentTypes: contentTypes,
+                asCopy: effectiveAsCopy
+            )
+            picker.allowsMultipleSelection = allowsMultipleSelection
+            picker.shouldShowFileExtensions = true
+            picker.delegate = context.coordinator
+            picker.presentationController?.delegate = context.coordinator
+
+            context.coordinator.isPresenting = true
+            context.coordinator.presentedPicker = picker
+            host.present(picker, animated: true)
+        } else if context.coordinator.isPresenting,
+            let picker = context.coordinator.presentedPicker,
+            !picker.isBeingDismissed
+        {
+            context.coordinator.isPresenting = false
+            context.coordinator.presentedPicker = nil
+            picker.dismiss(animated: true)
+        }
+    }
+
+    @MainActor
+    public final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+        var parent: DocumentPickerPresenter
+        var isPresenting = false
+        weak var presentedPicker: UIDocumentPickerViewController?
+
+        init(parent: DocumentPickerPresenter) {
+            self.parent = parent
         }
 
         public func documentPicker(
             _ controller: UIDocumentPickerViewController,
             didPickDocumentsAt urls: [URL]
         ) {
+            isPresenting = false
+            presentedPicker = nil
+            let onPick = parent.onPick
+            parent.isPresented = false
             onPick(urls)
         }
 
         public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            finishCancel()
+        }
+
+        public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            finishCancel()
+        }
+
+        private func finishCancel() {
+            guard isPresenting else { return }
+            isPresenting = false
+            presentedPicker = nil
+            let onCancel = parent.onCancel
+            parent.isPresented = false
             onCancel()
         }
+    }
+}
+
+public extension View {
+    /// Modally presents a native `UIDocumentPickerViewController` anchored to this view.
+    func documentPicker(
+        isPresented: Binding<Bool>,
+        contentTypes: [UTType],
+        asCopy: Bool = true,
+        allowsMultipleSelection: Bool = false,
+        onPick: @escaping ([URL]) -> Void,
+        onCancel: @escaping () -> Void = {}
+    ) -> some View {
+        background(
+            DocumentPickerPresenter(
+                isPresented: isPresented,
+                contentTypes: contentTypes,
+                asCopy: asCopy,
+                allowsMultipleSelection: allowsMultipleSelection,
+                onPick: onPick,
+                onCancel: onCancel
+            )
+            .frame(width: 0, height: 0)
+        )
     }
 }
 
@@ -247,7 +339,7 @@ struct ComicRowView: View {
             if isSelecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
                     .padding(.top, 4)
             }
 
@@ -313,7 +405,7 @@ struct ComicRowView: View {
                             .font(.caption2)
                             .foregroundStyle(.white)
                             .padding(5)
-                            .background(Color.accentColor.opacity(0.9), in: Circle())
+                            .background(TintShapeStyle.tint.opacity(0.9), in: Circle())
                         Spacer()
                     }
                     Spacer()
@@ -663,7 +755,7 @@ struct SourceFilterSheet: View {
                             Spacer()
                             if selected.contains(option.value) {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(.tint)
                             }
                         }
                     }

@@ -50,12 +50,16 @@ struct HomeView: View {
         .task {
             await load()
         }
-        .sheet(isPresented: $showImportSheet) {
-            ImportComicsSheet()
-                .environmentObject(container)
-                .onDisappear {
-                    Task { await load() }
-                }
+        .sheet(
+            isPresented: $showImportSheet,
+            onDismiss: {
+                Task { await load() }
+            }
+        ) {
+            NavigationStack {
+                ImportComicsSheet()
+            }
+            .environmentObject(container)
         }
     }
 
@@ -87,7 +91,7 @@ struct HomeView: View {
                 HStack(spacing: 10) {
                     Image(systemName: iconName(for: entry.card))
                         .font(.headline)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(.tint)
                         .frame(width: 26)
 
                     Text(entry.card.label)
@@ -109,7 +113,7 @@ struct HomeView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
-                                .background(Color.accentColor, in: Capsule())
+                                .background(.tint, in: Capsule())
                         }
                     }
 

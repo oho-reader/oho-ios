@@ -6,6 +6,7 @@ import SwiftUI
 /// Displays the download queue at either comic-group level (`comic == nil`) or chapter level (`comic != nil`).
 public struct DownloadsView: View {
     @EnvironmentObject private var container: OhoAppContainer
+    @Environment(\.ohoAccentColor) private var themeAccent
 
     public let comic: ComicSummary?
 
@@ -229,7 +230,7 @@ public struct DownloadsView: View {
         let (title, color): (String, Color) = {
             switch state {
             case .queued: return ("等待中", .secondary)
-            case .downloading: return ("下载中", .accentColor)
+            case .downloading: return ("下载中", themeAccent)
             case .paused: return ("已暂停", .orange)
             case .failed: return ("失败", .red)
             case .completed: return ("已完成", .green)
@@ -443,7 +444,7 @@ public struct ChapterDownloadView: View {
                         HStack(spacing: 12) {
                             Image(systemName: checkboxIcon(id: chapter.id, disabled: isDisabled))
                                 .font(.title3)
-                                .foregroundStyle(isDisabled ? Color.secondary : Color.accentColor)
+                                .foregroundStyle(isDisabled ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(TintShapeStyle.tint))
 
                             Text(chapter.title)
                                 .font(.body)

@@ -726,7 +726,7 @@ struct ImageFavoritesView: View {
                 if isSelecting {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(isSelected ? Color.accentColor : .white)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.white))
                         .shadow(radius: 2)
                         .padding(6)
                 }

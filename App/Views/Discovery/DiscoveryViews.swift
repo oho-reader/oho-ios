@@ -117,7 +117,7 @@ public struct ExploreView: View {
                                 .padding(.vertical, 8)
                                 .background(
                                     Capsule()
-                                        .fill(isSelected ? Color.accentColor : Color(.secondarySystemFill))
+                                        .fill(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color(.secondarySystemFill)))
                                 )
                                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                         }
@@ -489,7 +489,7 @@ public struct CategoryView: View {
                             .padding(.vertical, 8)
                             .background(
                                 Capsule()
-                                    .fill(isSelected ? Color.accentColor : Color(.secondarySystemFill))
+                                    .fill(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color(.secondarySystemFill)))
                             )
                             .foregroundStyle(isSelected ? Color.white : Color.primary)
                     }
@@ -1018,7 +1018,7 @@ public struct SearchView: View {
                             .padding(.vertical, 6)
                             .background(
                                 Capsule()
-                                    .fill(isSelected ? Color.accentColor : Color(.secondarySystemFill))
+                                    .fill(isSelected ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color(.secondarySystemFill)))
                             )
                             .foregroundStyle(isSelected ? Color.white : Color.primary)
                     }
@@ -1369,7 +1369,7 @@ public struct SearchConditionsSheet: View {
                                             Spacer()
                                             if isOn {
                                                 Image(systemName: "checkmark")
-                                                    .foregroundStyle(Color.accentColor)
+                                                    .foregroundStyle(.tint)
                                             }
                                         }
                                     }
@@ -1387,7 +1387,7 @@ public struct SearchConditionsSheet: View {
                                             Spacer()
                                             if isOn {
                                                 Image(systemName: "checkmark")
-                                                    .foregroundStyle(Color.accentColor)
+                                                    .foregroundStyle(.tint)
                                             }
                                         }
                                     }

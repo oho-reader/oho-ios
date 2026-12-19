@@ -618,7 +618,7 @@ struct FavoritesView: View {
                                 Spacer()
                                 if viewSettings.sort == sort {
                                     Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(.tint)
                                 }
                             }
                         }
@@ -1042,7 +1042,7 @@ struct FavoriteSelectionView: View {
                         Spacer()
                         if selectedLocalIds.contains(list.id) {
                             Image(systemName: "checkmark")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(.tint)
                         }
                     }
                 }
@@ -1074,7 +1074,7 @@ struct FavoriteSelectionView: View {
                         Spacer()
                         if selectedNetworkIds.contains(folder.id) {
                             Image(systemName: "checkmark")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(.tint)
                         }
                     }
                 }
