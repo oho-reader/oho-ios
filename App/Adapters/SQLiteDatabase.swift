@@ -388,7 +388,7 @@ public actor SQLiteDatabase {
 
         var lastVisitedListId: Int?
         do {
-            let stmt = try prepare("SELECT last_visited_list_id FROM favorite_settings WHERE id = 1;")
+            let stmt = try prepare("SELECT last_visited_list_id FROM favorite_settings WHERE id IN (0, 1) ORDER BY id ASC LIMIT 1;")
             defer { sqlite3_finalize(stmt) }
             if sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL {
                 lastVisitedListId = Int(sqlite3_column_int64(stmt, 0))
@@ -475,11 +475,21 @@ public actor SQLiteDatabase {
             try stepDone(delList)
 
             let clearLast = try prepare(
-                "UPDATE favorite_settings SET last_visited_list_id = NULL WHERE id = 1 AND last_visited_list_id = ?;"
+                "UPDATE favorite_settings SET last_visited_list_id = NULL WHERE id IN (0, 1) AND last_visited_list_id = ?;"
             )
             defer { sqlite3_finalize(clearLast) }
             bindInt(clearLast, index: 1, value: Int64(id))
             try stepDone(clearLast)
+
+            try exec(
+                """
+                DELETE FROM favorite_comics
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM favorite_memberships fm
+                    WHERE fm.source = favorite_comics.source AND fm.comic_id = favorite_comics.comic_id
+                );
+                """
+            )
         }
         notifyFavorites()
     }
@@ -499,23 +509,52 @@ public actor SQLiteDatabase {
     }
 
     fileprivate func rememberFavoriteList(id: Int?) throws {
-        let stmt = try prepare(
-            """
-            INSERT INTO favorite_settings (id, last_visited_list_id)
-            VALUES (1, ?)
-            ON CONFLICT(id) DO UPDATE SET last_visited_list_id = excluded.last_visited_list_id;
-            """
-        )
-        defer { sqlite3_finalize(stmt) }
-        bindInt(stmt, index: 1, value: id.map(Int64.init))
-        try stepDone(stmt)
+        try inTransaction {
+            try exec("DELETE FROM favorite_settings WHERE id = 1;")
+            let stmt = try prepare(
+                """
+                INSERT INTO favorite_settings (id, last_visited_list_id)
+                VALUES (0, ?)
+                ON CONFLICT(id) DO UPDATE SET last_visited_list_id = excluded.last_visited_list_id;
+                """
+            )
+            defer { sqlite3_finalize(stmt) }
+            bindInt(stmt, index: 1, value: id.map(Int64.init))
+            try stepDone(stmt)
+        }
         notifyFavorites()
     }
 
+    private func nextMembershipSortOrder(listId: Int) throws -> Int64 {
+        let stmt = try prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM favorite_memberships WHERE list_id = ?;")
+        defer { sqlite3_finalize(stmt) }
+        bindInt(stmt, index: 1, value: Int64(listId))
+        if sqlite3_step(stmt) == SQLITE_ROW {
+            return sqlite3_column_int64(stmt, 0)
+        }
+        return 0
+    }
+
+    private func cleanupOrphanFavoriteComics() throws {
+        try exec(
+            """
+            DELETE FROM favorite_comics
+            WHERE NOT EXISTS (
+                SELECT 1 FROM favorite_memberships fm
+                WHERE fm.source = favorite_comics.source AND fm.comic_id = favorite_comics.comic_id
+            );
+            """
+        )
+    }
+
     fileprivate func addFavoriteComic(_ item: FavoriteItem, to listIds: Set<Int>) throws {
+        guard !listIds.isEmpty else { return }
         let now = nextTimestampMicros()
         let meta = try item.summary.map { try JSONValue.object($0.toJSON()).encodeString() }
         try inTransaction {
+            if let summary = item.summary {
+                try saveSnapshot(summary)
+            }
             let upsert = try prepare(
                 """
                 INSERT INTO favorite_comics (source, comic_id, title, metadata, added_at)
@@ -536,16 +575,18 @@ public actor SQLiteDatabase {
             let member = try prepare(
                 """
                 INSERT OR IGNORE INTO favorite_memberships (sort_order, list_id, source, comic_id, added_at)
-                VALUES (0, ?, ?, ?, ?);
+                VALUES (?, ?, ?, ?, ?);
                 """
             )
             defer { sqlite3_finalize(member) }
             for listId in listIds {
+                let order = try nextMembershipSortOrder(listId: listId)
                 sqlite3_reset(member)
-                bindInt(member, index: 1, value: Int64(listId))
-                bindText(member, index: 2, value: item.identity.source)
-                bindText(member, index: 3, value: item.identity.id)
-                bindInt(member, index: 4, value: now)
+                bindInt(member, index: 1, value: order)
+                bindInt(member, index: 2, value: Int64(listId))
+                bindText(member, index: 3, value: item.identity.source)
+                bindText(member, index: 4, value: item.identity.id)
+                bindInt(member, index: 5, value: now)
                 try stepDone(member)
             }
         }
@@ -560,6 +601,14 @@ public actor SQLiteDatabase {
             bindText(del, index: 2, value: item.identity.id)
             try stepDone(del)
 
+            if listIds.isEmpty {
+                try cleanupOrphanFavoriteComics()
+                return
+            }
+
+            if let summary = item.summary {
+                try saveSnapshot(summary)
+            }
             let now = nextTimestampMicros()
             let meta = try item.summary.map { try JSONValue.object($0.toJSON()).encodeString() }
             let upsert = try prepare(
@@ -582,16 +631,18 @@ public actor SQLiteDatabase {
             let member = try prepare(
                 """
                 INSERT OR IGNORE INTO favorite_memberships (sort_order, list_id, source, comic_id, added_at)
-                VALUES (0, ?, ?, ?, ?);
+                VALUES (?, ?, ?, ?, ?);
                 """
             )
             defer { sqlite3_finalize(member) }
             for listId in listIds {
+                let order = try nextMembershipSortOrder(listId: listId)
                 sqlite3_reset(member)
-                bindInt(member, index: 1, value: Int64(listId))
-                bindText(member, index: 2, value: item.identity.source)
-                bindText(member, index: 3, value: item.identity.id)
-                bindInt(member, index: 4, value: now)
+                bindInt(member, index: 1, value: order)
+                bindInt(member, index: 2, value: Int64(listId))
+                bindText(member, index: 3, value: item.identity.source)
+                bindText(member, index: 4, value: item.identity.id)
+                bindInt(member, index: 5, value: now)
                 try stepDone(member)
             }
         }
@@ -609,6 +660,7 @@ public actor SQLiteDatabase {
                 bindText(del, index: 2, value: identity.source)
                 bindText(del, index: 3, value: identity.id)
                 try stepDone(del)
+                try cleanupOrphanFavoriteComics()
             } else {
                 let delMembers = try prepare(
                     "DELETE FROM favorite_memberships WHERE source = ? AND comic_id = ?;"
@@ -1089,7 +1141,11 @@ public actor SQLiteDatabase {
             let payload = columnText(stmt, index: 4)
         else { return nil }
         let pageCount = Int(sqlite3_column_int64(stmt, 2))
-        let importedAt = Date(timeIntervalSince1970: Double(sqlite3_column_int64(stmt, 3)) / 1_000_000.0)
+        let rawImportedAt = sqlite3_column_int64(stmt, 3)
+        // Flutter stores Drift DateTimeColumn as Unix seconds; gracefully read legacy iOS microsecond rows.
+        let importedSeconds: Double =
+            rawImportedAt > 10_000_000_000 ? Double(rawImportedAt) / 1_000_000.0 : Double(rawImportedAt)
+        let importedAt = Date(timeIntervalSince1970: importedSeconds)
         var chapters: [ImportedChapterInfo] = []
         var metadata = ComicMetadata()
         if let parsed = try? JSONValue.parse(string: payload) {
@@ -1164,18 +1220,26 @@ public actor SQLiteDatabase {
         bindText(stmt, index: 1, value: comic.id)
         bindText(stmt, index: 2, value: comic.title)
         bindInt(stmt, index: 3, value: Int64(comic.pageCount))
-        bindInt(stmt, index: 4, value: Int64(comic.importedAt.timeIntervalSince1970 * 1_000_000.0))
+        bindInt(stmt, index: 4, value: Int64(comic.importedAt.timeIntervalSince1970))
         bindText(stmt, index: 5, value: try payload.encodeString())
         try stepDone(stmt)
         notifyImportedComics()
     }
 
     fileprivate func deleteImportedComic(id: String) throws {
-        let stmt = try prepare("DELETE FROM local_comics WHERE id = ?;")
-        defer { sqlite3_finalize(stmt) }
-        bindText(stmt, index: 1, value: id)
-        try stepDone(stmt)
+        try inTransaction {
+            let stmt = try prepare("DELETE FROM local_comics WHERE id = ?;")
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, index: 1, value: id)
+            try stepDone(stmt)
+
+            let delHistory = try prepare("DELETE FROM reading_history WHERE source = 'local' AND comic_id = ?;")
+            defer { sqlite3_finalize(delHistory) }
+            bindText(delHistory, index: 1, value: id)
+            try stepDone(delHistory)
+        }
         notifyImportedComics()
+        notifyHistory()
     }
 
     // MARK: - Downloads
@@ -1513,9 +1577,22 @@ public actor SQLiteDatabase {
     }
 
     fileprivate func restoreAll(_ payload: DatabaseBackupPayload, mode: BackupRestoreMode) throws {
+        let backupTables = [
+            "comic_snapshots",
+            "source_displays",
+            "following_comics",
+            "image_favorites",
+            "favorite_memberships",
+            "favorite_comics",
+            "favorite_lists",
+            "favorite_views",
+            "favorite_settings",
+            "reading_history",
+            "read_later",
+        ]
         try inTransaction {
             if mode == .overwrite {
-                for table in OhoSQLiteSchema.tableNames {
+                for table in backupTables {
                     try exec("DELETE FROM \(table);")
                 }
             }
@@ -1531,20 +1608,42 @@ public actor SQLiteDatabase {
             for item in payload.imageFavorites {
                 try addImageFavorite(item)
             }
-            for (idx, list) in payload.favoriteLists.enumerated() {
-                let stmt = try prepare(
-                    """
-                    INSERT INTO favorite_lists (id, name, sort_order)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_order = excluded.sort_order;
-                    """
-                )
-                defer { sqlite3_finalize(stmt) }
-                bindInt(stmt, index: 1, value: Int64(list.id))
-                bindText(stmt, index: 2, value: list.name)
-                bindInt(stmt, index: 3, value: Int64(idx))
-                try stepDone(stmt)
+
+            // Map backup favorite list IDs to local list IDs (name-based merge in `.merge` mode).
+            var listIdMap: [Int: Int] = [:]
+            if mode == .merge {
+                let existingSnap = try loadFavoritesSnapshot()
+                var existingByName: [String: Int] = [:]
+                for existing in existingSnap.lists {
+                    existingByName[existing.name] = existing.id
+                }
+                for list in payload.favoriteLists {
+                    if let existingId = existingByName[list.name] {
+                        listIdMap[list.id] = existingId
+                    } else {
+                        let newId = try createFavoriteList(name: list.name)
+                        listIdMap[list.id] = newId
+                        existingByName[list.name] = newId
+                    }
+                }
+            } else {
+                for (idx, list) in payload.favoriteLists.enumerated() {
+                    let stmt = try prepare(
+                        """
+                        INSERT INTO favorite_lists (id, name, sort_order)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_order = excluded.sort_order;
+                        """
+                    )
+                    defer { sqlite3_finalize(stmt) }
+                    bindInt(stmt, index: 1, value: Int64(list.id))
+                    bindText(stmt, index: 2, value: list.name)
+                    bindInt(stmt, index: 3, value: Int64(idx))
+                    try stepDone(stmt)
+                    listIdMap[list.id] = list.id
+                }
             }
+
             for comic in payload.favoriteComics {
                 let stmt = try prepare(
                     """
@@ -1552,7 +1651,7 @@ public actor SQLiteDatabase {
                     VALUES (?, ?, ?, NULL, ?)
                     ON CONFLICT(source, comic_id) DO UPDATE SET
                         title = excluded.title,
-                        added_at = excluded.added_at;
+                        added_at = MIN(favorite_comics.added_at, excluded.added_at);
                     """
                 )
                 defer { sqlite3_finalize(stmt) }
@@ -1563,6 +1662,7 @@ public actor SQLiteDatabase {
                 try stepDone(stmt)
             }
             for (idx, m) in payload.favoriteMemberships.enumerated() {
+                let targetListId = listIdMap[m.listId] ?? m.listId
                 let stmt = try prepare(
                     """
                     INSERT INTO favorite_memberships (sort_order, list_id, source, comic_id, added_at)
@@ -1574,7 +1674,7 @@ public actor SQLiteDatabase {
                 )
                 defer { sqlite3_finalize(stmt) }
                 bindInt(stmt, index: 1, value: Int64(idx))
-                bindInt(stmt, index: 2, value: Int64(m.listId))
+                bindInt(stmt, index: 2, value: Int64(targetListId))
                 bindText(stmt, index: 3, value: m.source)
                 bindText(stmt, index: 4, value: m.comicId)
                 bindInt(stmt, index: 5, value: m.addedAt)
@@ -1584,9 +1684,14 @@ public actor SQLiteDatabase {
                 try saveFavoriteView(key: key, settings: settings)
             }
             if let lastId = payload.lastVisitedListId {
-                try rememberFavoriteList(id: lastId)
+                try rememberFavoriteList(id: listIdMap[lastId] ?? lastId)
             }
             for entry in payload.history {
+                if mode == .merge, let existing = try findHistory(identity: entry.identity),
+                    existing.lastReadAt > entry.lastReadAt
+                {
+                    continue
+                }
                 try saveHistory(entry)
             }
             for entry in payload.readLater {
