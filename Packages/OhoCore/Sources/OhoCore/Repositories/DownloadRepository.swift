@@ -394,14 +394,21 @@ public actor DownloadRepository {
         let instance = try await sourceRepository.load(sourceId: comic.sourceId)
         let unit: ReadingUnit
         let supportsGallery = await instance.supports(.getGallery)
-        if chapter.id == galleryChapterId && supportsGallery {
+        let isGallery = chapter.id == galleryChapterId && supportsGallery
+        if isGallery {
             unit = try await instance.getGallery(comicId: comic.id)
         } else {
             unit = try await instance.getChapter(comicId: comic.id, chapterId: chapter.id)
         }
         let pages = unit.pages
+        let resolvedChapterId: String? = isGallery ? nil : chapter.id
         return DownloadLoadedChapter(pages: pages) { index in
-            try await instance.fetchImagePage(page: pages[index])
+            try await instance.fetchImagePage(
+                comicId: comic.id,
+                chapterId: resolvedChapterId,
+                pageIndex: index,
+                page: pages[index]
+            )
         }
     }
 

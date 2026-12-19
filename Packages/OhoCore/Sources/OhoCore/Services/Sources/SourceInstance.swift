@@ -311,7 +311,7 @@ public actor SourceInstance {
 
     // 1. getComic (required)
     public func getComic(id: String) async throws -> ComicDetails {
-        let raw = try await invokeJSON(.getComic, args: .object(["id": .string(id)]))
+        let raw = try await invokeJSON(.getComic, args: .object(["comicId": .string(id)]))
         let obj = try SourceConstraints.sourceObject(raw, label: "comic")
         let fallbackSummary = ComicSummary(
             sourceId: manifest.id,
@@ -324,7 +324,7 @@ public actor SourceInstance {
 
     // 2. getRecommendations
     public func getRecommendations(comicId: String) async throws -> [ComicSummary] {
-        let raw = try await invokeJSON(.getRecommendations, args: .object(["id": .string(comicId)]))
+        let raw = try await invokeJSON(.getRecommendations, args: .object(["comicId": .string(comicId)]))
         let items: [JSONValue]
         if let arr = raw.arrayValue {
             items = arr
@@ -374,27 +374,43 @@ public actor SourceInstance {
     }
 
     // 6. resolveImage (required)
-    public func resolveImage(page: JSONValue) async throws -> ImageRequestSpec {
-        let raw = try await invokeJSON(.resolveImage, args: page)
+    public func resolveImage(
+        comicId: String? = nil,
+        chapterId: String? = nil,
+        pageIndex: Int = 0,
+        page: JSONValue
+    ) async throws -> ImageRequestSpec {
+        var args: [String: JSONValue] = [
+            "pageIndex": .int(Int64(pageIndex)),
+            "page": page,
+        ]
+        if let comicId { args["comicId"] = .string(comicId) }
+        if let chapterId { args["chapterId"] = .string(chapterId) }
+        let raw = try await invokeJSON(.resolveImage, args: .object(args))
         let obj = try SourceConstraints.sourceObject(raw, label: "resolveImage")
         return try ImageRequestSpec.fromJSON(obj)
     }
 
     // 7. onImageError
     public func onImageError(
+        comicId: String? = nil,
+        chapterId: String? = nil,
+        pageIndex: Int = 0,
         page: JSONValue,
         request: ImageRequestSpec,
         error: SourceException,
         attempt: Int
     ) async throws -> ImageRequestSpec? {
-        let raw = try await invokeJSON(
-            .onImageError,
-            args: .object([
-                "page": page,
-                "request": .object(request.toJSON()),
-                "error": .object(error.toJSON()),
-                "attempt": .int(Int64(attempt)),
-            ]))
+        var args: [String: JSONValue] = [
+            "pageIndex": .int(Int64(pageIndex)),
+            "page": page,
+            "request": .object(request.toJSON()),
+            "error": .object(error.toJSON()),
+            "attempt": .int(Int64(attempt)),
+        ]
+        if let comicId { args["comicId"] = .string(comicId) }
+        if let chapterId { args["chapterId"] = .string(chapterId) }
+        let raw = try await invokeJSON(.onImageError, args: .object(args))
         if raw.isNull { return nil }
         let obj = try SourceConstraints.sourceObject(raw, label: "onImageError")
         return try ImageRequestSpec.fromJSON(obj)
@@ -756,12 +772,20 @@ public actor SourceInstance {
     /// Resolves and fetches a single image page, invoking `onImageError` up to `maxRetries` times
     /// (default 3) on transport/HTTP failure, and running `transformImage` if requested.
     public func fetchImagePage(
+        comicId: String? = nil,
+        chapterId: String? = nil,
+        pageIndex: Int = 0,
         page: JSONValue,
         httpClient: SourceHTTPClient? = nil,
         maxRetries: Int = 3
     ) async throws -> Data {
         let client = httpClient ?? host.httpClient
-        var spec = try await resolveImage(page: page)
+        var spec = try await resolveImage(
+            comicId: comicId,
+            chapterId: chapterId,
+            pageIndex: pageIndex,
+            page: page
+        )
         let allowedRetries = max(0, maxRetries)
         var attempt = 0
 
@@ -789,6 +813,9 @@ public actor SourceInstance {
                 attempt += 1
                 guard attempt <= allowedRetries, supports(.onImageError),
                     let alternate = try await onImageError(
+                        comicId: comicId,
+                        chapterId: chapterId,
+                        pageIndex: pageIndex,
                         page: page,
                         request: spec,
                         error: error,
@@ -803,6 +830,9 @@ public actor SourceInstance {
                 attempt += 1
                 guard attempt <= allowedRetries, supports(.onImageError),
                     let alternate = try await onImageError(
+                        comicId: comicId,
+                        chapterId: chapterId,
+                        pageIndex: pageIndex,
                         page: page,
                         request: spec,
                         error: mapped,

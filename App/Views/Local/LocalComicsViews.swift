@@ -11,6 +11,7 @@ public struct LocalComicsView: View {
     @State private var viewModel: LocalComicsViewModel?
     @State private var items: [LocalComicItem] = []
     @State private var searchText: String = ""
+    @State private var isSearchBarVisible: Bool = false
     @State private var isSelecting: Bool = false
     @State private var selectedIds: Set<String> = []
     @State private var isLoading: Bool = false
@@ -29,27 +30,53 @@ public struct LocalComicsView: View {
     public init() {}
 
     public var body: some View {
-        List {
-            if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.red)
+        VStack(spacing: 0) {
+            if isSearchBarVisible {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("搜索本地漫画", text: $searchText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(Color(.secondarySystemFill)))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
 
-            if !items.isEmpty {
-                ForEach(items) { item in
-                    row(for: item)
+            List {
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                }
+
+                if !items.isEmpty {
+                    ForEach(items) { item in
+                        row(for: item)
+                    }
                 }
             }
-        }
-        .listStyle(.plain)
-        .overlay {
-            if items.isEmpty && !isLoading {
-                ContentUnavailableView(
-                    "暂无本地漫画",
-                    systemImage: "tray",
-                    description: Text("导入压缩包或目录，或从漫画详情页下载章节。")
-                )
+            .listStyle(.plain)
+            .overlay {
+                if items.isEmpty && !isLoading {
+                    ContentUnavailableView(
+                        "暂无本地漫画",
+                        systemImage: "tray",
+                        description: Text("导入压缩包或目录，或从漫画详情页下载章节。")
+                    )
+                }
             }
         }
         .overlay(alignment: .bottom) {
@@ -80,7 +107,6 @@ public struct LocalComicsView: View {
             statusToastTask = nil
         }
         .navigationTitle("本地")
-        .searchable(text: $searchText, prompt: "搜索标题或作者")
         .onChange(of: searchText) { _, next in
             Task { await applySearch(next) }
         }
@@ -102,6 +128,18 @@ public struct LocalComicsView: View {
                     }
                     .accessibilityLabel("完成")
                 } else {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isSearchBarVisible.toggle()
+                            if !isSearchBarVisible {
+                                searchText = ""
+                            }
+                        }
+                    } label: {
+                        Image(systemName: isSearchBarVisible ? "magnifyingglass.circle.fill" : "magnifyingglass")
+                    }
+                    .accessibilityLabel("搜索本地漫画")
+
                     NavigationLink(value: OhoRoute.downloads(nil)) {
                         Image(systemName: "arrow.down.circle")
                     }
@@ -114,13 +152,6 @@ public struct LocalComicsView: View {
                         Image(systemName: "checklist")
                     }
                     .accessibilityLabel("多选")
-
-                    Button {
-                        showImportSheet = true
-                    } label: {
-                        Image(systemName: "square.and.arrow.down")
-                    }
-                    .accessibilityLabel("导入漫画")
                 }
             }
         }

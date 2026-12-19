@@ -262,9 +262,109 @@ public extension View {
     }
 }
 
+// MARK: - In-Memory Cover Image Cache
+
+/// Process-wide decoded `UIImage` cache preventing cover reload flicker across view push/pop and scrolling.
+@MainActor
+final class CoverMemoryCache {
+    static let shared = CoverMemoryCache()
+
+    private let cache: NSCache<NSString, UIImage> = {
+        let store = NSCache<NSString, UIImage>()
+        store.countLimit = 400
+        store.totalCostLimit = 80 * 1024 * 1024
+        return store
+    }()
+
+    func image(forKey key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: UIImage, forKey key: String) {
+        let pixels = Int(image.size.width * image.scale * image.size.height * image.scale)
+        let cost = max(1, pixels * 4)
+        cache.setObject(image, forKey: key as NSString, cost: cost)
+    }
+}
+
+// MARK: - Justified Flow Layout
+
+/// Wraps chips at natural width and optionally justifies full rows (matching Flutter's `JustifiedChoices`).
+struct JustifiedFlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var justifyRows: Bool = true
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
+        let totalHeight = rows.reduce(CGFloat(0)) { partial, row in
+            partial + row.height
+        } + CGFloat(max(0, rows.count - 1)) * spacing
+        let widestRow = rows.map(\.usedWidth).max() ?? 0
+        let finalWidth = maxWidth.isFinite ? maxWidth : widestRow
+        return CGSize(width: finalWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for (rowIndex, row) in rows.enumerated() {
+            let isLastRow = rowIndex == rows.count - 1
+            let extraPerItem: CGFloat = (justifyRows && !isLastRow && row.items.count > 1)
+                ? max(0, bounds.width - row.usedWidth) / CGFloat(row.items.count)
+                : 0
+            var x = bounds.minX
+            for item in row.items {
+                let width = item.width + extraPerItem
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: width, height: row.height)
+                )
+                x += width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct RowItem {
+        let index: Int
+        let width: CGFloat
+    }
+
+    private struct Row {
+        var items: [RowItem] = []
+        var usedWidth: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+
+        for (index, subview) in subviews.enumerated() {
+            let measured = subview.sizeThatFits(.unspecified)
+            let itemWidth = min(measured.width, maxWidth)
+            let nextWidth = current.items.isEmpty ? itemWidth : current.usedWidth + spacing + itemWidth
+            if !current.items.isEmpty && nextWidth > maxWidth {
+                rows.append(current)
+                current = Row()
+            }
+            current.usedWidth = current.items.isEmpty ? itemWidth : current.usedWidth + spacing + itemWidth
+            current.height = max(current.height, measured.height)
+            current.items.append(RowItem(index: index, width: itemWidth))
+        }
+
+        if !current.items.isEmpty {
+            rows.append(current)
+        }
+        return rows
+    }
+}
+
 // MARK: - Comic Cover Image
 
-/// Async cover loader backed by `OhoAppContainer.comicRepository.cover(for:)`.
+/// Async cover loader backed by `CoverMemoryCache` and `OhoAppContainer.comicRepository.cover(for:)`.
 struct ComicCoverImageView: View {
     @EnvironmentObject private var container: OhoAppContainer
 
@@ -274,15 +374,22 @@ struct ComicCoverImageView: View {
     var cornerRadius: CGFloat = 8
 
     @State private var image: UIImage?
+    @State private var loadedKey: String?
     @State private var isLoading = false
 
+    private var cacheKey: String {
+        "\(comic.identity.key)::\(comic.coverUrl ?? "")"
+    }
+
     var body: some View {
+        let resolvedImage = (loadedKey == cacheKey ? image : nil) ?? CoverMemoryCache.shared.image(forKey: cacheKey)
+
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(Color(.tertiarySystemFill))
 
-            if let image {
-                Image(uiImage: image)
+            if let resolvedImage {
+                Image(uiImage: resolvedImage)
                     .resizable()
                     .scaledToFill()
             } else if isLoading {
@@ -300,19 +407,25 @@ struct ComicCoverImageView: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(Color(.separator).opacity(0.35), lineWidth: 0.5)
         }
-        .task(id: "\(comic.identity.key)::\(comic.coverUrl ?? "")") {
-            await loadCover()
+        .task(id: cacheKey) {
+            await loadCover(for: cacheKey)
         }
     }
 
-    private func loadCover() async {
-        image = nil
+    private func loadCover(for key: String) async {
+        if let cached = CoverMemoryCache.shared.image(forKey: key) {
+            image = cached
+            loadedKey = key
+            return
+        }
         isLoading = true
         defer { isLoading = false }
         if let data = try? await container.comicRepository.cover(for: comic),
             let decoded = UIImage(data: data)
         {
+            CoverMemoryCache.shared.store(decoded, forKey: key)
             image = decoded
+            loadedKey = key
         }
     }
 }

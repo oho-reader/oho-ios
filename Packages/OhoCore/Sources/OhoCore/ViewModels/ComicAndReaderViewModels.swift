@@ -86,9 +86,17 @@ public actor ComicDetailViewModel {
         return Array(sorted.prefix(Self.collapsedChapterLimit))
     }
 
+    public private(set) var canLike: Bool = false
+    public private(set) var canComment: Bool = false
+    public private(set) var canThumbnails: Bool = false
+    public private(set) var canRecommendations: Bool = false
+    public private(set) var sourceName: String = ""
+    public private(set) var sourceDisplay: SourceDisplay?
+
     public func load(forceRefresh: Bool = false) async {
         isLoading = true
         error = nil
+        await refreshSourceCapabilities()
         do {
             let loaded = try await comicRepository.details(identity: identity, forceRefresh: forceRefresh)
             try await applyDetails(loaded)
@@ -103,6 +111,7 @@ public actor ComicDetailViewModel {
     public func refreshInformation() async {
         isLoading = true
         error = nil
+        await refreshSourceCapabilities()
         do {
             let loaded = try await comicRepository.refreshInformation(identity: identity)
             try await applyDetails(loaded)
@@ -112,6 +121,35 @@ public actor ComicDetailViewModel {
             self.error = "\(error)"
             isLoading = false
         }
+    }
+
+    private func refreshSourceCapabilities() async {
+        guard identity.source != "local" else {
+            canLike = false
+            canComment = false
+            canThumbnails = false
+            canRecommendations = false
+            sourceName = "本地漫画"
+            sourceDisplay = nil
+            return
+        }
+        sourceName = identity.source
+        guard let sourceRepository = comicRepository.sourceRepository,
+            let instance = try? await sourceRepository.load(sourceId: identity.source)
+        else {
+            canLike = false
+            canComment = false
+            canThumbnails = false
+            canRecommendations = false
+            sourceDisplay = nil
+            return
+        }
+        sourceName = instance.manifest.name
+        sourceDisplay = instance.descriptor.display
+        canLike = await instance.supports(.setLike)
+        canComment = await instance.supports(.getComments)
+        canThumbnails = await instance.supports(.getThumbnails)
+        canRecommendations = await instance.supports(.getRecommendations)
     }
 
     public func selectGroup(_ groupId: String?) {

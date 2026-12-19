@@ -3,6 +3,8 @@ import Foundation
 // MARK: - Remote Chapter Content
 
 private struct RemoteChapterContent: ChapterContent {
+    let comicId: String
+    let chapterId: String?
     let title: String
     let pages: [JSONValue]
     let instance: SourceInstance
@@ -13,7 +15,12 @@ private struct RemoteChapterContent: ChapterContent {
         guard index >= 0, index < pages.count else {
             throw LibraryValidationError("Page index \(index) out of range 0..<\(pages.count)")
         }
-        return try await instance.fetchImagePage(page: pages[index])
+        return try await instance.fetchImagePage(
+            comicId: comicId,
+            chapterId: chapterId,
+            pageIndex: index,
+            page: pages[index]
+        )
     }
 }
 
@@ -284,13 +291,20 @@ public actor ComicRepository {
 
         let instance = try await requireSourceInstance(sourceId: comic.sourceId)
         let supportsGallery = await instance.supports(.getGallery)
+        let isGallery = chapterId == galleryChapterId && supportsGallery
         let unit: ReadingUnit
-        if chapterId == galleryChapterId && supportsGallery {
+        if isGallery {
             unit = try await instance.getGallery(comicId: comic.id)
         } else {
             unit = try await instance.getChapter(comicId: comic.id, chapterId: chapterId)
         }
-        return RemoteChapterContent(title: chapterId, pages: unit.pages, instance: instance)
+        return RemoteChapterContent(
+            comicId: comic.id,
+            chapterId: isGallery ? nil : chapterId,
+            title: chapterId,
+            pages: unit.pages,
+            instance: instance
+        )
     }
 
     public static func coverKey(for comic: ComicSummary) -> String? {

@@ -252,12 +252,19 @@ struct FavoriteImageThumbnailView: View {
     var preserveAspectRatio: Bool = false
 
     @State private var image: UIImage?
+    @State private var loadedKey: String?
+
+    private var cacheKey: String {
+        "fav::\(item.key)"
+    }
 
     var body: some View {
+        let resolvedImage = (loadedKey == cacheKey ? image : nil) ?? CoverMemoryCache.shared.image(forKey: cacheKey)
+
         Group {
             if preserveAspectRatio {
-                if let image {
-                    Image(uiImage: image)
+                if let resolvedImage {
+                    Image(uiImage: resolvedImage)
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: .infinity)
@@ -275,8 +282,8 @@ struct FavoriteImageThumbnailView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(Color(.tertiarySystemFill))
-                    if let image {
-                        Image(uiImage: image)
+                    if let resolvedImage {
+                        Image(uiImage: resolvedImage)
                             .resizable()
                             .scaledToFill()
                     } else {
@@ -288,11 +295,18 @@ struct FavoriteImageThumbnailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
         }
-        .task(id: item.key) {
+        .task(id: cacheKey) {
+            if let cached = CoverMemoryCache.shared.image(forKey: cacheKey) {
+                image = cached
+                loadedKey = cacheKey
+                return
+            }
             if let data = try? await container.imageFavoritesRepository.image(for: item),
                 let decoded = UIImage(data: data)
             {
+                CoverMemoryCache.shared.store(decoded, forKey: cacheKey)
                 image = decoded
+                loadedKey = cacheKey
             }
         }
     }
