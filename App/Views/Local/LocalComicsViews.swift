@@ -666,106 +666,11 @@ public struct ImportComicsSheet: View {
             }
 
             if let result {
-                Section("导入结果") {
-                    LabeledContent("已导入", value: "\(result.imported.count)")
-                    LabeledContent("已跳过", value: "\(result.skipped.count)")
-                    LabeledContent("失败", value: "\(result.failed.count)")
-                    if !result.failed.isEmpty {
-                        ForEach(Array(result.failed.enumerated()), id: \.offset) { _, entry in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.0)
-                                    .font(.subheadline.weight(.medium))
-                                Text(entry.1)
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
-                            }
-                        }
-                    }
-                }
+                resultSection(result)
             } else if !candidates.isEmpty {
-                Section {
-                    Toggle("替换已存在", isOn: $replaceExisting)
-                } footer: {
-                    Text("开启后，同名漫画将被新导入的压缩包覆盖。")
-                }
-
-                Section("预览清单 (\(selectedCandidateIndices.count)/\(candidates.count))") {
-                    ForEach(Array(candidates.enumerated()), id: \.offset) { index, candidate in
-                        Button {
-                            if selectedCandidateIndices.contains(index) {
-                                selectedCandidateIndices.remove(index)
-                            } else {
-                                selectedCandidateIndices.insert(index)
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(
-                                    systemName: selectedCandidateIndices.contains(index)
-                                        ? "checkmark.circle.fill"
-                                        : "circle"
-                                )
-                                .foregroundStyle(
-                                    selectedCandidateIndices.contains(index)
-                                        ? Color.accentColor
-                                        : .secondary
-                                )
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(candidate.title)
-                                            .font(.body)
-                                            .foregroundStyle(.primary)
-                                        if candidate.isConflict {
-                                            Text("已存在")
-                                                .font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(Color.orange.opacity(0.18), in: Capsule())
-                                                .foregroundStyle(.orange)
-                                        }
-                                    }
-                                    let pageTotal = candidate.chapters.reduce(0) { $0 + $1.pages.count }
-                                    Text("\(candidate.chapters.count) 章节 · \(pageTotal) 页")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+                candidatesSections
             } else if !isWorking {
-                Section("选择导入方式") {
-                    ForEach(ComicImportMode.allCases) { mode in
-                        Button {
-                            activePickerMode = mode
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: mode.systemImage)
-                                    .font(.title3)
-                                    .foregroundStyle(Color.accentColor)
-                                    .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(mode.title)
-                                        .font(.body)
-                                        .foregroundStyle(.primary)
-                                    Text(mode.subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } footer: {
-                    Text("支持读取图片文件夹、.zip / .cbz 压缩包及可选的 ComicInfo.xml 元数据。")
-                }
+                modeSelectionSection
             }
         }
         .listStyle(.insetGrouped)
@@ -798,6 +703,116 @@ public struct ImportComicsSheet: View {
                 }
             )
         }
+    }
+
+    @ViewBuilder
+    private func resultSection(_ result: ImportResult) -> some View {
+        Section("导入结果") {
+            LabeledContent("已导入", value: "\(result.imported.count)")
+            LabeledContent("已跳过", value: "\(result.skipped.count)")
+            LabeledContent("失败", value: "\(result.failed.count)")
+            if !result.failed.isEmpty {
+                ForEach(Array(result.failed.enumerated()), id: \.offset) { _, entry in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.0)
+                            .font(.subheadline.weight(.medium))
+                        Text(entry.1)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var candidatesSections: some View {
+        Section {
+            Toggle("替换已存在", isOn: $replaceExisting)
+        } footer: {
+            Text("开启后，同名漫画将被新导入的漫画覆盖。")
+        }
+
+        Section("预览清单 (\(selectedCandidateIndices.count)/\(candidates.count))") {
+            ForEach(Array(candidates.enumerated()), id: \.offset) { index, candidate in
+                candidateRow(index: index, candidate: candidate)
+            }
+        }
+    }
+
+    private func candidateRow(index: Int, candidate: ImportCandidate) -> some View {
+        let isSelected = selectedCandidateIndices.contains(index)
+        let pageTotal = candidate.chapters.reduce(0) { $0 + $1.pages.count }
+        return Button {
+            if isSelected {
+                selectedCandidateIndices.remove(index)
+            } else {
+                selectedCandidateIndices.insert(index)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(candidate.title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        if candidate.isConflict {
+                            Text("已存在")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.18), in: Capsule())
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    Text("\(candidate.chapters.count) 章节 · \(pageTotal) 页")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var modeSelectionSection: some View {
+        Section("选择导入方式") {
+            ForEach(ComicImportMode.allCases) { mode in
+                modeRow(mode)
+            }
+        } footer: {
+            Text("支持读取图片文件夹、.zip / .cbz 压缩包及可选的 ComicInfo.xml 元数据。")
+        }
+    }
+
+    private func modeRow(_ mode: ComicImportMode) -> some View {
+        Button {
+            activePickerMode = mode
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: mode.systemImage)
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mode.title)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    Text(mode.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func handlePickedURL(_ url: URL, mode: ComicImportMode) async {
