@@ -159,6 +159,13 @@ struct FavoritesView: View {
             }
             await reloadCurrent()
         }
+        .onAppear {
+            Task {
+                if localVM != nil {
+                    await reloadCurrent()
+                }
+            }
+        }
         .sheet(isPresented: $showFolderSwitcher) {
             folderSwitcherSheet
         }
@@ -1199,9 +1206,10 @@ struct FavoriteSelectionView: View {
         isSaving = true
         defer { isSaving = false }
         do {
-            if selectedTab == 0 {
-                let snapshot = try await container.favoritesRepository.load()
-                let currentIds = Set(snapshot.memberships.filter { $0.identity == comic.identity }.map(\.listId))
+            // Persist BOTH local and (when supported) network selections so switching tabs never drops edits.
+            let snapshot = try await container.favoritesRepository.load()
+            let currentIds = Set(snapshot.memberships.filter { $0.identity == comic.identity }.map(\.listId))
+            if selectedLocalIds != currentIds {
                 if selectedLocalIds.isEmpty {
                     try await container.favoritesRepository.remove(identity: comic.identity)
                 } else {
@@ -1213,7 +1221,8 @@ struct FavoriteSelectionView: View {
                         try await container.favoritesRepository.copyToLocal(comics: [comic], targetListId: listId)
                     }
                 }
-            } else {
+            }
+            if supportsNetwork {
                 _ = try await container.sourceFavoritesRepository.set(
                     sourceId: comic.sourceId,
                     comicId: comic.id,

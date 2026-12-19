@@ -110,10 +110,13 @@ public struct ComicDetailView: View {
                     } label: {
                         Label("复制 ID", systemImage: "number")
                     }
-                    Button {
-                        Task { await refreshInfo() }
-                    } label: {
-                        Label("刷新信息", systemImage: "arrow.clockwise")
+                    if identity.source != "local" {
+                        Button {
+                            Task { await refreshInfo() }
+                        } label: {
+                            Label("刷新信息", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(isLoading)
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -156,7 +159,8 @@ public struct ComicDetailView: View {
                 NavigationStack {
                     ChapterDownloadView(
                         comic: summary,
-                        chapters: visibleChapters,
+                        chapters: details?.chapters ?? visibleChapters,
+                        groups: chapterGroups,
                         hasMore: canExpandChapters,
                         onLoadMore: {
                             try? await directory.loadNext()
@@ -178,7 +182,14 @@ public struct ComicDetailView: View {
         .navigationDestination(item: $tagSearchTarget) { query in
             SearchResultsView(initialQuery: query, initialSourceId: identity.source == "local" ? nil : identity.source)
         }
-        .fullScreenCover(item: $activeSession) { target in
+        .fullScreenCover(
+            item: $activeSession,
+            onDismiss: {
+                Task {
+                    historyEntry = try? await container.historyRepository.find(identity: identity)
+                }
+            }
+        ) { target in
             ReaderView(
                 session: target.session,
                 initialPageOverride: target.pageIndexOverride
@@ -915,6 +926,7 @@ public struct ComicCoverView: View {
     @EnvironmentObject private var container: OhoAppContainer
     @State private var coverData: Data?
     @State private var isLoading = true
+    @State private var isSaving = false
     @State private var saveMessage: String?
 
     public init(comic: ComicSummary) {
@@ -931,10 +943,14 @@ public struct ComicCoverView: View {
             } else if let coverData, let image = UIImage(data: coverData) {
                 ZoomableImageView(image: image)
             } else {
-                ContentUnavailableView(
-                    "无法加载封面",
-                    systemImage: "photo"
-                )
+                ContentUnavailableView {
+                    Label("无法加载封面", systemImage: "photo")
+                } actions: {
+                    Button("重试") {
+                        Task { await loadCover() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
                 .foregroundStyle(.white)
             }
         }
@@ -945,9 +961,14 @@ public struct ComicCoverView: View {
                 Button {
                     Task { await saveToPhotos() }
                 } label: {
-                    Image(systemName: "square.and.arrow.down")
+                    if isSaving {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "square.and.arrow.down")
+                    }
                 }
-                .disabled(coverData == nil)
+                .disabled(coverData == nil || isSaving)
                 .accessibilityLabel("保存到相册")
             }
         }
@@ -963,14 +984,20 @@ public struct ComicCoverView: View {
             Text(saveMessage ?? "")
         }
         .task {
-            isLoading = true
-            coverData = try? await container.comicRepository.cover(for: comic)
-            isLoading = false
+            await loadCover()
         }
     }
 
+    private func loadCover() async {
+        isLoading = true
+        coverData = try? await container.comicRepository.cover(for: comic)
+        isLoading = false
+    }
+
     private func saveToPhotos() async {
-        guard let coverData else { return }
+        guard let coverData, !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
         do {
             try await PhotosGallerySaver.saveImage(data: coverData)
             saveMessage = "已保存到相册"

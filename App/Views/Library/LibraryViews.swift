@@ -96,7 +96,7 @@ struct FollowingView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
-                .disabled(isChecking)
+                .disabled(isChecking || (updatedEntries.isEmpty && otherEntries.isEmpty))
                 .accessibilityLabel("检查全部更新")
 
                 Button {
@@ -354,7 +354,7 @@ struct HistoryView: View {
                             role: .destructive,
                             isDisabled: selectedKeys.isEmpty
                         ) {
-                            Task { await deleteSelected() }
+                            showClearConfirm = true
                         },
                     ],
                     onDone: {
@@ -374,25 +374,19 @@ struct HistoryView: View {
                     Image(systemName: isSelecting ? "checkmark" : "checklist")
                 }
                 .accessibilityLabel(isSelecting ? "完成" : "多选")
-                Button(role: .destructive) {
-                    showClearConfirm = true
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .disabled(entries.isEmpty)
             }
         }
-        .confirmationDialog("清空全部阅读历史？", isPresented: $showClearConfirm, titleVisibility: .visible) {
-            Button("清空历史", role: .destructive) {
-                Task {
-                    try? await container.historyRepository.delete(identities: entries.map(\.identity))
-                    await load()
-                }
+        .confirmationDialog("确定删除所选的 \(selectedKeys.count) 条阅读历史？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                Task { await deleteSelected() }
             }
             Button("取消", role: .cancel) {}
         }
         .refreshable { await load() }
         .task { await load() }
+        .onAppear {
+            Task { await load() }
+        }
     }
 
     private func load() async {
@@ -884,21 +878,22 @@ struct FavoriteImageViewer: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var container: OhoAppContainer
 
-    let items: [ImageFavorite]
+    @State private var viewerItems: [ImageFavorite]
     let onRemoved: () -> Void
 
     @State private var currentIndex: Int
     @State private var loadedImages: [String: UIImage] = [:]
     @State private var statusMessage: String?
+    @State private var showRemoveConfirm = false
 
     init(items: [ImageFavorite], initialIndex: Int, onRemoved: @escaping () -> Void) {
-        self.items = items
+        self._viewerItems = State(initialValue: items)
         self._currentIndex = State(initialValue: max(0, min(initialIndex, max(0, items.count - 1))))
         self.onRemoved = onRemoved
     }
 
     private var currentItem: ImageFavorite? {
-        items.indices.contains(currentIndex) ? items[currentIndex] : nil
+        viewerItems.indices.contains(currentIndex) ? viewerItems[currentIndex] : nil
     }
 
     var body: some View {
@@ -907,7 +902,7 @@ struct FavoriteImageViewer: View {
                 Color.black.ignoresSafeArea()
 
                 TabView(selection: $currentIndex) {
-                    ForEach(Array(items.enumerated()), id: \.element.key) { index, item in
+                    ForEach(Array(viewerItems.enumerated()), id: \.element.key) { index, item in
                         Group {
                             if let image = loadedImages[item.key] {
                                 ZoomableImageView(image: image)
@@ -968,16 +963,28 @@ struct FavoriteImageViewer: View {
                         Spacer()
 
                         Button(role: .destructive) {
-                            Task {
-                                try? await container.imageFavoritesRepository.remove(currentItem)
-                                onRemoved()
-                                dismiss()
-                            }
+                            showRemoveConfirm = true
                         } label: {
                             Label("取消收藏", systemImage: "heart.slash")
                         }
                     }
                 }
+            }
+            .confirmationDialog("确定取消收藏这张图片？", isPresented: $showRemoveConfirm, titleVisibility: .visible) {
+                Button("取消收藏", role: .destructive) {
+                    guard let item = currentItem else { return }
+                    Task {
+                        try? await container.imageFavoritesRepository.remove(item)
+                        onRemoved()
+                        viewerItems.removeAll { $0.key == item.key }
+                        if viewerItems.isEmpty {
+                            dismiss()
+                        } else {
+                            currentIndex = min(currentIndex, viewerItems.count - 1)
+                        }
+                    }
+                }
+                Button("取消", role: .cancel) {}
             }
         }
     }
