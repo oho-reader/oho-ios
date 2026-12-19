@@ -43,6 +43,7 @@ struct HomeView: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("首页")
+        .navigationBarTitleDisplayMode(.large)
         .refreshable {
             await load()
         }

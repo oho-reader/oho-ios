@@ -43,8 +43,8 @@ public struct ExploreView: View {
 
             contentArea
         }
-        .navigationTitle("发现")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("探索")
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -464,7 +464,7 @@ public struct CategoryView: View {
             }
         }
         .navigationTitle("分类")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .navigationDestination(item: $selectedEntry) { entry in
             CategoryListView(entry: entry)
         }

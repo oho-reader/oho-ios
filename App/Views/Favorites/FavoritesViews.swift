@@ -115,6 +115,7 @@ struct FavoritesView: View {
             }
         }
         .navigationTitle(currentTitle)
+        .navigationBarTitleDisplayMode(.large)
         .onChange(of: searchQuery) { _, newValue in
             Task {
                 if case .local = mode, let localVM {
