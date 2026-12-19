@@ -91,7 +91,7 @@ public actor ExploreRepository {
         self.comicCache = comicCache
     }
 
-    public func entries() async throws -> [SourceExplore] {
+    public func allEntries() async throws -> [SourceExplore] {
         let installed = try await sourceRepository.listInstalled()
         let prefs = await preferences.load()
         var discovered: [SourceExplore] = []
@@ -131,8 +131,12 @@ public actor ExploreRepository {
             }
         }
 
-        let ordered = orderItems(discovered, order: prefs.order) { $0.key }
-        return ordered.filter { prefs.isEnabled($0.key) }
+        return orderItems(discovered, order: prefs.order) { $0.key }
+    }
+
+    public func entries() async throws -> [SourceExplore] {
+        let prefs = await preferences.load()
+        return try await allEntries().filter { prefs.isEnabled($0.key) }
     }
 
     public func getHome(entry: SourceExplore, forceRefresh: Bool = false) async throws -> [ExploreSection] {

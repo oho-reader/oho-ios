@@ -416,19 +416,14 @@ public struct ExploreSettingsView: View {
         )
         .task {
             let state = await container.explorePreferences.load()
-            let sources = (try? await container.sourceRepository.listInstalled()) ?? []
-            var mapped: [ReorderableToggleItem] = sources.map { source in
+            let all = (try? await container.exploreRepository.allEntries()) ?? []
+            items = all.map { entry in
                 ReorderableToggleItem(
-                    id: source.manifest.id,
-                    title: source.manifest.name,
-                    isEnabled: state.isEnabled(source.manifest.id)
+                    id: entry.key,
+                    title: entry.label,
+                    isEnabled: state.isEnabled(entry.key)
                 )
             }
-            if !state.order.isEmpty {
-                let rank = Dictionary(uniqueKeysWithValues: state.order.enumerated().map { ($1, $0) })
-                mapped.sort { (rank[$0.id] ?? Int.max) < (rank[$1.id] ?? Int.max) }
-            }
-            items = mapped
         }
     }
 }
