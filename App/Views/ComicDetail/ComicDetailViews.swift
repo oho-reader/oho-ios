@@ -1048,6 +1048,7 @@ public struct ComicCommentsView: View {
     @State private var canReadReplies = false
     @State private var keywords: [String] = []
     @State private var pagination = PaginationCursorState()
+    @State private var hasLoaded = false
     @State private var errorMessage: String?
 
     @State private var showFilterSheet = false
@@ -1083,7 +1084,7 @@ public struct ComicCommentsView: View {
                 }
             }
 
-            if pagination.isLoading && comments.isEmpty {
+            if (!hasLoaded || pagination.isLoading) && comments.isEmpty {
                 HStack {
                     Spacer()
                     ProgressView("加载评论...")
@@ -1280,6 +1281,7 @@ public struct ComicCommentsView: View {
         guard let vm = viewModel else { return }
         await vm.refresh()
         await syncState(from: vm)
+        hasLoaded = true
     }
 
     private func syncState(from vm: CommentsViewModel) async {

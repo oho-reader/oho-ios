@@ -964,6 +964,8 @@ struct ReaderRouteHostView: View {
         Group {
             if let session {
                 ReaderView(session: session, initialPageOverride: initialPageIndex)
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationBarBackButtonHidden(true)
             } else if let errorMessage {
                 ContentUnavailableView {
                     Label("无法打开阅读器", systemImage: "exclamationmark.triangle")

@@ -27,7 +27,7 @@ public struct SourcesView: View {
     @State private var errorMessage: String?
     @State private var statusToast: StatusToast?
     @State private var statusToastTask: Task<Void, Never>?
-    @State private var isLoading: Bool = false
+    @State private var isLoading: Bool = true
     @State private var busySourceIds: Set<String> = []
 
     @State private var showFileImporter: Bool = false
@@ -838,6 +838,8 @@ public struct SourceLoginView: View {
 /// Ephemeral `WKWebView` sheet backed by `WKWebsiteDataStore.nonPersistent()`,
 /// polling `completionScript`, extracting cookies & UA, and wiping data on dismiss.
 public struct SourceWebViewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
     public let options: WebViewOpenOptions
     public let onComplete: (WKWebView?, [String: JSONValue]?, String) -> Void
     public let onCancel: (WKWebView?) -> Void
@@ -882,6 +884,7 @@ public struct SourceWebViewSheet: View {
                     guard !isCompleted else { return }
                     isCompleted = true
                     onCancel(webViewRef)
+                    dismiss()
                 } label: {
                     Image(systemName: "xmark")
                 }
@@ -922,6 +925,7 @@ public struct SourceWebViewSheet: View {
                     guard !isCompleted else { return }
                     isCompleted = true
                     onComplete(webViewRef, nil, webViewRef?.url?.absoluteString ?? options.url)
+                    dismiss()
                 }
                 .fontWeight(.semibold)
             }

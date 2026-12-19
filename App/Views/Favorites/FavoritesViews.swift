@@ -41,7 +41,9 @@ struct FavoritesView: View {
     @State private var statusMessage: String?
     @State private var statusToastTask: Task<Void, Never>?
     @State private var errorMessage: String?
-    @State private var isLoading = false
+    @State private var isLoading = true
+    @State private var hasLoadedLocal = false
+    @State private var hasLoadedNetwork = false
     @State private var isInlineNetworkPaginationVisible = false
 
     @State private var localVM: FavoritesViewModel?
@@ -325,7 +327,10 @@ struct FavoritesView: View {
     private var contentList: some View {
         switch mode {
         case .local:
-            if displayedLocal.isEmpty && !isLoading {
+            if displayedLocal.isEmpty && (!hasLoadedLocal || isLoading) {
+                ProgressView("加载中...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if displayedLocal.isEmpty {
                 ContentUnavailableView(
                     "暂无收藏",
                     systemImage: "bookmark",
@@ -341,7 +346,10 @@ struct FavoritesView: View {
             }
         case .network:
             let filtered = filteredNetworkItems
-            if filtered.isEmpty && !networkPagination.isLoading {
+            if filtered.isEmpty && (!hasLoadedNetwork || isLoading || networkPagination.isLoading) {
+                ProgressView("加载中...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filtered.isEmpty {
                 ContentUnavailableView(
                     "暂无网络收藏",
                     systemImage: "icloud",
@@ -715,7 +723,7 @@ struct FavoritesView: View {
             if let listId, let list = snapshot.lists.first(where: { $0.id == listId }) {
                 return list.name
             }
-            return "收藏"
+            return "全部收藏"
         case .network(_, _, let folderName):
             return folderName
         }
@@ -789,6 +797,7 @@ struct FavoritesView: View {
         historyByKey = await localVM.historyByKey
         viewSettings = await localVM.viewSettings
         errorMessage = await localVM.error
+        hasLoadedLocal = true
     }
 
     private func loadNetworkFolders(for sourceId: String) async {
@@ -832,6 +841,7 @@ struct FavoritesView: View {
         }
 
         networkPagination.beginLoad(reset: true)
+        defer { hasLoadedNetwork = true }
         do {
             let result = try await container.sourceFavoritesRepository.page(
                 sourceId: sourceId,
@@ -1224,21 +1234,8 @@ struct FavoriteSelectionView: View {
         defer { isSaving = false }
         do {
             // Persist BOTH local and (when supported) network selections so switching tabs never drops edits.
-            let snapshot = try await container.favoritesRepository.load()
-            let currentIds = Set(snapshot.memberships.filter { $0.identity == comic.identity }.map(\.listId))
-            if selectedLocalIds != currentIds {
-                if selectedLocalIds.isEmpty {
-                    try await container.favoritesRepository.remove(identity: comic.identity)
-                } else {
-                    for listId in currentIds.subtracting(selectedLocalIds) {
-                        try await container.favoritesRepository.remove(identity: comic.identity, from: listId)
-                    }
-                    try await container.favoritesRepository.copyToLocal(comics: [comic])
-                    for listId in selectedLocalIds.subtracting(currentIds) {
-                        try await container.favoritesRepository.copyToLocal(comics: [comic], targetListId: listId)
-                    }
-                }
-            }
+            let item = FavoriteItem(identity: comic.identity, title: comic.title, summary: comic)
+            try await container.favoritesRepository.setLists(item, listIds: selectedLocalIds)
             if supportsNetwork {
                 _ = try await container.sourceFavoritesRepository.set(
                     sourceId: comic.sourceId,

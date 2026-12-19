@@ -519,35 +519,41 @@ public final class WKWebViewSourceSession: ObservableObject, SourceWebViewServic
 
     /// Completes the active WebView session and wipes non-persistent data.
     public func complete(webView: WKWebView?, result: [String: JSONValue]? = nil) async {
+        guard let pending = continuation else {
+            activeRequest = nil
+            return
+        }
+        let fallbackURL = activeRequest?.options.url ?? ""
         let cookies: [StoredCookie]
         let userAgent: String
         let currentURL: String
         if let webView {
             cookies = await Self.extractCookies(from: webView)
             userAgent = (try? await webView.evaluateJavaScript("navigator.userAgent")) as? String ?? ""
-            currentURL = webView.url?.absoluteString ?? activeRequest?.options.url ?? ""
-            await Self.wipe(webView: webView)
+            currentURL = webView.url?.absoluteString ?? fallbackURL
         } else {
             cookies = []
             userAgent = ""
-            currentURL = activeRequest?.options.url ?? ""
+            currentURL = fallbackURL
         }
         let payload = WebViewOpenResult(url: currentURL, result: result, cookies: cookies, userAgent: userAgent)
-        activeRequest = nil
-        let pending = continuation
         continuation = nil
-        pending?.resume(returning: payload)
+        activeRequest = nil
+        pending.resume(returning: payload)
+        if let webView {
+            Task { await Self.wipe(webView: webView) }
+        }
     }
 
     /// Cancels the active WebView session and wipes non-persistent data.
     public func cancel(webView: WKWebView? = nil) async {
-        if let webView {
-            await Self.wipe(webView: webView)
-        }
-        activeRequest = nil
         let pending = continuation
         continuation = nil
+        activeRequest = nil
         pending?.resume(throwing: SourceException(code: "cancelled", message: "WebView closed by user"))
+        if let webView {
+            Task { await Self.wipe(webView: webView) }
+        }
     }
 
     private static func wipe(webView: WKWebView) async {

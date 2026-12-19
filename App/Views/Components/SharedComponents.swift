@@ -782,6 +782,39 @@ extension PaginationCursorState {
     }
 }
 
+/// Distributes available horizontal width proportionally across children (e.g. `3 : 4 : 3`).
+private struct ProportionalHStackLayout: Layout {
+    let weights: [CGFloat]
+    var spacing: CGFloat = 14
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
+        let maxHeight = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 44
+        let width = proposal.width ?? (subviews.map { $0.sizeThatFits(.unspecified).width }.reduce(0, +) + totalSpacing)
+        return CGSize(width: width, height: maxHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
+        let availableWidth = max(0, bounds.width - totalSpacing)
+        let effectiveWeights = subviews.indices.map { idx in
+            idx < weights.count ? max(0.01, weights[idx]) : 1
+        }
+        let weightSum = effectiveWeights.reduce(0, +)
+        var x = bounds.minX
+        for (idx, subview) in subviews.enumerated() {
+            let childWidth = availableWidth * (effectiveWeights[idx] / weightSum)
+            subview.place(
+                at: CGPoint(x: x, y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: childWidth, height: bounds.height)
+            )
+            x += childWidth + spacing
+        }
+    }
+}
+
 /// Prev / Page-jump or Cursor-seek trigger / Next pagination bar matching original `oho` style.
 struct ComicPaginationBarView: View {
     let pagination: PaginationCursorState
@@ -844,10 +877,11 @@ struct ComicPaginationBarView: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        ProportionalHStackLayout(weights: [3, 4, 3], spacing: 14) {
             Button(action: onPrevious) {
                 Text("上一页")
                     .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
                     .foregroundStyle(canGoPrevious ? Color.white : Color(.tertiaryLabel))
@@ -858,7 +892,6 @@ struct ComicPaginationBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canGoPrevious)
-            .layoutPriority(0)
 
             Button {
                 if isCursorMode {
@@ -882,11 +915,11 @@ struct ComicPaginationBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canTapCenter)
-            .layoutPriority(1)
 
             Button(action: onNext) {
                 Text("下一页")
                     .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
                     .foregroundStyle(canGoNext ? Color.white : Color(.tertiaryLabel))
@@ -897,7 +930,6 @@ struct ComicPaginationBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canGoNext)
-            .layoutPriority(0)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

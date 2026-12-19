@@ -12,6 +12,7 @@ struct FollowingView: View {
     @State private var autoCheck = false
     @State private var sourceNames: [String: String] = [:]
     @State private var isChecking = false
+    @State private var hasLoaded = false
     @State private var isSelecting = false
     @State private var selectedKeys: Set<String> = []
     @State private var showAutoCheckSheet = false
@@ -28,7 +29,10 @@ struct FollowingView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if updatedEntries.isEmpty && otherEntries.isEmpty {
+            if !hasLoaded && updatedEntries.isEmpty && otherEntries.isEmpty {
+                ProgressView("加载中...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if updatedEntries.isEmpty && otherEntries.isEmpty {
                 ContentUnavailableView(
                     "暂无追更",
                     systemImage: "bell.slash",
@@ -222,6 +226,7 @@ struct FollowingView: View {
         } catch {
             errorMessage = "\(error)"
         }
+        hasLoaded = true
     }
 
     private func checkAll() async {
@@ -250,6 +255,7 @@ struct HistoryView: View {
 
     @State private var entries: [HistoryEntry] = []
     @State private var sourceNames: [String: String] = [:]
+    @State private var hasLoaded = false
     @State private var isSelecting = false
     @State private var selectedKeys: Set<String> = []
     @State private var showClearConfirm = false
@@ -265,7 +271,10 @@ struct HistoryView: View {
                     .padding(.vertical, 6)
             }
 
-            if entries.isEmpty {
+            if !hasLoaded && entries.isEmpty {
+                ProgressView("加载中...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if entries.isEmpty {
                 ContentUnavailableView(
                     "暂无阅读历史",
                     systemImage: "clock",
@@ -400,6 +409,7 @@ struct HistoryView: View {
         } catch {
             errorMessage = "\(error)"
         }
+        hasLoaded = true
     }
 
     private func toggleSelection(_ key: String) {
@@ -440,6 +450,7 @@ struct ReadLaterView: View {
 
     @State private var entries: [ReadLaterEntry] = []
     @State private var sourceNames: [String: String] = [:]
+    @State private var hasLoaded = false
     @State private var isSelecting = false
     @State private var selectedKeys: Set<String> = []
     @State private var errorMessage: String?
@@ -454,7 +465,10 @@ struct ReadLaterView: View {
                     .padding(.vertical, 6)
             }
 
-            if entries.isEmpty {
+            if !hasLoaded && entries.isEmpty {
+                ProgressView("加载中...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if entries.isEmpty {
                 ContentUnavailableView(
                     "稍后再看为空",
                     systemImage: "bookmark.circle",
@@ -570,6 +584,7 @@ struct ReadLaterView: View {
         } catch {
             errorMessage = "\(error)"
         }
+        hasLoaded = true
     }
 }
 
@@ -888,6 +903,7 @@ struct FavoriteImageViewer: View {
     @State private var loadedImages: [String: UIImage] = [:]
     @State private var statusMessage: String?
     @State private var showRemoveConfirm = false
+    @State private var openReaderTarget: ImageFavorite?
 
     init(items: [ImageFavorite], initialIndex: Int, onRemoved: @escaping () -> Void) {
         self._viewerItems = State(initialValue: items)
@@ -945,13 +961,9 @@ struct FavoriteImageViewer: View {
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     if let currentItem {
-                        NavigationLink(
-                            destination: ReaderRouteHostView(
-                                comic: currentItem.comic,
-                                initialChapterId: currentItem.chapterId,
-                                initialPageIndex: currentItem.pageIndex
-                            )
-                        ) {
+                        Button {
+                            openReaderTarget = currentItem
+                        } label: {
                             Label("在作品中打开", systemImage: "book.pages")
                         }
 
@@ -971,6 +983,21 @@ struct FavoriteImageViewer: View {
                             Label("取消收藏", systemImage: "heart.slash")
                         }
                     }
+                }
+            }
+            .fullScreenCover(
+                isPresented: Binding(
+                    get: { openReaderTarget != nil },
+                    set: { if !$0 { openReaderTarget = nil } }
+                )
+            ) {
+                if let target = openReaderTarget {
+                    ReaderRouteHostView(
+                        comic: target.comic,
+                        initialChapterId: target.chapterId,
+                        initialPageIndex: target.pageIndex
+                    )
+                    .environmentObject(container)
                 }
             }
             .confirmationDialog("确定取消收藏这张图片？", isPresented: $showRemoveConfirm, titleVisibility: .visible) {

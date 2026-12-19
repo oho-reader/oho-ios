@@ -1,6 +1,36 @@
 import OhoCore
 import SwiftUI
 
+/// Directly observes `WKWebViewSourceSession` so sheet presentation and dismissal react immediately.
+private struct GlobalWebViewSheetModifier: ViewModifier {
+    @ObservedObject var session: WKWebViewSourceSession
+
+    func body(content: Content) -> some View {
+        content.sheet(
+            item: Binding(
+                get: { session.activeRequest },
+                set: { newValue in
+                    if newValue == nil, session.activeRequest != nil {
+                        Task { await session.cancel() }
+                    }
+                }
+            )
+        ) { request in
+            NavigationStack {
+                SourceWebViewSheet(
+                    options: request.options,
+                    onComplete: { webView, result, _ in
+                        Task { await session.complete(webView: webView, result: result) }
+                    },
+                    onCancel: { webView in
+                        Task { await session.cancel(webView: webView) }
+                    }
+                )
+            }
+        }
+    }
+}
+
 /// Root 4-tab iOS shell (`首页`, `收藏`, `探索`, `分类`) with shared Search/Settings toolbar
 /// actions, `OhoRoute` navigation destinations, and global `WKWebViewSourceSession` sheet.
 struct AppShellView: View {
@@ -53,28 +83,7 @@ struct AppShellView: View {
             }
             .tag(ShellTab.category)
         }
-        .sheet(
-            item: Binding(
-                get: { container.webViewSession.activeRequest },
-                set: { newValue in
-                    if newValue == nil, container.webViewSession.activeRequest != nil {
-                        Task { await container.webViewSession.cancel() }
-                    }
-                }
-            )
-        ) { request in
-            NavigationStack {
-                SourceWebViewSheet(
-                    options: request.options,
-                    onComplete: { webView, result, _ in
-                        Task { await container.webViewSession.complete(webView: webView, result: result) }
-                    },
-                    onCancel: { webView in
-                        Task { await container.webViewSession.cancel(webView: webView) }
-                    }
-                )
-            }
-        }
+        .modifier(GlobalWebViewSheetModifier(session: container.webViewSession))
     }
 
     @ViewBuilder

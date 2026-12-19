@@ -587,13 +587,8 @@ public actor SourceRepository {
 
     public func setSetting(sourceId: String, key: String, value: JSONValue?) async throws {
         try await initialize()
-        let declarations: [JSONValue]
-        if let instance = instances[sourceId] {
-            declarations = instance.descriptor.settings
-        } else {
-            declarations = []
-        }
-        let decl = declarations.compactMap(\.objectValue).first { $0["key"]?.stringValue == key }
+        let declarations = (try? await settingDeclarations(sourceId: sourceId)) ?? []
+        let decl = declarations.first { $0["key"]?.stringValue == key }
         try await registry.saveSetting(sourceId: sourceId, key: key, value: value, declaration: decl)
         if let instance = instances[sourceId], await instance.supports(.onSettingChanged) {
             _ = try await instance.onSettingChanged(key: key, value: value ?? .null)
@@ -602,7 +597,7 @@ public actor SourceRepository {
 
     public func applySettings(sourceId: String, values: [String: JSONValue]) async throws {
         try await initialize()
-        let declarations = instances[sourceId]?.descriptor.settings ?? []
+        let declarations = ((try? await settingDeclarations(sourceId: sourceId)) ?? []).map { JSONValue.object($0) }
         try await registry.applySettings(sourceId: sourceId, values: values, declarations: declarations)
         if let instance = instances[sourceId], await instance.supports(.onSettingChanged) {
             for (key, value) in values {

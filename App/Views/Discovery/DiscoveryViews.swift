@@ -19,7 +19,8 @@ public struct ExploreView: View {
     @State private var pagination = PaginationCursorState()
     @State private var filters: [SearchFilter] = []
     @State private var filterValues: [String: JSONValue] = [:]
-    @State private var isLoading = false
+    @State private var isLoading = true
+    @State private var hasLoadedPage = false
     @State private var errorMessage: String?
 
     @State private var showFilterSheet = false
@@ -250,7 +251,7 @@ public struct ExploreView: View {
 
     private var listModeView: some View {
         List {
-            if pagination.isLoading && items.isEmpty {
+            if (!hasLoadedPage || isLoading || pagination.isLoading) && items.isEmpty {
                 HStack {
                     Spacer()
                     ProgressView("加载中...")
@@ -344,8 +345,8 @@ public struct ExploreView: View {
 
     private func loadSelected(forceRefresh: Bool) async {
         guard let vm = viewModel, let entry = selectedEntry else { return }
+        isLoading = true
         if entry.hasHome {
-            isLoading = true
             await vm.loadHome(for: entry.key, forceRefresh: forceRefresh)
             sections = await vm.currentSections
             filters = await vm.currentFilters
@@ -363,6 +364,7 @@ public struct ExploreView: View {
             filters = await vm.currentFilters
             filterValues = await vm.currentFilterValues
             errorMessage = await vm.error
+            hasLoadedPage = true
             isLoading = pagination.isLoading
         }
     }
@@ -416,7 +418,7 @@ public struct CategoryView: View {
     @State private var sources: [CategorySource] = []
     @State private var selectedSourceId: String?
     @State private var groups: [CategoryGroup] = []
-    @State private var isLoading = false
+    @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var selectedEntry: CategoryEntry?
 
@@ -603,6 +605,8 @@ public struct CategoryListView: View {
     @State private var filters: [SearchFilter] = []
     @State private var filterValues: [String: JSONValue] = [:]
     @State private var pagination = PaginationCursorState()
+    @State private var isLoading = true
+    @State private var hasLoaded = false
     @State private var errorMessage: String?
 
     @State private var showFilterSheet = false
@@ -617,7 +621,7 @@ public struct CategoryListView: View {
 
     public var body: some View {
         List {
-            if pagination.isLoading && items.isEmpty {
+            if (!hasLoaded || isLoading || pagination.isLoading) && items.isEmpty {
                 HStack {
                     Spacer()
                     ProgressView("加载中...")
@@ -749,6 +753,7 @@ public struct CategoryListView: View {
     }
 
     private func bootstrap() async {
+        isLoading = true
         if viewModel == nil {
             viewModel = CategoryListViewModel(
                 entry: entry,
@@ -756,10 +761,15 @@ public struct CategoryListView: View {
                 preferences: container.categoryPreferences
             )
         }
-        guard let vm = viewModel else { return }
+        guard let vm = viewModel else {
+            isLoading = false
+            return
+        }
         await vm.loadFilters()
         await vm.loadPage(navigation: ListNavigation(page: 1), forceRefresh: false)
         await syncState(from: vm)
+        hasLoaded = true
+        isLoading = false
     }
 
     private func refresh() async {
@@ -1291,6 +1301,8 @@ public struct SearchResultsView: View {
     @State private var applyLocalFilters = true
     @State private var results: [ComicSummary] = []
     @State private var pagination = PaginationCursorState()
+    @State private var isSearching = true
+    @State private var hasLoaded = false
     @State private var errorMessage: String?
 
     @State private var showConditionsSheet = false
@@ -1346,7 +1358,7 @@ public struct SearchResultsView: View {
             Divider()
 
             List {
-                if pagination.isLoading && results.isEmpty {
+                if (!hasLoaded || isSearching || pagination.isLoading) && results.isEmpty {
                     HStack {
                         Spacer()
                         ProgressView("搜索中...")
@@ -1462,13 +1474,17 @@ public struct SearchResultsView: View {
     }
 
     private func bootstrap() async {
+        isSearching = true
         if viewModel == nil {
             viewModel = SearchViewModel(
                 searchRepository: container.searchRepository,
                 comicRepository: container.comicRepository
             )
         }
-        guard let vm = viewModel else { return }
+        guard let vm = viewModel else {
+            isSearching = false
+            return
+        }
         await vm.loadSources()
         if let initialSourceId {
             await vm.selectSource(initialSourceId)
@@ -1482,8 +1498,12 @@ public struct SearchResultsView: View {
 
     private func runSearch() async {
         guard let vm = viewModel else { return }
+        isSearching = true
+        errorMessage = nil
         await vm.search(query, recordHistory: true)
         await syncState(from: vm)
+        hasLoaded = true
+        isSearching = false
     }
 
     private func nextPage() async {

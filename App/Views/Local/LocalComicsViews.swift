@@ -14,7 +14,7 @@ public struct LocalComicsView: View {
     @State private var isSearchBarVisible: Bool = false
     @State private var isSelecting: Bool = false
     @State private var selectedIds: Set<String> = []
-    @State private var isLoading: Bool = false
+    @State private var isLoading: Bool = true
     @State private var errorMessage: String?
     @State private var statusBanner: String?
     @State private var statusToastTask: Task<Void, Never>?
