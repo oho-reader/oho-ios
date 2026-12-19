@@ -986,6 +986,7 @@ public struct DownloadSettingsView: View {
     @State private var wifiOnly: Bool = false
     @State private var coverCacheBytes: Int = 0
     @State private var isClearing: Bool = false
+    @State private var toastMessage: String?
 
     public init() {}
 
@@ -1032,10 +1033,14 @@ public struct DownloadSettingsView: View {
                 Button(role: .destructive) {
                     Task {
                         guard let viewModel else { return }
+                        let beforeBytes = coverCacheBytes
                         isClearing = true
                         defer { isClearing = false }
                         await viewModel.clearCoverCache()
+                        CoverMemoryCache.shared.clear()
                         coverCacheBytes = await viewModel.coverCacheBytes
+                        let freed = max(0, beforeBytes - coverCacheBytes)
+                        toastMessage = freed > 0 ? "已清理 \(formattedBytes(freed)) 封面缓存" : "封面缓存已清空"
                     }
                 } label: {
                     HStack {
@@ -1052,6 +1057,7 @@ public struct DownloadSettingsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("下载与缓存")
         .navigationBarTitleDisplayMode(.inline)
+        .transientToast($toastMessage)
         .task {
             if viewModel == nil {
                 viewModel = makeSettingsViewModel(from: container)

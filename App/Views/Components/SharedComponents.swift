@@ -1,3 +1,4 @@
+import ImageIO
 import OhoCore
 import SwiftUI
 import UIKit
@@ -285,6 +286,32 @@ final class CoverMemoryCache {
         let cost = max(1, pixels * 4)
         cache.setObject(image, forKey: key as NSString, cost: cost)
     }
+
+    func clear() {
+        cache.removeAllObjects()
+    }
+}
+
+/// Off-main-thread downsampled cover decoder matching Flutter's `ResizeImage` / `decodeComicThumbnail`.
+private func decodeCoverThumbnail(data: Data, maxPixelSize: CGFloat) async -> UIImage? {
+    let targetPixels = max(128, min(maxPixelSize, 2048))
+    return await Task.detached(priority: .utility) {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: targetPixels,
+        ]
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        {
+            return UIImage(cgImage: cgImage)
+        }
+        if let fallback = UIImage(data: data) {
+            return await fallback.byPreparingForDisplay() ?? fallback
+        }
+        return nil
+    }.value
 }
 
 // MARK: - Justified Flow Layout
@@ -420,8 +447,10 @@ struct ComicCoverImageView: View {
         }
         isLoading = true
         defer { isLoading = false }
+        let maxPointSide = max(width ?? 128, height ?? 160)
+        let maxPixels = maxPointSide * 3.0
         if let data = try? await container.comicRepository.cover(for: comic),
-            let decoded = UIImage(data: data)
+            let decoded = await decodeCoverThumbnail(data: data, maxPixelSize: maxPixels)
         {
             CoverMemoryCache.shared.store(decoded, forKey: key)
             image = decoded

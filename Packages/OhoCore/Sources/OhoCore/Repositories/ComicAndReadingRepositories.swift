@@ -529,6 +529,11 @@ public actor ComicCacheRetention {
                 retain(item.comic)
             }
         }
+        if let tasks = await downloadRepository?.tasks() {
+            for task in tasks {
+                retain(task.content.comic)
+            }
+        }
 
         await comicCache.updateRetention(comicKeys)
         await coverCache.updateRetention(coverKeys)

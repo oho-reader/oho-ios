@@ -321,11 +321,44 @@ public actor UserDefaultsPreferencesStore: PreferencesStore {
     }
 
     public func importBackup(_ values: [String: JSONValue]) async throws {
-        var changed: Set<PrefKey> = []
+        // Pre-validate every entry before mutating UserDefaults (atomic validation).
+        var validated: [(PrefKey, JSONValue)] = []
+        validated.reserveCapacity(values.count)
+        var providedKeys: Set<PrefKey> = []
         for (name, value) in values {
             guard let key = PrefKey(rawValue: name), key.isBackedUp else {
                 throw PreferencesError.disallowedBackupKey(name)
             }
+            if !value.isNull {
+                switch key.valueType {
+                case .string, .jsonMap:
+                    guard value.stringValue != nil else {
+                        throw PreferencesError.typeMismatch(key: key, expected: key.valueType)
+                    }
+                case .boolean:
+                    guard value.boolValue != nil else {
+                        throw PreferencesError.typeMismatch(key: key, expected: .boolean)
+                    }
+                case .stringList:
+                    guard let list = value.arrayValue, list.allSatisfy({ $0.stringValue != nil }) else {
+                        throw PreferencesError.typeMismatch(key: key, expected: .stringList)
+                    }
+                }
+            }
+            providedKeys.insert(key)
+            validated.append((key, value))
+        }
+
+        var changed: Set<PrefKey> = []
+        // Clear omitted backup-eligible keys to match Flutter `PreferencesStore.restoreBackup`.
+        for key in PrefKey.allCases where key.isBackedUp && !providedKeys.contains(key) {
+            if defaults.object(forKey: storageKey(key)) != nil {
+                defaults.removeObject(forKey: storageKey(key))
+                changed.insert(key)
+            }
+        }
+
+        for (key, value) in validated {
             if value.isNull {
                 defaults.removeObject(forKey: storageKey(key))
                 changed.insert(key)
@@ -333,24 +366,17 @@ public actor UserDefaultsPreferencesStore: PreferencesStore {
             }
             switch key.valueType {
             case .string, .jsonMap:
-                guard let str = value.stringValue else {
-                    throw PreferencesError.typeMismatch(key: key, expected: key.valueType)
+                if let str = value.stringValue {
+                    defaults.set(str, forKey: storageKey(key))
                 }
-                try await setString(key, str)
             case .boolean:
-                guard let flag = value.boolValue else {
-                    throw PreferencesError.typeMismatch(key: key, expected: .boolean)
+                if let flag = value.boolValue {
+                    defaults.set(flag, forKey: storageKey(key))
                 }
-                try await setBool(key, flag)
             case .stringList:
-                guard let list = value.arrayValue else {
-                    throw PreferencesError.typeMismatch(key: key, expected: .stringList)
+                if let list = value.arrayValue {
+                    defaults.set(list.compactMap(\.stringValue), forKey: storageKey(key))
                 }
-                let strings = list.compactMap(\.stringValue)
-                guard strings.count == list.count else {
-                    throw PreferencesError.typeMismatch(key: key, expected: .stringList)
-                }
-                try await setStringList(key, strings)
             }
             changed.insert(key)
         }

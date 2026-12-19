@@ -54,6 +54,21 @@ public actor ComicCache {
     private var retained: Set<String> = []
     private var dirty = false
     private var loaded = false
+    private var flushTask: Task<Void, Never>?
+
+    private func markDirty() {
+        dirty = true
+        guard indexURL != nil, flushTask == nil else { return }
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            await self?.runScheduledFlush()
+        }
+    }
+
+    private func runScheduledFlush() {
+        flushTask = nil
+        try? flush()
+    }
 
     public init(directory: URL? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
         self.directory = directory
@@ -207,6 +222,8 @@ public actor ComicCache {
 
     public func flush() throws {
         initialize()
+        flushTask?.cancel()
+        flushTask = nil
         guard dirty, let indexURL else { return }
         var retainedDetails: [String: JSONValue] = [:]
         for (key, value) in details where retained.contains(key) {
@@ -236,6 +253,8 @@ public actor ComicCache {
         comicEpochs.removeAll()
         retained.removeAll()
         dirty = false
+        flushTask?.cancel()
+        flushTask = nil
         if let indexURL {
             try? FileManager.default.removeItem(at: indexURL)
         }
@@ -293,6 +312,23 @@ public actor CoverCache {
         directory?.appendingPathComponent("index.json")
     }
 
+    private static let touchThrottleMs: Int64 = 5 * 60 * 1000
+    private var flushTask: Task<Void, Never>?
+
+    private func markDirty() {
+        dirty = true
+        guard indexURL != nil, flushTask == nil else { return }
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            await self?.runScheduledFlush()
+        }
+    }
+
+    private func runScheduledFlush() {
+        flushTask = nil
+        try? flush()
+    }
+
     private func fileURL(for key: String) -> URL? {
         directory?.appendingPathComponent(sha256Hex(key))
     }
@@ -337,17 +373,21 @@ public actor CoverCache {
         guard let data else {
             entries.removeValue(forKey: key)
             recomputeTotalBytes()
-            dirty = true
+            markDirty()
             return nil
         }
-        entry.usedAt = timestampMs()
-        entries[key] = entry
-        dirty = true
+        let now = timestampMs()
+        if now - entry.usedAt >= Self.touchThrottleMs {
+            entry.usedAt = now
+            entries[key] = entry
+            markDirty()
+        }
         return data
     }
 
     public func put(key: String, data: Data) throws {
         ensureLoaded()
+        guard data.count <= maxBytes else { return }
         if let fileURL = fileURL(for: key) {
             try atomicWrite(data, to: fileURL)
         } else {
@@ -356,7 +396,7 @@ public actor CoverCache {
         entries[key] = CoverEntry(usedAt: timestampMs(), size: data.count)
         recomputeTotalBytes()
         evictIfNeeded()
-        dirty = true
+        markDirty()
     }
 
     public func remove(key: String) {
@@ -367,7 +407,7 @@ public actor CoverCache {
             try? FileManager.default.removeItem(at: fileURL)
         }
         recomputeTotalBytes()
-        dirty = true
+        markDirty()
     }
 
     public func updateRetention(_ retainedKeys: Set<String>) {
@@ -382,6 +422,8 @@ public actor CoverCache {
 
     public func clear() {
         ensureLoaded()
+        flushTask?.cancel()
+        flushTask = nil
         entries.removeAll()
         memoryFallback.removeAll()
         currentBytes = 0
@@ -400,6 +442,8 @@ public actor CoverCache {
 
     public func flush() throws {
         ensureLoaded()
+        flushTask?.cancel()
+        flushTask = nil
         guard dirty, let indexURL else { return }
         var entriesJSON: [String: JSONValue] = [:]
         for (key, entry) in entries {
