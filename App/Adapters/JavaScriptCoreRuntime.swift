@@ -195,6 +195,13 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
 
     // MARK: - Host Bridge
 
+    private final class UncheckedJSValueBox: @unchecked Sendable {
+        let value: JSValue
+        init(_ value: JSValue) {
+            self.value = value
+        }
+    }
+
     private func installHostBridge(in ctx: JSContext, handler: @escaping SourceHostHandler) {
         let queue = self.queue
         let hostBlock: @convention(block) (JSValue, JSValue) -> JSValue = { [weak self] methodVal, argsVal in
@@ -203,9 +210,11 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
             guard let promiseCtor = ctx.objectForKeyedSubscript("Promise") else {
                 return JSValue(undefinedIn: ctx)
             }
+            let runtime = self
 
             let executor: @convention(block) (JSValue, JSValue) -> Void = { resolve, _ in
-                Task {
+                let resolveBox = UncheckedJSValueBox(resolve)
+                Task { [weak runtime] in
                     let envelope: Result<SourceHostBridgeValue, Error>
                     do {
                         let response = try await handler(method, bridgeArgs)
@@ -214,10 +223,10 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
                         envelope = .failure(error)
                     }
 
-                    queue.async { [weak self] in
-                        guard let self,
-                            !self.stateLock.withLock({ self.closed }),
-                            let activeContext = self.context
+                    queue.async { [weak runtime] in
+                        guard let runtime,
+                            !runtime.stateLock.withLock({ runtime.closed }),
+                            let activeContext = runtime.context
                         else {
                             return
                         }
@@ -243,7 +252,7 @@ public final class JavaScriptCoreRuntime: JSRuntime, @unchecked Sendable {
                             responseObject?.setObject(false, forKeyedSubscript: "ok" as NSString)
                             responseObject?.setObject(errDict, forKeyedSubscript: "error" as NSString)
                         }
-                        resolve.call(withArguments: [responseObject as Any])
+                        resolveBox.value.call(withArguments: [responseObject as Any])
                     }
                 }
             }
