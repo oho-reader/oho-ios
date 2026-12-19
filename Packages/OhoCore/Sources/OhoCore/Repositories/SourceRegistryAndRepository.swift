@@ -743,6 +743,7 @@ public actor SourceRepository {
             stateStore: stateStore,
             imageService: imageService,
             webViewService: webViewService,
+            log: logRef,
             settingsReader: { key in
                 let all = try await registryRef.loadSettings(sourceId: sourceId)
                 return all[key]

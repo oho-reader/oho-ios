@@ -149,6 +149,12 @@ public struct DiagnosticsView: View {
                 viewModel = DiagnosticsViewModel(diagnosticsRepository: container.diagnosticsRepository)
             }
             await refresh()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled, let viewModel else { break }
+                await viewModel.checkForUpdates()
+                await syncState()
+            }
         }
         .sheet(isPresented: $showFilterSheet) {
             NavigationStack {

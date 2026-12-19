@@ -36,6 +36,7 @@ public actor ComicRepository {
     public let snapshotRepository: ComicSnapshotRepository?
     public let followingRepository: FollowingRepository?
     public let httpTransport: (any HTTPTransport)?
+    public let log: AppLog?
 
     private var inFlightDetails: [String: Task<ComicDetails, Error>] = [:]
 
@@ -47,7 +48,8 @@ public actor ComicRepository {
         coverCache: CoverCache = CoverCache(),
         snapshotRepository: ComicSnapshotRepository? = nil,
         followingRepository: FollowingRepository? = nil,
-        httpTransport: (any HTTPTransport)? = nil
+        httpTransport: (any HTTPTransport)? = nil,
+        log: AppLog? = nil
     ) {
         self.sourceRepository = sourceRepository
         self.importedComicsRepository = importedComicsRepository
@@ -57,13 +59,16 @@ public actor ComicRepository {
         self.snapshotRepository = snapshotRepository
         self.followingRepository = followingRepository
         self.httpTransport = httpTransport
+        self.log = log
     }
 
     public func details(identity: ComicIdentity, forceRefresh: Bool = false) async throws -> ComicDetails {
         if identity.source == "local" {
             return try await loadLocalDetails(comicId: identity.id)
         }
-        if !forceRefresh, let cached = await comicCache.getDetail(for: identity) {
+        if !forceRefresh, let cached = await comicCache.getDetail(for: identity),
+            !cached.chapters.isEmpty || cached.readingMode == "gallery"
+        {
             return cached
         }
         return try await refreshInformation(identity: identity)
@@ -293,11 +298,28 @@ public actor ComicRepository {
         let supportsGallery = await instance.supports(.getGallery)
         let isGallery = chapterId == galleryChapterId && supportsGallery
         let unit: ReadingUnit
-        if isGallery {
-            unit = try await instance.getGallery(comicId: comic.id)
-        } else {
-            unit = try await instance.getChapter(comicId: comic.id, chapterId: chapterId)
+        do {
+            if isGallery {
+                unit = try await instance.getGallery(comicId: comic.id)
+            } else {
+                unit = try await instance.getChapter(comicId: comic.id, chapterId: chapterId)
+            }
+        } catch {
+            await log?.error(
+                tag: "reader",
+                message: "Load chapter failed",
+                sourceId: comic.sourceId,
+                fields: ["comicId": comic.id, "chapterId": chapterId],
+                error: "\(error)"
+            )
+            throw error
         }
+        await log?.debug(
+            tag: "reader",
+            message: "Loaded chapter (\(unit.pages.count) pages)",
+            sourceId: comic.sourceId,
+            fields: ["comicId": comic.id, "chapterId": chapterId, "pages": "\(unit.pages.count)"]
+        )
         return RemoteChapterContent(
             comicId: comic.id,
             chapterId: isGallery ? nil : chapterId,

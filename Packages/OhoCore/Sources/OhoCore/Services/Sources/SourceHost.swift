@@ -15,6 +15,7 @@ public actor SourceHost {
     public let imageService: (any ImageHostService)?
     public let webViewService: (any SourceWebViewService)?
     public let budget: SourceCallBudget
+    public let log: AppLog?
 
     private let settingsReader: @Sendable (_ key: String) async throws -> JSONValue?
     private let logHandler: @Sendable (_ message: String, _ fields: [String: JSONValue]) async -> Void
@@ -31,6 +32,7 @@ public actor SourceHost {
         imageService: (any ImageHostService)? = nil,
         webViewService: (any SourceWebViewService)? = nil,
         budget: SourceCallBudget = SourceCallBudget(),
+        log: AppLog? = nil,
         settingsReader: @escaping @Sendable (_ key: String) async throws -> JSONValue? = { _ in nil },
         logHandler: @escaping @Sendable (_ message: String, _ fields: [String: JSONValue]) async -> Void = { _, _ in }
     ) {
@@ -44,6 +46,7 @@ public actor SourceHost {
         self.imageService = imageService
         self.webViewService = webViewService
         self.budget = budget
+        self.log = log
         self.settingsReader = settingsReader
         self.logHandler = logHandler
     }
@@ -155,11 +158,55 @@ public actor SourceHost {
             maxResponseBytes: maxResponseBytes
         )
 
+        let startedAt = Date()
         let response: HTTPResponseData
         do {
             response = try await httpClient.send(request)
         } catch let error as HTTPClientError {
-            throw mapHTTPError(error)
+            let mapped = mapHTTPError(error)
+            let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+            await log?.error(
+                tag: "http",
+                message: "HTTP \(method) failed (\(mapped.code))",
+                sourceId: sourceId,
+                fields: [
+                    "method": method,
+                    "url": rawURL,
+                    "code": mapped.code,
+                    "durationMs": "\(elapsedMs)",
+                ],
+                error: mapped.message
+            )
+            throw mapped
+        }
+
+        let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+        if response.statusCode >= 400 {
+            await log?.warning(
+                tag: "http",
+                message: "HTTP \(method) \(response.statusCode)",
+                sourceId: sourceId,
+                fields: [
+                    "method": method,
+                    "url": response.url.absoluteString,
+                    "status": "\(response.statusCode)",
+                    "bytes": "\(response.body.count)",
+                    "durationMs": "\(elapsedMs)",
+                ]
+            )
+        } else {
+            await log?.debug(
+                tag: "http",
+                message: "HTTP \(method) \(response.statusCode)",
+                sourceId: sourceId,
+                fields: [
+                    "method": method,
+                    "url": response.url.absoluteString,
+                    "status": "\(response.statusCode)",
+                    "bytes": "\(response.body.count)",
+                    "durationMs": "\(elapsedMs)",
+                ]
+            )
         }
 
         var responseHeaders: [String: JSONValue] = [:]

@@ -228,7 +228,8 @@ public final class OhoAppContainer: ObservableObject {
             coverCache: coverCache,
             snapshotRepository: snapshotRepository,
             followingRepository: followingRepository,
-            httpTransport: URLSessionHTTPTransport()
+            httpTransport: URLSessionHTTPTransport(),
+            log: appLog
         )
         self.comicRepository = comicRepository
 
@@ -300,8 +301,10 @@ public final class OhoAppContainer: ObservableObject {
 
             isReady = true
             startupError = nil
+            await appLog.info(tag: "app", message: "App initialized")
         } catch {
             startupError = "\(error)"
+            await appLog.error(tag: "app", message: "App initialization failed", error: "\(error)")
         }
     }
 

@@ -322,15 +322,58 @@ public actor SourceInstance {
         }
         let runtime = self.runtime
         let isTransform = method == .transformImage
+        let startedAt = Date()
+        var logFields: [String: String] = ["method": method.rawValue]
+        if let comicId = args.objectValue?["comicId"]?.stringValue {
+            logFields["comicId"] = comicId
+        }
+        if let chapterId = args.objectValue?["chapterId"]?.stringValue {
+            logFields["chapterId"] = chapterId
+        }
+        if let query = args.objectValue?["query"]?.stringValue {
+            logFields["query"] = query
+        }
         let result: SourceHostBridgeValue
         do {
             result = try await budget.run(isTransformImage: isTransform) {
                 try await runtime.invoke(method: method.rawValue, args: .json(args))
             }
-        } catch let error as SourceException where error.code == "timeout" {
-            await runtime.close()
+        } catch let error as SourceException {
+            if error.code == "timeout" {
+                await runtime.close()
+            }
+            let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+            logFields["code"] = error.code
+            logFields["durationMs"] = "\(elapsedMs)"
+            await host.log?.error(
+                tag: "source",
+                message: "\(method.rawValue) failed: \(error.code)",
+                sourceId: manifest.id,
+                fields: logFields,
+                error: error.message,
+                stack: error.stack
+            )
+            throw error
+        } catch {
+            let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+            logFields["durationMs"] = "\(elapsedMs)"
+            await host.log?.error(
+                tag: "source",
+                message: "\(method.rawValue) failed",
+                sourceId: manifest.id,
+                fields: logFields,
+                error: "\(error)"
+            )
             throw error
         }
+        let elapsedMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+        logFields["durationMs"] = "\(elapsedMs)"
+        await host.log?.debug(
+            tag: "source",
+            message: "\(method.rawValue) completed",
+            sourceId: manifest.id,
+            fields: logFields
+        )
         return result.jsonValue ?? .null
     }
 

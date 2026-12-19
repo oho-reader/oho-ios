@@ -30,6 +30,10 @@ public final class ChapterImageCache: ObservableObject {
 
     public let chapter: any ChapterContent
     public let slots: [PageSlot]
+    private let log: AppLog?
+    private let sourceId: String?
+    private let comicId: String?
+    private let chapterId: String?
 
     @Published public private(set) var completed: Int = 0
 
@@ -45,9 +49,20 @@ public final class ChapterImageCache: ObservableObject {
 
     public var pageCount: Int { slots.count }
 
-    public init(chapter: any ChapterContent, ahead: Int = 3) {
+    public init(
+        chapter: any ChapterContent,
+        ahead: Int = 3,
+        log: AppLog? = nil,
+        sourceId: String? = nil,
+        comicId: String? = nil,
+        chapterId: String? = nil
+    ) {
         self.chapter = chapter
         self.ahead = max(0, ahead)
+        self.log = log
+        self.sourceId = sourceId
+        self.comicId = comicId
+        self.chapterId = chapterId
         self.slots = (0..<max(0, chapter.pageCount)).map { _ in PageSlot() }
     }
 
@@ -248,6 +263,25 @@ public final class ChapterImageCache: ObservableObject {
                 if !(error is CancellationError) {
                     slot.error = "\(error)"
                     self.completed += 1
+                    if let log = self.log {
+                        let sourceId = self.sourceId
+                        let fields: [String: String] = [
+                            "chapter": self.chapter.title,
+                            "page": "\(index + 1)",
+                            "comicId": self.comicId ?? "",
+                            "chapterId": self.chapterId ?? "",
+                        ].filter { !$0.value.isEmpty }
+                        let errText = "\(error)"
+                        Task {
+                            await log.error(
+                                tag: "reading",
+                                message: "Load page \(index + 1) failed",
+                                sourceId: sourceId,
+                                fields: fields,
+                                error: errText
+                            )
+                        }
+                    }
                 }
             }
 

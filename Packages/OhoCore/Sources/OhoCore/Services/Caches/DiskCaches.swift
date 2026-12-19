@@ -153,11 +153,17 @@ public actor ComicCache {
         payload["detailSubtitle"] = detail.detailSubtitle.map { .string($0) } ?? .null
         payload["description"] = detail.description.map { .string($0) } ?? .null
         payload["status"] = detail.status.map { .string($0) } ?? .null
+        if let likesCount = detail.likesCount {
+            payload["likesCount"] = .int(Int64(likesCount))
+        }
+        payload["isLiked"] = .bool(detail.isLiked)
+        payload["canUnlike"] = .bool(detail.canUnlike)
+        payload["chapters"] = .array(detail.chapters.map { .object($0.toJSON()) })
         details[key] = payload
         detailOrder.removeAll { $0 == key }
         detailOrder.append(key)
         evictUnretainedDetails()
-        dirty = true
+        markDirty()
     }
 
     public func comicEpoch(for identity: ComicIdentity) -> Int {

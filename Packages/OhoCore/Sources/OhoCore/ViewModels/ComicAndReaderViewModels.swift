@@ -93,7 +93,7 @@ public actor ComicDetailViewModel {
     public private(set) var sourceName: String = ""
     public private(set) var sourceDisplay: SourceDisplay?
 
-    public func load(forceRefresh: Bool = false) async {
+    public func load(forceRefresh: Bool = true) async {
         isLoading = true
         error = nil
         await refreshSourceCapabilities()
@@ -567,6 +567,7 @@ public actor ReaderViewModel {
     public let imageFavoritesRepository: ImageFavoritesRepository?
     public let followingRepository: FollowingRepository?
     public let readLaterRepository: ReadLaterRepository?
+    public let log: AppLog?
 
     public var canChooseChapters: Bool { session.comic.readingMode != "gallery" }
     public var canSwitchAdjacent: Bool { session.comic.readingMode != "gallery" }
@@ -599,7 +600,8 @@ public actor ReaderViewModel {
         comicRepository: ComicRepository,
         imageFavoritesRepository: ImageFavoritesRepository? = nil,
         followingRepository: FollowingRepository? = nil,
-        readLaterRepository: ReadLaterRepository? = nil
+        readLaterRepository: ReadLaterRepository? = nil,
+        log: AppLog? = nil
     ) {
         self.session = session
         self.readerPreferences = readerPreferences
@@ -607,6 +609,7 @@ public actor ReaderViewModel {
         self.imageFavoritesRepository = imageFavoritesRepository
         self.followingRepository = followingRepository
         self.readLaterRepository = readLaterRepository
+        self.log = log
         self.chapter = session.initialChapter
         self.pageIndex = session.initialPosition.pageIndex
         self.pageOffset = session.initialPosition.pageOffset
@@ -626,6 +629,13 @@ public actor ReaderViewModel {
         } catch {
             self.error = "\(error)"
             isLoading = false
+            await log?.error(
+                tag: "reader",
+                message: "Open chapter failed",
+                sourceId: session.comic.sourceId,
+                fields: ["comicId": session.comic.id, "chapterId": session.initialChapter.id],
+                error: "\(error)"
+            )
         }
     }
 

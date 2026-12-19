@@ -425,7 +425,8 @@ public struct ReaderView: View {
             comicRepository: container.comicRepository,
             imageFavoritesRepository: container.imageFavoritesRepository,
             followingRepository: container.followingRepository,
-            readLaterRepository: container.readLaterRepository
+            readLaterRepository: container.readLaterRepository,
+            log: container.appLog
         )
         viewModel = vm
         isLoading = true
@@ -459,7 +460,14 @@ public struct ReaderView: View {
 
         cache?.dispose()
         if let content = await vm.chapterContent, content.pageCount > 0 {
-            let nextCache = ChapterImageCache(chapter: content, ahead: settings.preloadPages)
+            let nextCache = ChapterImageCache(
+                chapter: content,
+                ahead: settings.preloadPages,
+                log: container.appLog,
+                sourceId: session.comic.sourceId,
+                comicId: session.comic.id,
+                chapterId: chapter.id
+            )
             cache = nextCache
             if session.preloadAll {
                 isPreparingAll = true
