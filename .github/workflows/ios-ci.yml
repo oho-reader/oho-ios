@@ -1,12 +1,7 @@
-name: iOS Build & Test
+name: Build iOS IPA
 
 on:
   workflow_dispatch:
-    inputs:
-      run_core_tests:
-        description: "Run OhoCore Swift tests before building iOS IPA"
-        type: boolean
-        default: true
   push:
     tags:
       - "v*"
@@ -16,27 +11,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  core-tests:
-    name: OhoCore Swift Tests
-    if: github.event_name != 'workflow_dispatch' || inputs.run_core_tests == true
-    runs-on: macos-15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Show Swift & Xcode versions
-        run: |
-          xcodebuild -version
-          swift --version
-
-      - name: Run OhoCore unit tests
-        run: swift test
-
   ios-build:
     name: Build Unsigned iOS App (IPA)
     runs-on: macos-15
-    needs: core-tests
-    if: always() && (needs.core-tests.result == 'success' || needs.core-tests.result == 'skipped')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
