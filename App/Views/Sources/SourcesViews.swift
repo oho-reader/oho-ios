@@ -884,7 +884,6 @@ public struct SourceWebViewSheet: View {
                     guard !isCompleted else { return }
                     isCompleted = true
                     onCancel(webViewRef)
-                    dismiss()
                 } label: {
                     Image(systemName: "xmark")
                 }
@@ -925,9 +924,9 @@ public struct SourceWebViewSheet: View {
                     guard !isCompleted else { return }
                     isCompleted = true
                     onComplete(webViewRef, nil, webViewRef?.url?.absoluteString ?? options.url)
-                    dismiss()
                 }
                 .fontWeight(.semibold)
+                .disabled(isCompleted)
             }
         }
         .onDisappear {
@@ -972,9 +971,6 @@ private struct EphemeralWKWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         coordinator.stopPolling()
-        let store = uiView.configuration.websiteDataStore
-        let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        store.removeData(ofTypes: types, modifiedSince: .distantPast) {}
     }
 
     @MainActor

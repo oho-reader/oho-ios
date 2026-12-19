@@ -77,15 +77,6 @@ struct FavoritesView: View {
                 .padding(.vertical, 8)
             }
 
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-            }
-
             contentList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -349,6 +340,18 @@ struct FavoritesView: View {
             if filtered.isEmpty && (!hasLoadedNetwork || isLoading || networkPagination.isLoading) {
                 ProgressView("加载中...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let errorMessage, filtered.isEmpty {
+                ContentUnavailableView {
+                    Label("加载失败", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("重试") {
+                        Task { await loadNetworkPage(direction: .reset) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if filtered.isEmpty {
                 ContentUnavailableView(
                     "暂无网络收藏",
@@ -618,6 +621,9 @@ struct FavoritesView: View {
                                         folderId: nil,
                                         folderName: source.manifest.name
                                     )
+                                    networkItems = []
+                                    errorMessage = nil
+                                    hasLoadedNetwork = false
                                     showFolderSwitcher = false
                                     Task { await loadNetworkPage(direction: .reset) }
                                 } label: {
@@ -632,6 +638,9 @@ struct FavoritesView: View {
                                             folderId: folder.id,
                                             folderName: "\(source.manifest.name) · \(folder.name)"
                                         )
+                                        networkItems = []
+                                        errorMessage = nil
+                                        hasLoadedNetwork = false
                                         showFolderSwitcher = false
                                         Task { await loadNetworkPage(direction: .reset) }
                                     } label: {
@@ -841,11 +850,21 @@ struct FavoritesView: View {
         }
 
         networkPagination.beginLoad(reset: true)
+        errorMessage = nil
         defer { hasLoadedNetwork = true }
         do {
+            var resolvedFolderId = folderId
+            if resolvedFolderId == nil,
+                let instance = try? await container.sourceRepository.load(sourceId: sourceId),
+                await instance.supports(.getFavoriteFolders)
+            {
+                let folders = try await container.sourceFavoritesRepository.folders(sourceId: sourceId)
+                networkFoldersBySource[sourceId] = folders
+                resolvedFolderId = folders.first?.id
+            }
             let result = try await container.sourceFavoritesRepository.page(
                 sourceId: sourceId,
-                folderId: folderId,
+                folderId: resolvedFolderId,
                 navigation: navigation
             )
             networkItems = result.items
@@ -1016,9 +1035,17 @@ struct FavoritesView: View {
         statusMessage = nil
     }
 
-    private static func formatAddedDate(_ timestampMs: Int64) -> String? {
-        guard timestampMs > 0 else { return nil }
-        let date = Date(timeIntervalSince1970: Double(timestampMs) / 1000.0)
+    private static func formatAddedDate(_ timestamp: Int64) -> String? {
+        guard timestamp > 0 else { return nil }
+        let seconds: TimeInterval
+        if timestamp > 1_000_000_000_000_000 {
+            seconds = Double(timestamp) / 1_000_000.0
+        } else if timestamp > 1_000_000_000_000 {
+            seconds = Double(timestamp) / 1000.0
+        } else {
+            seconds = Double(timestamp)
+        }
+        let date = Date(timeIntervalSince1970: seconds)
         let components = Calendar.current.dateComponents([.year, .month, .day], from: date)
         guard let year = components.year, let month = components.month, let day = components.day else {
             return nil
@@ -1041,7 +1068,10 @@ struct FavoriteSelectionView: View {
     @State private var localLists: [FavoriteList] = []
     @State private var selectedLocalIds: Set<Int> = []
     @State private var supportsNetwork = false
+    @State private var supportsSetFavorite = false
+    @State private var supportsAddRemoveFavorite = false
     @State private var networkFolders: [NetworkFavoriteFolder] = []
+    @State private var initialNetworkIds: Set<String> = []
     @State private var selectedNetworkIds: Set<String> = []
     @State private var showCreateLocalAlert = false
     @State private var showCreateNetworkAlert = false
@@ -1208,19 +1238,25 @@ struct FavoriteSelectionView: View {
             if let source = installed.first(where: { $0.manifest.id == comic.sourceId }),
                 let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id)
             {
-                let hasFolders = await instance.supports(.getFavoriteFolders)
-                let hasComics = await instance.supports(.getFavoriteComics)
-                if hasFolders || hasComics {
+                let canSet = await instance.supports(.setFavorite)
+                let canAdd = await instance.supports(.addFavorite)
+                let canRemove = await instance.supports(.removeFavorite)
+                supportsSetFavorite = canSet
+                supportsAddRemoveFavorite = canAdd || canRemove
+                if canSet || canAdd || canRemove {
                     supportsNetwork = true
                     networkFolders =
                         (try? await container.sourceFavoritesRepository.folders(sourceId: comic.sourceId)) ?? []
-                    let states =
-                        (try? await container.sourceFavoritesRepository.states(
-                            sourceId: comic.sourceId,
-                            comicIds: [comic.id]
-                        )) ?? []
-                    if let ids = states.first?.folderIds {
-                        selectedNetworkIds = Set(ids)
+                    if await instance.supports(.getFavoriteStates) {
+                        let states =
+                            (try? await container.sourceFavoritesRepository.states(
+                                sourceId: comic.sourceId,
+                                comicIds: [comic.id]
+                            )) ?? []
+                        if let ids = states.first?.folderIds {
+                            initialNetworkIds = Set(ids)
+                            selectedNetworkIds = Set(ids)
+                        }
                     }
                 }
             }
@@ -1233,16 +1269,34 @@ struct FavoriteSelectionView: View {
         isSaving = true
         defer { isSaving = false }
         do {
-            // Persist BOTH local and (when supported) network selections so switching tabs never drops edits.
+            // Persist local selection; only call network favorite APIs when the user actually changed network folders.
             let item = FavoriteItem(identity: comic.identity, title: comic.title, summary: comic)
             try await container.favoritesRepository.setLists(item, listIds: selectedLocalIds)
-            if supportsNetwork {
-                _ = try await container.sourceFavoritesRepository.set(
-                    sourceId: comic.sourceId,
-                    comicId: comic.id,
-                    isFavorited: !selectedNetworkIds.isEmpty,
-                    folderIds: Array(selectedNetworkIds)
-                )
+            if supportsNetwork && selectedNetworkIds != initialNetworkIds {
+                if supportsSetFavorite {
+                    _ = try await container.sourceFavoritesRepository.set(
+                        sourceId: comic.sourceId,
+                        comicId: comic.id,
+                        isFavorited: !selectedNetworkIds.isEmpty,
+                        folderIds: Array(selectedNetworkIds)
+                    )
+                } else if supportsAddRemoveFavorite {
+                    for addedId in selectedNetworkIds.subtracting(initialNetworkIds) {
+                        try await container.sourceFavoritesRepository.add(
+                            sourceId: comic.sourceId,
+                            comicId: comic.id,
+                            folderId: addedId
+                        )
+                    }
+                    for removedId in initialNetworkIds.subtracting(selectedNetworkIds) {
+                        try await container.sourceFavoritesRepository.remove(
+                            sourceId: comic.sourceId,
+                            comicId: comic.id,
+                            folderId: removedId
+                        )
+                    }
+                }
+                initialNetworkIds = selectedNetworkIds
             }
             onSaved()
             dismiss()

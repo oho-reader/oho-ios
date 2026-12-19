@@ -523,6 +523,8 @@ public final class WKWebViewSourceSession: ObservableObject, SourceWebViewServic
             activeRequest = nil
             return
         }
+        // Claim continuation immediately before any await so cancel() can never double-resume it.
+        continuation = nil
         let fallbackURL = activeRequest?.options.url ?? ""
         let cookies: [StoredCookie]
         let userAgent: String
@@ -537,7 +539,6 @@ public final class WKWebViewSourceSession: ObservableObject, SourceWebViewServic
             currentURL = fallbackURL
         }
         let payload = WebViewOpenResult(url: currentURL, result: result, cookies: cookies, userAgent: userAgent)
-        continuation = nil
         activeRequest = nil
         pending.resume(returning: payload)
         if let webView {

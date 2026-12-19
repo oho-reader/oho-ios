@@ -36,7 +36,7 @@ public struct DiagnosticsView: View {
 
                 if !entries.isEmpty {
                     Section {
-                        ForEach(entries) { entry in
+                        ForEach(entries.reversed()) { entry in
                             logRow(entry)
                         }
                     } header: {
