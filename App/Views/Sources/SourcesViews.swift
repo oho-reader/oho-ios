@@ -24,13 +24,7 @@ public struct SourcesView: View {
     @State private var pendingDeleteSource: InstalledSource?
     @State private var showDeleteConfirm: Bool = false
 
-    private static let scriptTypes: [UTType] = {
-        var types: [UTType] = [.javaScript]
-        if let js = UTType(filenameExtension: "js") {
-            types.append(js)
-        }
-        return types
-    }()
+    private static let scriptTypes: [UTType] = [.item]
 
     public init() {}
 
@@ -91,8 +85,7 @@ public struct SourcesView: View {
         }
         .fileImporter(
             isPresented: $showFileImporter,
-            allowedContentTypes: Self.scriptTypes,
-            allowsMultipleSelection: false
+            allowedContentTypes: Self.scriptTypes
         ) { result in
             Task { await handleScriptImport(result) }
         }
@@ -296,12 +289,12 @@ public struct SourcesView: View {
         }
     }
 
-    private func handleScriptImport(_ result: Result<[URL], Error>) async {
+    private func handleScriptImport(_ result: Result<URL, Error>) async {
+        await initializeIfNeeded()
         switch result {
         case .failure(let error):
             errorMessage = "\(error)"
-        case .success(let urls):
-            guard let url = urls.first else { return }
+        case .success(let url):
             do {
                 let data = try DocumentPickerIO.readSecurityScopedData(from: url)
                 guard let script = String(data: data, encoding: .utf8) else {

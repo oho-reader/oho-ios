@@ -547,7 +547,15 @@ public enum DocumentPickerIO: Sendable {
                 url.stopAccessingSecurityScopedResource()
             }
         }
-        return try Data(contentsOf: url)
+        var coordinatorError: NSError?
+        var readResult: Result<Data, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinatorError) { coordinatedURL in
+            readResult = Result { try Data(contentsOf: coordinatedURL) }
+        }
+        if let coordinatorError {
+            throw coordinatorError
+        }
+        return try (readResult ?? Result { try Data(contentsOf: url) }).get()
     }
 
     public static func writeTemporaryExport(data: Data, filename: String) throws -> URL {

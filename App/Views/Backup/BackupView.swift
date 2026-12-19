@@ -34,16 +34,7 @@ public struct BackupView: View {
     @State private var shareURL: URL?
     @State private var showShareSheet: Bool = false
 
-    private static let backupUTTypes: [UTType] = {
-        var types: [UTType] = [.data]
-        if let appType = UTType(filenameExtension: "ohobackup") {
-            types.append(appType)
-        }
-        if let favType = UTType(filenameExtension: "ohofavorites") {
-            types.append(favType)
-        }
-        return types
-    }()
+    private static let backupUTTypes: [UTType] = [.item]
 
     public init(favoritesOnly: Bool = false) {
         self.favoritesOnly = favoritesOnly
@@ -209,8 +200,7 @@ public struct BackupView: View {
         }
         .fileImporter(
             isPresented: $showFileImporter,
-            allowedContentTypes: Self.backupUTTypes,
-            allowsMultipleSelection: false
+            allowedContentTypes: Self.backupUTTypes
         ) { result in
             Task { await handleImportFile(result) }
         }
@@ -345,12 +335,11 @@ public struct BackupView: View {
         }
     }
 
-    private func handleImportFile(_ result: Result<[URL], Error>) async {
+    private func handleImportFile(_ result: Result<URL, Error>) async {
         switch result {
         case .failure(let error):
             errorMessage = "\(error)"
-        case .success(let urls):
-            guard let url = urls.first else { return }
+        case .success(let url):
             do {
                 let data = try DocumentPickerIO.readSecurityScopedData(from: url)
                 pendingImportData = data

@@ -587,13 +587,7 @@ public struct ImportComicsSheet: View {
     @State private var result: ImportResult?
     @State private var errorMessage: String?
 
-    private static let supportedTypes: [UTType] = {
-        var types: [UTType] = [.zip]
-        if let cbz = UTType(filenameExtension: "cbz") {
-            types.append(cbz)
-        }
-        return types
-    }()
+    private static let supportedTypes: [UTType] = [.zip, .archive, .data, .item]
 
     public init() {}
 
