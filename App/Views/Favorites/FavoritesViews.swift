@@ -19,6 +19,7 @@ struct FavoritesView: View {
     @State private var historyByKey: [String: HistoryEntry] = [:]
     @State private var viewSettings = FavoriteViewSettings()
     @State private var searchQuery = ""
+    @State private var isSearchBarVisible = false
     @State private var sourceNames: [String: String] = [:]
     @State private var networkSources: [InstalledSource] = []
     @State private var networkFoldersBySource: [String: [NetworkFavoriteFolder]] = [:]
@@ -45,6 +46,30 @@ struct FavoritesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if isSearchBarVisible, case .local = mode {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("搜索收藏", text: $searchQuery)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+
             if let errorMessage {
                 Text(errorMessage)
                     .font(.footnote)
@@ -64,6 +89,7 @@ struct FavoritesView: View {
             }
 
             contentList
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if case .network = mode {
                 ComicPaginationBarView(
@@ -89,7 +115,6 @@ struct FavoritesView: View {
             }
         }
         .navigationTitle(currentTitle)
-        .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索收藏")
         .onChange(of: searchQuery) { _, newValue in
             Task {
                 if case .local = mode, let localVM {
@@ -115,6 +140,18 @@ struct FavoritesView: View {
                             Image(systemName: "line.3.horizontal.decrease.circle")
                         }
                         .accessibilityLabel("筛选与排序")
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isSearchBarVisible.toggle()
+                                if !isSearchBarVisible {
+                                    searchQuery = ""
+                                }
+                            }
+                        } label: {
+                            Image(systemName: isSearchBarVisible ? "magnifyingglass.circle.fill" : "magnifyingglass")
+                        }
+                        .accessibilityLabel("搜索收藏")
                     }
 
                     folderMenu

@@ -899,14 +899,6 @@ public struct SearchView: View {
                             .font(.caption)
                         }
                     }
-                } else if suggestions.isEmpty && inputSuggestions.isEmpty {
-                    Section {
-                        ContentUnavailableView(
-                            "开始搜索",
-                            systemImage: "magnifyingglass",
-                            description: Text("输入关键词、标签，或粘贴漫画 ID/URL")
-                        )
-                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -947,6 +939,13 @@ public struct SearchView: View {
         }
         .task {
             await bootstrap()
+        }
+        .onAppear {
+            Task {
+                guard let vm = viewModel else { return }
+                await vm.loadHistory()
+                history = await vm.history
+            }
         }
     }
 
@@ -1072,6 +1071,13 @@ public struct SearchView: View {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         isSearchFocused = false
+        Task {
+            try? await container.searchRepository.addHistory(trimmed)
+            if let vm = viewModel {
+                await vm.loadHistory()
+                history = await vm.history
+            }
+        }
         submittedSearch = SearchNavigationTarget(query: trimmed, sourceId: selectedSourceId)
     }
 

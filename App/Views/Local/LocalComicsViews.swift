@@ -46,20 +46,22 @@ public struct LocalComicsView: View {
                 }
             }
 
-            if items.isEmpty && !isLoading {
-                ContentUnavailableView(
-                    "暂无本地漫画",
-                    systemImage: "tray",
-                    description: Text("导入 ZIP/CBZ 压缩包，或从漫画详情页下载章节。")
-                )
-                .listRowBackground(Color.clear)
-            } else {
+            if !items.isEmpty {
                 ForEach(items) { item in
                     row(for: item)
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .overlay {
+            if items.isEmpty && !isLoading {
+                ContentUnavailableView(
+                    "暂无本地漫画",
+                    systemImage: "tray",
+                    description: Text("导入压缩包或目录，或从漫画详情页下载章节。")
+                )
+            }
+        }
         .navigationTitle("本地漫画")
         .searchable(text: $searchText, prompt: "搜索标题或作者")
         .onChange(of: searchText) { _, next in
