@@ -324,6 +324,58 @@ struct DownloadRepositoryTests {
 
         await repo.close()
     }
+
+    @Test("enqueue and resume automatically start downloads without manual trigger")
+    func autoStartOnEnqueueAndResume() async throws {
+        let root = try makeTempDir("downloads-autostart")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = DownloadPreferences(store: InMemoryPreferencesStore())
+        let fileStore = DownloadFileStore(rootDirectory: root.appendingPathComponent("pages"))
+        let coverStore = DownloadCoverStore(rootDirectory: root.appendingPathComponent("covers"))
+
+        let pageData = Data([0xAA, 0xBB])
+        let repo = DownloadRepository(
+            store: db.downloads,
+            fileStore: fileStore,
+            coverStore: coverStore,
+            preferences: prefs,
+            chapterLoader: { _, _ in
+                DownloadLoadedChapter(
+                    pages: [.object(["i": .int(0)])],
+                    fetchPage: { _ in pageData }
+                )
+            },
+            initialConnectivity: .wifi
+        )
+
+        let comic = ComicSummary(sourceId: "demo", id: "c2", title: "Comic Two")
+        let ch1 = ChapterInfo(id: "ch1", title: "Chapter 1", order: 1)
+        let ch2 = ChapterInfo(id: "ch2", title: "Chapter 2", order: 2)
+
+        // Enqueue on Wi-Fi starts downloading immediately without calling runNextIfPossible().
+        let r1 = try await repo.enqueue(comic: comic, chapter: ch1, pageCount: 1)
+        #expect(r1.added == 1)
+        await repo.waitForActiveTasks()
+        #expect(await repo.tasks().isEmpty)
+        #expect(await repo.contains(comic: comic.identity, chapterId: "ch1"))
+
+        // Enqueue offline -> stays queued; pause then go online -> stays paused; resume -> starts and completes.
+        await repo.updateNetwork(.none)
+        _ = try await repo.enqueue(comic: comic, chapter: ch2, pageCount: 1)
+        let queuedId = try #require(await repo.tasks().first?.id)
+        try await repo.pause(taskId: queuedId)
+        await repo.updateNetwork(.wifi)
+        #expect(await repo.tasks().first?.state == .paused)
+
+        try await repo.resume(taskId: queuedId)
+        await repo.waitForActiveTasks()
+        #expect(await repo.tasks().isEmpty)
+        #expect(await repo.contains(comic: comic.identity, chapterId: "ch2"))
+
+        await repo.close()
+    }
 }
 
 // MARK: - BackupRepository Tests
@@ -421,6 +473,122 @@ struct BackupRepositoryTests {
 
         await sourcesA.close()
         await sourcesB.close()
+    }
+
+    @Test("imports Flutter oho portable .ohobackup and .ohofavorites without formatVersion")
+    func flutterPortableBackupImport() async throws {
+        let root = try makeTempDir("backup-flutter")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let flutterFavPayload: JSONValue = .object([
+            "type": .string("oho-favorites-backup"),
+            "createdAt": .string("2026-12-19T12:00:00.123456Z"),
+            "data": .object([
+                "images": .array([]),
+                "following": .array([]),
+                "lists": .array([
+                    .object(["id": .int(1), "name": .string("默认"), "sortOrder": .int(0)])
+                ]),
+                "comics": .array([
+                    .object([
+                        "source": .string("demo"),
+                        "comicId": .string("c42"),
+                        "title": .string("Flutter Comic"),
+                        "metadata": .null,
+                        "addedAt": .int(1_700_000_000_000),
+                    ])
+                ]),
+                "memberships": .array([
+                    .object([
+                        "listId": .int(1),
+                        "source": .string("demo"),
+                        "comicId": .string("c42"),
+                        "sortOrder": .int(0),
+                        "addedAt": .int(1_700_000_000_000),
+                    ])
+                ]),
+                "views": .array([]),
+                "settings": .array([.object(["id": .int(0), "lastVisitedListId": .int(1)])]),
+                "history": .array([]),
+                "readLater": .array([]),
+                "snapshots": .array([]),
+                "displays": .array([]),
+            ]),
+            "preferences": .object([:]),
+        ])
+        let favZip = try ZIPArchive.write(entries: [
+            (path: "backup.json", data: try flutterFavPayload.encodeData())
+        ])
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let backup = BackupRepository(backupStore: db.backup, preferencesStore: prefs)
+
+        let summary = try await backup.inspect(data: favZip)
+        #expect(summary.kind == .favorites)
+        #expect(summary.comics == 1)
+        #expect(summary.lists == 1)
+
+        _ = try await backup.restore(data: favZip, mode: .merge)
+        let restored = try await db.favorites.loadSnapshot()
+        #expect(restored.comics.count == 1)
+        #expect(restored.comics.first?.title == "Flutter Comic")
+
+        // Also test encrypted Flutter app backup with preferences and source script.
+        let flutterAppPayload: JSONValue = .object([
+            "type": .string("oho-app-backup"),
+            "createdAt": .string("2026-12-19T12:00:00Z"),
+            "data": flutterFavPayload["data"]!,
+            "preferences": .object([
+                "downloads.wifiOnly": .bool(true)
+            ]),
+            "sources": .array([
+                .object([
+                    "script": .string(String(decoding: sampleSourceScript(id: "fl-src", name: "Flutter Src"), as: UTF8.self)),
+                    "enabled": .bool(true),
+                    "order": .int(0),
+                    "state": .object([
+                        "settings": .array([
+                            .object(["key": .string("server"), "value": .string("https://fl.example"), "secret": .bool(false)])
+                        ]),
+                        "state": .object(["cursor": .string("abc")]),
+                    ]),
+                    "secrets": .object(["token": .string("tok123")]),
+                    "cookies": .object([:]),
+                ])
+            ]),
+        ])
+        let appZip = try ZIPArchive.write(entries: [
+            (path: "backup.json", data: try flutterAppPayload.encodeData())
+        ])
+        let appEnc = try BackupEncryption.encrypt(appZip, password: "flutter-password", iterations: 100)
+
+        let db2 = try InMemoryOhoDatabase()
+        let prefs2 = InMemoryPreferencesStore()
+        let registry2 = SourceRegistry(sourcesStore: db2.sources, snapshotsStore: db2.snapshots)
+        let factory = RepoMockJSRuntimeFactory(descriptor: baseSourceDescriptor())
+        let transport = RepoStubHTTPTransport { req in
+            HTTPResponseData(statusCode: 200, url: req.url, body: Data())
+        }
+        let sources2 = SourceRepository(
+            rootDirectory: root,
+            registry: registry2,
+            runtimeFactory: factory,
+            httpTransport: transport
+        )
+        let backup2 = BackupRepository(backupStore: db2.backup, preferencesStore: prefs2, sourceRepository: sources2)
+        let appSummary = try await backup2.restore(
+            data: appEnc,
+            password: "flutter-password",
+            mode: .overwrite,
+            iterations: 100
+        )
+        #expect(appSummary.kind == .app)
+        #expect(appSummary.comics == 1)
+        #expect(appSummary.sources == 1)
+        #expect(await prefs2.getBool(.downloadsWifiOnly) == true)
+        #expect(try await sources2.listInstalled().map(\.manifest.id) == ["fl-src"])
+        await sources2.close()
     }
 }
 

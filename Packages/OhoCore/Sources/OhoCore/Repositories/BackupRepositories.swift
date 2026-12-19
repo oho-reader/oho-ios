@@ -160,18 +160,14 @@ public actor BackupRepository {
             sourceEntries = []
         }
 
-        let envelope = BackupEnvelope(
-            formatVersion: BackupEnvelope.currentFormatVersion,
+        let payload = try Self.encodePortableBackup(
             kind: kind,
-            exportedAt: now,
+            createdAt: now,
             database: database,
             preferences: preferences,
             sources: sourceEntries
         )
-
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let jsonData = try encoder.encode(envelope)
+        let jsonData = try payload.encodeData()
         let zipData = try ZIPArchive.write(entries: [(path: Self.manifestEntryPath, data: jsonData)], codec: codec)
 
         let output: Data
@@ -275,6 +271,14 @@ public actor BackupRepository {
         guard let manifestEntry = entries.first(where: { $0.path == Self.manifestEntryPath }) else {
             throw BackupError.invalidArchive("Missing \(Self.manifestEntryPath)")
         }
+
+        if let parsed = try? JSONValue.parse(data: manifestEntry.data),
+            let root = parsed.objectValue,
+            root["type"]?.stringValue != nil
+        {
+            return try Self.decodePortableBackup(root: root, encrypted: BackupEncryption.isEncrypted(data))
+        }
+
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let envelope: BackupEnvelope
@@ -287,6 +291,503 @@ public actor BackupRepository {
             throw BackupError.unsupportedVersion(envelope.formatVersion)
         }
         return envelope
+    }
+
+    // MARK: - Portable Flutter `oho` Format Codec
+
+    private static func encodePortableBackup(
+        kind: BackupKind,
+        createdAt: Date,
+        database: DatabaseBackupPayload,
+        preferences: [String: JSONValue],
+        sources: [SourceBackupEntry]
+    ) throws -> JSONValue {
+        let listsJSON: [JSONValue] = database.favoriteLists.enumerated().map { index, list in
+            .object([
+                "id": .int(Int64(list.id)),
+                "name": .string(list.name),
+                "sortOrder": .int(Int64(index)),
+            ])
+        }
+
+        let comicsJSON: [JSONValue] = try database.favoriteComics.map { comic in
+            let metadata: JSONValue
+            if let snap = database.snapshots[comic.identity.key] {
+                metadata = .string(try JSONValue.object(snap.toJSON()).encodeString())
+            } else {
+                metadata = .null
+            }
+            return .object([
+                "source": .string(comic.source),
+                "comicId": .string(comic.comicId),
+                "title": .string(comic.title),
+                "metadata": metadata,
+                "addedAt": .int(comic.addedAt),
+            ])
+        }
+
+        var rankByList: [Int: [String: Int]] = [:]
+        for (listId, keys) in database.favoriteCustomOrders {
+            var ranks: [String: Int] = [:]
+            for (idx, key) in keys.enumerated() {
+                ranks[key] = idx
+            }
+            rankByList[listId] = ranks
+        }
+        let membershipsJSON: [JSONValue] = database.favoriteMemberships.map { member in
+            let sortOrder = rankByList[member.listId]?[member.identity.key] ?? 0
+            return .object([
+                "listId": .int(Int64(member.listId)),
+                "source": .string(member.source),
+                "comicId": .string(member.comicId),
+                "sortOrder": .int(Int64(sortOrder)),
+                "addedAt": .int(member.addedAt),
+            ])
+        }
+
+        let viewsJSON: [JSONValue] = database.favoriteViews.map { key, settings in
+            .object([
+                "key": .string(key),
+                "data": .string(settings.encodeString()),
+            ])
+        }
+
+        let settingsJSON: [JSONValue] = [
+            .object([
+                "id": .int(0),
+                "lastVisitedListId": database.lastVisitedListId.map { .int(Int64($0)) } ?? .null,
+            ])
+        ]
+
+        let historyJSON: [JSONValue] = try database.history.map { entry in
+            let summaryStr: JSONValue
+            if let snap = entry.snapshot {
+                summaryStr = .string(try JSONValue.object(snap.toJSON()).encodeString())
+            } else {
+                summaryStr = .null
+            }
+            return .object([
+                "source": .string(entry.identity.source),
+                "comicId": .string(entry.identity.id),
+                "chapterId": .string(entry.chapterId),
+                "chapterNumber": .int(Int64(entry.chapterNumber)),
+                "hasMultipleChapters": .bool(entry.hasMultipleChapters),
+                "title": .string(entry.title),
+                "comicTitle": entry.comicTitle.map { .string($0) } ?? .null,
+                "summaryJson": summaryStr,
+                "coverUrl": entry.coverUrl.map { .string($0) } ?? .null,
+                "pageCount": .int(Int64(entry.pageCount)),
+                "pageIndex": .int(Int64(entry.pageIndex)),
+                "pageOffset": .double(entry.pageOffset),
+                "completed": .bool(entry.completed),
+                "lastReadAtMicros": .int(Int64(entry.lastReadAt.timeIntervalSince1970 * 1_000_000.0)),
+            ])
+        }
+
+        let readLaterJSON: [JSONValue] = try database.readLater.map { entry in
+            let summaryStr: JSONValue
+            if let snap = entry.snapshot {
+                summaryStr = .string(try JSONValue.object(snap.toJSON()).encodeString())
+            } else {
+                summaryStr = .null
+            }
+            return .object([
+                "source": .string(entry.identity.source),
+                "comicId": .string(entry.identity.id),
+                "title": .string(entry.title),
+                "summaryJson": summaryStr,
+                "coverUrl": entry.coverUrl.map { .string($0) } ?? .null,
+                "addedAtMicros": .int(Int64(entry.addedAt.timeIntervalSince1970 * 1_000_000.0)),
+            ])
+        }
+
+        let followingJSON: [JSONValue] = database.following.map { .object($0.toJSON()) }
+        let imagesJSON: [JSONValue] = database.imageFavorites.map { .object($0.toJSON()) }
+
+        let snapshotsJSON: [JSONValue] = try database.snapshots.values.map { summary in
+            .object([
+                "source": .string(summary.sourceId),
+                "comicId": .string(summary.id),
+                "contentJson": .string(try JSONValue.object(summary.toJSON()).encodeString()),
+                "sequencesJson": .string("{}"),
+            ])
+        }
+
+        let displaysJSON: [JSONValue] = try database.displays.map { sourceId, display in
+            .object([
+                "source": .string(sourceId),
+                "declarationJson": .string(try JSONValue.object(display.toJSON()).encodeString()),
+            ])
+        }
+
+        let dataObj: [String: JSONValue] = [
+            "images": .array(imagesJSON),
+            "following": .array(followingJSON),
+            "lists": .array(listsJSON),
+            "comics": .array(comicsJSON),
+            "memberships": .array(membershipsJSON),
+            "views": .array(viewsJSON),
+            "settings": .array(settingsJSON),
+            "history": .array(historyJSON),
+            "readLater": .array(readLaterJSON),
+            "snapshots": .array(snapshotsJSON),
+            "displays": .array(displaysJSON),
+        ]
+
+        let isoFormatter = ISO8601DateFormatter()
+        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        var root: [String: JSONValue] = [
+            "type": .string(kind == .app ? "oho-app-backup" : "oho-favorites-backup"),
+            "createdAt": .string(isoFormatter.string(from: createdAt)),
+            "data": .object(dataObj),
+            "preferences": .object(preferences),
+        ]
+
+        if kind == .app {
+            let sourcesJSON: [JSONValue] = sources.map { entry in
+                var settingRows: [JSONValue] = entry.settings.map { key, value in
+                    .object([
+                        "key": .string(key),
+                        "value": value,
+                        "secret": .bool(false),
+                    ])
+                }
+                for secretKey in entry.secrets.keys where entry.settings[secretKey] == nil {
+                    settingRows.append(
+                        .object([
+                            "key": .string(secretKey),
+                            "value": .null,
+                            "secret": .bool(true),
+                        ])
+                    )
+                }
+                return .object([
+                    "script": .string(entry.script),
+                    "enabled": .bool(entry.enabled),
+                    "order": .int(Int64(entry.sortOrder)),
+                    "state": .object([
+                        "settings": .array(settingRows),
+                        "state": .object(entry.state),
+                    ]),
+                    "secrets": .object(entry.secrets.mapValues { .string($0) }),
+                    "cookies": .object([:]),
+                ])
+            }
+            root["sources"] = .array(sourcesJSON)
+        }
+
+        return .object(root)
+    }
+
+    private static func decodePortableBackup(
+        root: [String: JSONValue],
+        encrypted: Bool
+    ) throws -> BackupEnvelope {
+        let kind: BackupKind
+        switch root["type"]?.stringValue {
+        case "oho-app-backup":
+            kind = .app
+        case "oho-favorites-backup":
+            kind = .favorites
+        default:
+            throw BackupError.invalidArchive("不是受支持的 Oho 备份")
+        }
+
+        let exportedAt: Date
+        if let rawDate = root["createdAt"]?.stringValue, let parsed = SourceConstraints.parseISODate(rawDate) {
+            exportedAt = parsed
+        } else {
+            exportedAt = Date()
+        }
+
+        guard let dataObj = root["data"]?.objectValue else {
+            throw BackupError.invalidArchive("缺少备份数据字段 data")
+        }
+
+        let preferences = root["preferences"]?.objectValue ?? [:]
+        let rawSources = root["sources"]?.arrayValue ?? []
+        if !encrypted && !rawSources.isEmpty {
+            throw BackupError.invalidArchive("漫画源和登录信息必须使用加密备份")
+        }
+        if kind == .favorites && (!preferences.isEmpty || !rawSources.isEmpty) {
+            throw BackupError.invalidArchive("收藏文件不能包含应用设置或漫画源")
+        }
+
+        // Snapshots & displays
+        var snapshots: [String: ComicSummary] = [:]
+        if let rawSnapshots = dataObj["snapshots"]?.arrayValue {
+            for item in rawSnapshots {
+                guard let obj = item.objectValue,
+                    let source = obj["source"]?.stringValue,
+                    let contentStr = obj["contentJson"]?.stringValue,
+                    let contentObj = (try? JSONValue.parse(string: contentStr))?.objectValue,
+                    let summary = try? ComicSummary.fromJSON(sourceId: source, contentObj)
+                else { continue }
+                snapshots[summary.identity.key] = summary
+            }
+        }
+
+        var displays: [String: SourceDisplay] = [:]
+        if let rawDisplays = dataObj["displays"]?.arrayValue {
+            for item in rawDisplays {
+                guard let obj = item.objectValue,
+                    let source = obj["source"]?.stringValue,
+                    let declStr = obj["declarationJson"]?.stringValue,
+                    let declObj = (try? JSONValue.parse(string: declStr))?.objectValue,
+                    let display = try? SourceDisplay.fromJSON(declObj)
+                else { continue }
+                displays[source] = display
+            }
+        }
+
+        // Favorite lists
+        var rawListRows: [(order: Int, list: FavoriteList)] = []
+        if let rawLists = dataObj["lists"]?.arrayValue {
+            for item in rawLists {
+                guard let obj = item.objectValue,
+                    let id = obj["id"]?.intValue,
+                    let name = obj["name"]?.stringValue
+                else { continue }
+                let sortOrder = obj["sortOrder"]?.intValue ?? rawListRows.count
+                rawListRows.append((order: sortOrder, list: FavoriteList(id: id, name: name)))
+            }
+        }
+        let favoriteLists = rawListRows.sorted { $0.order < $1.order }.map(\.list)
+
+        // Favorite comics
+        var favoriteComics: [FavoriteComic] = []
+        if let rawComics = dataObj["comics"]?.arrayValue {
+            for item in rawComics {
+                guard let obj = item.objectValue,
+                    let source = obj["source"]?.stringValue,
+                    let comicId = obj["comicId"]?.stringValue,
+                    let title = obj["title"]?.stringValue
+                else { continue }
+                let addedAt = obj["addedAt"]?.int64Value ?? 0
+                let fav = FavoriteComic(source: source, comicId: comicId, title: title, addedAt: addedAt)
+                favoriteComics.append(fav)
+                if snapshots[fav.identity.key] == nil,
+                    let metaStr = obj["metadata"]?.stringValue,
+                    let metaObj = (try? JSONValue.parse(string: metaStr))?.objectValue,
+                    let summary = try? ComicSummary.fromJSON(sourceId: source, metaObj)
+                {
+                    snapshots[fav.identity.key] = summary
+                }
+            }
+        }
+
+        // Favorite memberships & custom order per list
+        var favoriteMemberships: [FavoriteMembership] = []
+        var orderBuckets: [Int: [(order: Int, key: String)]] = [:]
+        if let rawMembers = dataObj["memberships"]?.arrayValue {
+            for item in rawMembers {
+                guard let obj = item.objectValue,
+                    let listId = obj["listId"]?.intValue,
+                    let source = obj["source"]?.stringValue,
+                    let comicId = obj["comicId"]?.stringValue
+                else { continue }
+                let addedAt = obj["addedAt"]?.int64Value ?? 0
+                let sortOrder = obj["sortOrder"]?.intValue ?? 0
+                let member = FavoriteMembership(listId: listId, source: source, comicId: comicId, addedAt: addedAt)
+                favoriteMemberships.append(member)
+                orderBuckets[listId, default: []].append((order: sortOrder, key: member.identity.key))
+            }
+        }
+        var favoriteCustomOrders: [Int: [String]] = [:]
+        for (listId, rows) in orderBuckets {
+            favoriteCustomOrders[listId] = rows.sorted { $0.order < $1.order }.map(\.key)
+        }
+
+        // Favorite views & lastVisitedListId
+        var favoriteViews: [String: FavoriteViewSettings] = [:]
+        if let rawViews = dataObj["views"]?.arrayValue {
+            for item in rawViews {
+                guard let obj = item.objectValue,
+                    let key = obj["key"]?.stringValue
+                else { continue }
+                favoriteViews[key] = FavoriteViewSettings.decode(obj["data"]?.stringValue)
+            }
+        }
+        var lastVisitedListId: Int? = nil
+        if let rawSettings = dataObj["settings"]?.arrayValue,
+            let first = rawSettings.first?.objectValue
+        {
+            lastVisitedListId = first["lastVisitedListId"]?.intValue
+        }
+
+        // History
+        var history: [HistoryEntry] = []
+        if let rawHistory = dataObj["history"]?.arrayValue {
+            for item in rawHistory {
+                guard let obj = item.objectValue,
+                    let source = obj["source"]?.stringValue,
+                    let comicId = obj["comicId"]?.stringValue,
+                    let chapterId = obj["chapterId"]?.stringValue,
+                    let title = obj["title"]?.stringValue,
+                    let pageCount = obj["pageCount"]?.intValue
+                else { continue }
+                let chapterNumber = obj["chapterNumber"]?.intValue ?? 1
+                let hasMultiple = obj["hasMultipleChapters"]?.boolValue ?? true
+                let pageIndex = obj["pageIndex"]?.intValue ?? 0
+                let pageOffset = obj["pageOffset"]?.doubleValue ?? 0
+                let completed = obj["completed"]?.boolValue ?? false
+                let micros = obj["lastReadAtMicros"]?.int64Value ?? 0
+                let summary: ComicSummary?
+                if let rawSummary = obj["summaryJson"]?.stringValue,
+                    let summaryObj = (try? JSONValue.parse(string: rawSummary))?.objectValue
+                {
+                    summary = try? ComicSummary.fromJSON(sourceId: source, summaryObj)
+                } else {
+                    summary = nil
+                }
+                history.append(
+                    HistoryEntry(
+                        identity: ComicIdentity(source, comicId),
+                        chapterId: chapterId,
+                        chapterNumber: chapterNumber,
+                        hasMultipleChapters: hasMultiple,
+                        title: title,
+                        comicTitle: obj["comicTitle"]?.stringValue,
+                        coverUrl: obj["coverUrl"]?.stringValue,
+                        snapshot: summary,
+                        pageCount: pageCount,
+                        position: ReadingPosition(pageIndex: pageIndex, pageOffset: pageOffset, completed: completed),
+                        lastReadAt: Date(timeIntervalSince1970: Double(micros) / 1_000_000.0)
+                    )
+                )
+            }
+        }
+
+        // Read later
+        var readLater: [ReadLaterEntry] = []
+        if let rawReadLater = dataObj["readLater"]?.arrayValue {
+            for item in rawReadLater {
+                guard let obj = item.objectValue,
+                    let source = obj["source"]?.stringValue,
+                    let comicId = obj["comicId"]?.stringValue,
+                    let title = obj["title"]?.stringValue
+                else { continue }
+                let micros = obj["addedAtMicros"]?.int64Value ?? 0
+                let summary: ComicSummary?
+                if let rawSummary = obj["summaryJson"]?.stringValue,
+                    let summaryObj = (try? JSONValue.parse(string: rawSummary))?.objectValue
+                {
+                    summary = try? ComicSummary.fromJSON(sourceId: source, summaryObj)
+                } else {
+                    summary = nil
+                }
+                readLater.append(
+                    ReadLaterEntry(
+                        identity: ComicIdentity(source, comicId),
+                        title: title,
+                        coverUrl: obj["coverUrl"]?.stringValue,
+                        snapshot: summary,
+                        addedAt: Date(timeIntervalSince1970: Double(micros) / 1_000_000.0)
+                    )
+                )
+            }
+        }
+
+        // Following & image favorites
+        var following: [FollowingEntry] = []
+        if let rawFollowing = dataObj["following"]?.arrayValue {
+            for item in rawFollowing {
+                if let obj = item.objectValue, let entry = try? FollowingEntry.fromJSON(obj) {
+                    following.append(entry)
+                }
+            }
+        }
+
+        var imageFavorites: [ImageFavorite] = []
+        if let rawImages = dataObj["images"]?.arrayValue {
+            for item in rawImages {
+                if let obj = item.objectValue, let entry = try? ImageFavorite.fromJSON(obj) {
+                    imageFavorites.append(entry)
+                }
+            }
+        }
+
+        // Sources
+        var sourceEntries: [SourceBackupEntry] = []
+        for item in rawSources {
+            guard let obj = item.objectValue,
+                let script = obj["script"]?.stringValue
+            else {
+                throw BackupError.invalidArchive("漫画源备份条目缺少 script")
+            }
+            let manifest = try SourceManifest.parse(script)
+            let manifestData = try JSONEncoder().encode(manifest)
+            let manifestJson = String(data: manifestData, encoding: .utf8) ?? "{}"
+            let enabled = obj["enabled"]?.boolValue ?? true
+            let order = obj["order"]?.intValue ?? sourceEntries.count
+
+            var settingsMap: [String: JSONValue] = [:]
+            var stateMap: [String: JSONValue] = [:]
+            if let stateContainer = obj["state"]?.objectValue {
+                if let rawSettings = stateContainer["settings"]?.arrayValue {
+                    for row in rawSettings {
+                        guard let rowObj = row.objectValue,
+                            let key = rowObj["key"]?.stringValue,
+                            rowObj["secret"]?.boolValue != true,
+                            let value = rowObj["value"],
+                            !value.isNull
+                        else { continue }
+                        settingsMap[key] = value
+                    }
+                }
+                if let rawStateValues = stateContainer["state"]?.objectValue {
+                    stateMap = rawStateValues
+                }
+            }
+
+            var secretsMap: [String: String] = [:]
+            if let rawSecrets = obj["secrets"]?.objectValue {
+                for (k, v) in rawSecrets {
+                    if let str = v.stringValue {
+                        secretsMap[k] = str
+                    }
+                }
+            }
+
+            sourceEntries.append(
+                SourceBackupEntry(
+                    id: manifest.id,
+                    manifestJson: manifestJson,
+                    script: script,
+                    enabled: enabled,
+                    sortOrder: order,
+                    settings: settingsMap,
+                    state: stateMap,
+                    secrets: secretsMap,
+                    cookies: []
+                )
+            )
+        }
+
+        let payload = DatabaseBackupPayload(
+            snapshots: snapshots,
+            displays: displays,
+            following: following,
+            imageFavorites: imageFavorites,
+            favoriteLists: favoriteLists,
+            favoriteComics: favoriteComics,
+            favoriteMemberships: favoriteMemberships,
+            favoriteCustomOrders: favoriteCustomOrders,
+            favoriteViews: favoriteViews,
+            lastVisitedListId: lastVisitedListId,
+            history: history,
+            readLater: readLater
+        )
+
+        return BackupEnvelope(
+            formatVersion: BackupEnvelope.currentFormatVersion,
+            kind: kind,
+            exportedAt: exportedAt,
+            database: payload,
+            preferences: preferences,
+            sources: sourceEntries
+        )
     }
 }
 
