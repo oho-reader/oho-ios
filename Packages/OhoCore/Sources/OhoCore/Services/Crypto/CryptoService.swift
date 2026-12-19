@@ -875,6 +875,7 @@ public enum CryptoEncoding: Sendable {
 /// Bounded crypto execution service for source scripts.
 /// Enforces 8 MiB byte input limit, 16 Mi char text limit, and a queue limit of 4.
 public actor SourceCryptoService {
+    public static let shared = SourceCryptoService()
     public static let maxBytes = 8 * 1024 * 1024
     public static let maxTextCharacters = 16 * 1024 * 1024
     public static let maxQueuedOperations = 4

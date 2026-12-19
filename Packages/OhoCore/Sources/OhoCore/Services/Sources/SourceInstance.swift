@@ -46,6 +46,7 @@ public struct SourceDescriptor: Sendable, Equatable {
     public let tagSystem: JSONValue?
     public let filterScope: String?
     public let pagination: String
+    public let methodPagination: [String: String]
     public let settings: [JSONValue]
     public let searchFilters: [SearchFilter]
     public let listFilters: [SearchFilter]
@@ -59,6 +60,7 @@ public struct SourceDescriptor: Sendable, Equatable {
         tagSystem: JSONValue? = nil,
         filterScope: String? = nil,
         pagination: String = "page",
+        methodPagination: [String: String] = [:],
         settings: [JSONValue] = [],
         searchFilters: [SearchFilter] = [],
         listFilters: [SearchFilter] = [],
@@ -71,12 +73,17 @@ public struct SourceDescriptor: Sendable, Equatable {
         self.tagSystem = tagSystem
         self.filterScope = filterScope
         self.pagination = pagination
+        self.methodPagination = methodPagination
         self.settings = settings
         self.searchFilters = searchFilters
         self.listFilters = listFilters
         self.explore = explore
         self.favorites = favorites
         self.declaredMethods = declaredMethods
+    }
+
+    public func paginationMode(for method: String) -> String {
+        methodPagination[method] ?? pagination
     }
 
     public static func parse(_ value: JSONValue) throws -> SourceDescriptor {
@@ -123,9 +130,22 @@ public struct SourceDescriptor: Sendable, Equatable {
             display = .empty
         }
 
-        let pagination = obj["pagination"]?.stringValue ?? "page"
-        guard pagination == "page" || pagination == "cursor" else {
-            throw SourceException(code: "invalidPlugin", message: "Invalid pagination mode: \(pagination)")
+        let pagination: String
+        var methodPagination: [String: String] = [:]
+        if let rawPaginationObj = obj["pagination"]?.objectValue {
+            for (methodKey, rawMode) in rawPaginationObj {
+                guard let mode = rawMode.stringValue, mode == "page" || mode == "cursor" else {
+                    throw SourceException(code: "invalidPlugin", message: "Invalid pagination mode for \(methodKey)")
+                }
+                methodPagination[methodKey] = mode
+            }
+            pagination = methodPagination["getList"] ?? methodPagination["search"] ?? "page"
+        } else {
+            let mode = obj["pagination"]?.stringValue ?? "page"
+            guard mode == "page" || mode == "cursor" else {
+                throw SourceException(code: "invalidPlugin", message: "Invalid pagination mode: \(mode)")
+            }
+            pagination = mode
         }
 
         let settings = obj["settings"]?.arrayValue ?? []
@@ -149,6 +169,7 @@ public struct SourceDescriptor: Sendable, Equatable {
             tagSystem: obj["tagSystem"],
             filterScope: obj["filterScope"]?.stringValue,
             pagination: pagination,
+            methodPagination: methodPagination,
             settings: settings,
             searchFilters: searchFilters,
             listFilters: listFilters,
@@ -301,8 +322,14 @@ public actor SourceInstance {
         }
         let runtime = self.runtime
         let isTransform = method == .transformImage
-        let result = try await budget.run(isTransformImage: isTransform) {
-            try await runtime.invoke(method: method.rawValue, args: .json(args))
+        let result: SourceHostBridgeValue
+        do {
+            result = try await budget.run(isTransformImage: isTransform) {
+                try await runtime.invoke(method: method.rawValue, args: .json(args))
+            }
+        } catch let error as SourceException where error.code == "timeout" {
+            await runtime.close()
+            throw error
         }
         return result.jsonValue ?? .null
     }
@@ -417,8 +444,9 @@ public actor SourceInstance {
     }
 
     // 8. getHome
-    public func getHome() async throws -> [ExploreSection] {
-        let raw = try await invokeJSON(.getHome)
+    public func getHome(target: [String: JSONValue]? = nil) async throws -> [ExploreSection] {
+        let args: JSONValue = target.map { .object(["target": .object($0)]) } ?? .object([:])
+        let raw = try await invokeJSON(.getHome, args: args)
         let list = raw.arrayValue ?? raw.objectValue?["sections"]?.arrayValue ?? []
         return try list.map {
             try ExploreSection.fromJSON(sourceId: manifest.id, try SourceConstraints.sourceObject($0, label: "section"))
@@ -483,12 +511,16 @@ public actor SourceInstance {
         let raw = try await invokeJSON(.resolveInput, args: .object(["input": .string(input)]))
         if raw.isNull { return nil }
         let obj = try SourceConstraints.sourceObject(raw, label: "resolveInput")
+        if let comicId = obj["comicId"]?.stringValue, obj["id"] == nil {
+            return ComicSummary(sourceId: manifest.id, id: comicId, title: obj["title"]?.stringValue ?? comicId)
+        }
         return try ComicSummary.fromJSON(sourceId: manifest.id, obj)
     }
 
     // 14. formatTagQuery
     public func formatTagQuery(tag: ComicTag) async throws -> String {
         var args: [String: JSONValue] = [
+            "namespace": .string(tag.group ?? tag.kind),
             "kind": .string(tag.kind),
             "name": .string(tag.name),
         ]
@@ -524,11 +556,15 @@ public actor SourceInstance {
         var args: [String: JSONValue] = [
             "comicId": .string(comicId),
             "isFavorited": .bool(isFavorited),
+            "folderId": isFavorited ? (folderIds?.first.map { .string($0) } ?? .null) : .null,
         ]
         if let folderIds {
             args["folderIds"] = .array(folderIds.map { .string($0) })
         }
         let raw = try await invokeJSON(.setFavorite, args: .object(args))
+        if raw.isNull {
+            return NetworkFavoriteState(comicId: comicId, isFavorited: isFavorited, folderIds: folderIds)
+        }
         let obj = try SourceConstraints.sourceObject(raw, label: "setFavorite")
         return NetworkFavoriteState(
             comicId: obj["comicId"]?.stringValue ?? comicId,
@@ -551,20 +587,34 @@ public actor SourceInstance {
         guard supports(.transformImage) else {
             throw SourceException(code: "unsupported", message: "Source does not implement transformImage")
         }
+        let base64 = bytes.base64EncodedString()
         var args: [String: JSONValue] = [
-            "bytesBase64": .string(bytes.base64EncodedString())
+            "bytes": .object(["__ohoBytes__": .string(base64)]),
+            "bytesBase64": .string(base64),
+            "context": transform ?? .null,
         ]
         if let transform { args["transform"] = transform }
         if let page { args["page"] = page }
         let payload = args
         let runtime = self.runtime
-        let result = try await budget.run(isTransformImage: true) {
-            try await runtime.invoke(method: SourceMethod.transformImage.rawValue, args: .json(.object(payload)))
+        let result: SourceHostBridgeValue
+        do {
+            result = try await budget.run(isTransformImage: true) {
+                try await runtime.invoke(method: SourceMethod.transformImage.rawValue, args: .json(.object(payload)))
+            }
+        } catch let error as SourceException where error.code == "timeout" {
+            await runtime.close()
+            throw error
         }
         switch result {
         case .bytes(let data):
             return data
         case .json(let value):
+            if let tagged = value.objectValue?["__ohoBytes__"]?.stringValue,
+                let decoded = Data(base64Encoded: tagged)
+            {
+                return decoded
+            }
             if let b64 = value.objectValue?["bytesBase64"]?.stringValue ?? value.stringValue,
                 let decoded = Data(base64Encoded: b64)
             {
@@ -700,7 +750,11 @@ public actor SourceInstance {
     // 24. createFavoriteFolder
     public func createFavoriteFolder(name: String) async throws -> NetworkFavoriteFolder {
         let raw = try await invokeJSON(.createFavoriteFolder, args: .object(["name": .string(name)]))
-        return try NetworkFavoriteFolder.fromJSON(try SourceConstraints.sourceObject(raw, label: "folder"))
+        var obj = try SourceConstraints.sourceObject(raw, label: "folder")
+        if obj["name"] == nil {
+            obj["name"] = .string(name)
+        }
+        return try NetworkFavoriteFolder.fromJSON(obj)
     }
 
     // 25. renameFavoriteFolder
@@ -720,14 +774,20 @@ public actor SourceInstance {
 
     // 27. addFavorite
     public func addFavorite(comicId: String, folderId: String? = nil) async throws -> JSONValue {
-        var args: [String: JSONValue] = ["comicId": .string(comicId)]
+        var args: [String: JSONValue] = [
+            "comicId": .string(comicId),
+            "comicIds": .array([.string(comicId)]),
+        ]
         if let folderId { args["folderId"] = .string(folderId) }
         return try await invokeJSON(.addFavorite, args: .object(args))
     }
 
     // 28. removeFavorite
     public func removeFavorite(comicId: String, folderId: String? = nil) async throws -> JSONValue {
-        var args: [String: JSONValue] = ["comicId": .string(comicId)]
+        var args: [String: JSONValue] = [
+            "comicId": .string(comicId),
+            "comicIds": .array([.string(comicId)]),
+        ]
         if let folderId { args["folderId"] = .string(folderId) }
         return try await invokeJSON(.removeFavorite, args: .object(args))
     }
@@ -803,30 +863,37 @@ public actor SourceInstance {
             do {
                 let response = try await client.send(request)
                 guard (200...299).contains(response.statusCode) else {
-                    throw SourceException.imageHttp(response.statusCode)
+                    let httpErr = SourceException.imageHttp(response.statusCode)
+                    // oho.js contract: automatic onImageError retries cover transport, timeout, and 5xx (not 4xx).
+                    if (400...499).contains(response.statusCode) {
+                        throw httpErr
+                    }
+                    attempt += 1
+                    guard attempt <= allowedRetries, supports(.onImageError),
+                        let alternate = try await onImageError(
+                            comicId: comicId,
+                            chapterId: chapterId,
+                            pageIndex: pageIndex,
+                            page: page,
+                            request: spec,
+                            error: httpErr,
+                            attempt: attempt
+                        )
+                    else {
+                        throw httpErr
+                    }
+                    spec = alternate
+                    continue
                 }
                 if supports(.transformImage), spec.transform != nil {
                     return try await transformImage(bytes: response.body, transform: spec.transform, page: page)
                 }
                 return response.body
             } catch let error as SourceException {
-                attempt += 1
-                guard attempt <= allowedRetries, supports(.onImageError),
-                    let alternate = try await onImageError(
-                        comicId: comicId,
-                        chapterId: chapterId,
-                        pageIndex: pageIndex,
-                        page: page,
-                        request: spec,
-                        error: error,
-                        attempt: attempt
-                    )
-                else {
-                    throw error
-                }
-                spec = alternate
+                throw error
             } catch let httpError as HTTPClientError {
-                let mapped = SourceException(code: "network", message: "\(httpError)")
+                let code = if case .timeout = httpError { "timeout" } else { "networkError" }
+                let mapped = SourceException(code: code, message: "\(httpError)")
                 attempt += 1
                 guard attempt <= allowedRetries, supports(.onImageError),
                     let alternate = try await onImageError(

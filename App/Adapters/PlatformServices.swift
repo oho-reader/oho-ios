@@ -453,9 +453,8 @@ public final class WKWebViewSourceSession: ObservableObject, SourceWebViewServic
     }
 
     private func present(sourceId: String, options: WebViewOpenOptions) async throws -> WebViewOpenResult {
-        if let existing = continuation {
-            existing.resume(throwing: SourceException(code: "cancelled", message: "Replaced by a new WebView session"))
-            continuation = nil
+        guard continuation == nil else {
+            throw SourceException(code: "busy", message: "Another WebView session is already active")
         }
         let request = ActiveSourceWebViewRequest(sourceId: sourceId, options: options)
         return try await withCheckedThrowingContinuation { continuation in

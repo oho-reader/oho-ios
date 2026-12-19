@@ -27,7 +27,7 @@ public actor SourceHost {
         cookieJar: CookieJar = CookieJar(),
         secretsStore: any SourceSecretsStore = InMemorySourceSecretsStore(),
         stateStore: any SourceStateStore = InMemorySourceStateStore(),
-        cryptoService: SourceCryptoService = SourceCryptoService(),
+        cryptoService: SourceCryptoService = .shared,
         imageService: (any ImageHostService)? = nil,
         webViewService: (any SourceWebViewService)? = nil,
         budget: SourceCallBudget = SourceCallBudget(),
