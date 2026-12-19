@@ -1,5 +1,34 @@
 import Foundation
 
+public enum TagTranslationUpdateError: Error, LocalizedError, Sendable, Equatable {
+    case noNetwork
+    case invalidRedirect(String)
+    case tooManyRedirects
+
+    public var errorDescription: String? {
+        switch self {
+        case .noNetwork:
+            return "当前无网络连接，请检查网络后重试"
+        case .invalidRedirect(let location):
+            return "服务器返回了无效的重定向地址：\(location)"
+        case .tooManyRedirects:
+            return "重定向次数过多，无法下载标签数据库"
+        }
+    }
+}
+
+public struct TagDictionaryUpdateResult: Sendable, Equatable {
+    public let wasUnchanged: Bool
+    public let entryCount: Int
+    public let sha256: String
+
+    public init(wasUnchanged: Bool, entryCount: Int, sha256: String) {
+        self.wasUnchanged = wasUnchanged
+        self.entryCount = entryCount
+        self.sha256 = sha256
+    }
+}
+
 /// Manages EhTagTranslation `db.text.json` v7 dictionary caching, translation lookups,
 /// tag suggestions, and Wi-Fi-gated weekly update checks.
 public actor TagTranslationRepository {
@@ -105,23 +134,82 @@ public actor TagTranslationRepository {
         return true
     }
 
-    public func update(from url: URL, expectedSHA256: String? = nil) async throws {
-        let request = HTTPRequestOptions(
-            url: url,
-            method: "GET",
-            maxResponseBytes: Self.maxDownloadBytes
-        )
-        let response = try await httpTransport.send(request)
-        guard (200...299).contains(response.statusCode) else {
-            throw HTTPClientError.networkError("Tag dictionary HTTP \(response.statusCode)")
+    public func updateManually(
+        connectivity: NetworkConnectivity,
+        now: Date = Date(),
+        expectedSHA256: String? = nil
+    ) async throws -> TagDictionaryUpdateResult {
+        if !restored {
+            await restore()
         }
-        guard response.body.count <= Self.maxDownloadBytes else {
-            throw HTTPClientError.responseBodyTooLarge(
-                limitBytes: Self.maxDownloadBytes,
-                actualBytes: response.body.count
+        guard connectivity != .none else {
+            throw TagTranslationUpdateError.noNetwork
+        }
+
+        let previousHash: String? = {
+            guard let existing = try? Data(contentsOf: cacheFileURL) else { return nil }
+            return try? CryptoEncoding.decode(SHA256.hash(existing), encoding: .hex)
+        }()
+
+        let data = try await fetchDictionaryData(from: dictionaryURL)
+        let newHash = try CryptoEncoding.decode(SHA256.hash(data), encoding: .hex)
+        try await preferencesStore.setString(.tagTranslationLastAttempt, Self.formatISO(now))
+
+        if let previousHash, previousHash == newHash, let existingDict = dictionary {
+            return TagDictionaryUpdateResult(
+                wasUnchanged: true,
+                entryCount: existingDict.totalEntryCount,
+                sha256: newHash
             )
         }
-        try loadDictionaryData(response.body, expectedSHA256: expectedSHA256)
+
+        try loadDictionaryData(data, expectedSHA256: expectedSHA256)
+        return TagDictionaryUpdateResult(
+            wasUnchanged: false,
+            entryCount: dictionary?.totalEntryCount ?? 0,
+            sha256: newHash
+        )
+    }
+
+    public func update(from url: URL, expectedSHA256: String? = nil) async throws {
+        let data = try await fetchDictionaryData(from: url)
+        try loadDictionaryData(data, expectedSHA256: expectedSHA256)
+    }
+
+    private func fetchDictionaryData(from initialURL: URL) async throws -> Data {
+        var currentURL = initialURL
+        let maxRedirects = 5
+        for _ in 0...maxRedirects {
+            let request = HTTPRequestOptions(
+                url: currentURL,
+                method: "GET",
+                maxResponseBytes: Self.maxDownloadBytes
+            )
+            let response = try await httpTransport.send(request)
+            if (300...399).contains(response.statusCode),
+                let location = response.headers.first(where: { $0.key.lowercased() == "location" })?.value.first
+            {
+                guard let nextURL = URL(string: location, relativeTo: currentURL)?.absoluteURL,
+                    let scheme = nextURL.scheme?.lowercased(),
+                    scheme == "https" || scheme == "http"
+                else {
+                    throw TagTranslationUpdateError.invalidRedirect(location)
+                }
+                currentURL = nextURL
+                continue
+            }
+            guard (200...299).contains(response.statusCode) else {
+                throw HTTPClientError.networkError("下载失败（HTTP \(response.statusCode)）")
+            }
+            guard response.body.count <= Self.maxDownloadBytes else {
+                throw HTTPClientError.responseBodyTooLarge(
+                    limitBytes: Self.maxDownloadBytes,
+                    actualBytes: response.body.count
+                )
+            }
+            return response.body
+        }
+        throw TagTranslationUpdateError.tooManyRedirects
     }
 
     public func loadDictionaryData(_ data: Data, expectedSHA256: String? = nil) throws {

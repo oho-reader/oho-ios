@@ -40,6 +40,10 @@ public struct TagDictionary: Sendable {
     public let groupNames: [String: String]
     public let entries: [String: [String: TagTranslationRecord]]
 
+    public var totalEntryCount: Int {
+        entries.values.reduce(0) { $0 + $1.count }
+    }
+
     public init(
         headSHA: String? = nil,
         groupNames: [String: String] = [:],

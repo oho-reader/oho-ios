@@ -605,8 +605,17 @@ public struct BrowsingSettingsView: View {
         isUpdatingTags = true
         defer { isUpdatingTags = false }
         let connectivity = await container.networkMonitor.connectivity()
-        let updated = try? await container.tagTranslationRepository.checkForUpdates(connectivity: connectivity)
-        tagStatusMessage = updated == true ? "标签数据库已更新" : "当前已是最新版本或无法连接网络"
+        do {
+            let result = try await container.tagTranslationRepository.updateManually(connectivity: connectivity)
+            if result.wasUnchanged {
+                tagStatusMessage = "已是最新版本（共 \(result.entryCount) 条翻译，无需更新）"
+            } else {
+                tagStatusMessage = "标签数据库已更新（共 \(result.entryCount) 条翻译）"
+            }
+        } catch {
+            let reason = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            tagStatusMessage = "更新失败：\(reason)"
+        }
     }
 }
 
