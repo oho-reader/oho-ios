@@ -22,7 +22,7 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Show Swift & Xcode versions
         run: |
@@ -39,7 +39,7 @@ jobs:
     if: always() && (needs.core-tests.result == 'success' || needs.core-tests.result == 'skipped')
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -76,7 +76,7 @@ jobs:
           ls -lh build/Oho-unsigned.ipa
 
       - name: Upload unsigned IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Oho-unsigned-ipa
           path: build/Oho-unsigned.ipa
