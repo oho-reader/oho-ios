@@ -220,14 +220,22 @@ struct HomeView: View {
                 }
             }
         case .localComics:
-            if !previews.localComics.isEmpty {
+            if !previews.localItems.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
-                        ForEach(Array(previews.localComics.prefix(10)), id: \.id) { comic in
-                            NavigationLink(value: OhoRoute.reader(ReaderRoutePayload(comic: comic.summary))) {
-                                HomePreviewThumbnail(comic: comic.summary)
+                        ForEach(Array(previews.localItems.prefix(10))) { item in
+                            switch item {
+                            case .imported(let comic):
+                                NavigationLink(value: OhoRoute.reader(ReaderRoutePayload(comic: comic.summary))) {
+                                    HomePreviewThumbnail(comic: comic.summary)
+                                }
+                                .buttonStyle(.plain)
+                            case .downloaded(let comic, _):
+                                NavigationLink(value: OhoRoute.localChapters(comic.identity)) {
+                                    HomePreviewThumbnail(comic: comic)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -250,7 +258,7 @@ private struct HomePreviewThumbnail: View {
     let comic: ComicSummary
 
     var body: some View {
-        ComicCoverWithBadgesView(comic: comic, width: 96, height: 128, cornerRadius: 6)
+        ComicCoverImageView(comic: comic, width: 96, height: 128, cornerRadius: 6)
             .accessibilityLabel(comic.title)
     }
 }

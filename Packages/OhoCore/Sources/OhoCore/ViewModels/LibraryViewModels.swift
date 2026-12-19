@@ -16,6 +16,7 @@ public struct HomePreviews: Sendable, Equatable {
     public var history: [HistoryEntry]
     public var readLater: [ReadLaterEntry]
     public var localComics: [ImportedComic]
+    public var localItems: [LocalComicItem]
     public var imageFavorites: [ImageFavorite]
     public var following: [FollowingEntry]
 
@@ -23,12 +24,14 @@ public struct HomePreviews: Sendable, Equatable {
         history: [HistoryEntry] = [],
         readLater: [ReadLaterEntry] = [],
         localComics: [ImportedComic] = [],
+        localItems: [LocalComicItem] = [],
         imageFavorites: [ImageFavorite] = [],
         following: [FollowingEntry] = []
     ) {
         self.history = history
         self.readLater = readLater
         self.localComics = localComics
+        self.localItems = localItems
         self.imageFavorites = imageFavorites
         self.following = following
     }
@@ -86,16 +89,35 @@ public actor HomeViewModel {
             let imageFavorites = try await imageFavoritesRepository.list()
             let following = try await followingRepository.list()
 
+            var groupedOrder: [String] = []
+            var groupedDownloads: [String: (comic: ComicSummary, chapters: [ChapterDownloadInfo])] = [:]
+            for info in downloaded.reversed() {
+                let key = info.comic.identity.key
+                if var existing = groupedDownloads[key] {
+                    existing.chapters.append(info)
+                    groupedDownloads[key] = existing
+                } else {
+                    groupedOrder.append(key)
+                    groupedDownloads[key] = (comic: info.comic, chapters: [info])
+                }
+            }
+            let downloadedItems: [LocalComicItem] = groupedOrder.compactMap { key in
+                guard let entry = groupedDownloads[key] else { return nil }
+                let sortedChapters = entry.chapters.sorted { $0.chapter.order < $1.chapter.order }
+                return .downloaded(comic: entry.comic, chapters: sortedChapters)
+            }
+            let combinedLocalItems: [LocalComicItem] = downloadedItems + imported.map { .imported($0) }
+
             previews = HomePreviews(
                 history: Array(history.prefix(previewLimit)),
                 readLater: Array(readLater.prefix(previewLimit)),
                 localComics: Array(imported.prefix(previewLimit)),
+                localItems: Array(combinedLocalItems.prefix(previewLimit)),
                 imageFavorites: Array(imageFavorites.prefix(previewLimit)),
                 following: Array(following.prefix(previewLimit))
             )
 
-            let downloadedComicKeys = Set(downloaded.map { $0.comic.identity.key })
-            localComicCount = imported.count + downloadedComicKeys.count
+            localComicCount = imported.count + groupedDownloads.count
             activeDownloadCount = tasks.filter { $0.state == .queued || $0.state == .downloading }.count
         } catch {
             self.error = String(describing: error)
