@@ -124,6 +124,8 @@ struct HomeView: View {
 
             if entry.card == .localComics {
                 HStack(spacing: 10) {
+                    Spacer()
+
                     if activeDownloadCount > 0 {
                         NavigationLink(value: OhoRoute.downloads(nil)) {
                             Label("\(activeDownloadCount) 个任务", systemImage: "arrow.down.circle")
@@ -141,8 +143,6 @@ struct HomeView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-
-                    Spacer()
                 }
             }
 

@@ -136,20 +136,41 @@ public struct AppearanceSettingsView: View {
                             }
                         } label: {
                             VStack(spacing: 4) {
-                                Circle()
-                                    .fill(swatchColor(for: palette))
-                                    .frame(width: 34, height: 34)
-                                    .overlay {
-                                        if isSelected {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.white)
-                                        }
-                                    }
-                                    .overlay {
+                                Group {
+                                    if palette == .dynamicColors {
                                         Circle()
-                                            .stroke(isSelected ? Color.primary : Color.clear, lineWidth: 2)
+                                            .fill(
+                                                AngularGradient(
+                                                    colors: [
+                                                        Color(uiColor: .systemBlue),
+                                                        Color(uiColor: .systemIndigo),
+                                                        Color(uiColor: .systemPurple),
+                                                        Color(uiColor: .systemPink),
+                                                        Color(uiColor: .systemOrange),
+                                                        Color(uiColor: .systemGreen),
+                                                        Color(uiColor: .systemTeal),
+                                                        Color(uiColor: .systemBlue),
+                                                    ],
+                                                    center: .center
+                                                )
+                                            )
+                                    } else {
+                                        Circle()
+                                            .fill(OhoTheme.accentColor(for: palette))
                                     }
+                                }
+                                .frame(width: 34, height: 34)
+                                .overlay {
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .overlay {
+                                    Circle()
+                                        .stroke(isSelected ? Color.primary : Color.clear, lineWidth: 2)
+                                }
                                 Text(palette.label)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
@@ -214,16 +235,6 @@ public struct AppearanceSettingsView: View {
                 snapshot = await viewModel.snapshot
             }
         }
-    }
-
-    private func swatchColor(for palette: ThemePalette) -> Color {
-        guard let seed = palette.seed else {
-            return Color.accentColor
-        }
-        let red = Double((seed >> 16) & 0xFF) / 255.0
-        let green = Double((seed >> 8) & 0xFF) / 255.0
-        let blue = Double(seed & 0xFF) / 255.0
-        return Color(red: red, green: green, blue: blue)
     }
 }
 

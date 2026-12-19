@@ -68,27 +68,13 @@ enum OhoTheme {
     }
 
     static func accentColor(for palette: ThemePalette) -> Color {
-        switch palette {
-        case .dynamicColors: return Color.accentColor
-        case .pink: return Color(red: 0.91, green: 0.12, blue: 0.39)
-        case .red: return Color(red: 0.90, green: 0.22, blue: 0.21)
-        case .orange: return Color(red: 0.96, green: 0.49, blue: 0.00)
-        case .amber: return Color(red: 1.00, green: 0.70, blue: 0.00)
-        case .yellow: return Color(red: 0.92, green: 0.76, blue: 0.00)
-        case .lime: return Color(red: 0.69, green: 0.76, blue: 0.16)
-        case .lightGreen: return Color(red: 0.49, green: 0.70, blue: 0.26)
-        case .green: return Color(red: 0.22, green: 0.56, blue: 0.24)
-        case .teal: return Color(red: 0.00, green: 0.59, blue: 0.53)
-        case .cyan: return Color(red: 0.00, green: 0.67, blue: 0.76)
-        case .lightBlue: return Color(red: 0.01, green: 0.61, blue: 0.90)
-        case .blue: return Color(red: 0.13, green: 0.59, blue: 0.95)
-        case .indigo: return Color(red: 0.25, green: 0.32, blue: 0.71)
-        case .purple: return Color(red: 0.56, green: 0.14, blue: 0.67)
-        case .deepPurple: return Color(red: 0.40, green: 0.23, blue: 0.72)
-        case .blueGrey: return Color(red: 0.38, green: 0.49, blue: 0.55)
-        case .brown: return Color(red: 0.47, green: 0.33, blue: 0.28)
-        case .grey: return Color(red: 0.46, green: 0.46, blue: 0.46)
+        guard let seed = palette.seed else {
+            return Color(uiColor: .systemBlue)
         }
+        let red = Double((seed >> 16) & 0xFF) / 255.0
+        let green = Double((seed >> 8) & 0xFF) / 255.0
+        let blue = Double(seed & 0xFF) / 255.0
+        return Color(red: red, green: green, blue: blue)
     }
 }
 

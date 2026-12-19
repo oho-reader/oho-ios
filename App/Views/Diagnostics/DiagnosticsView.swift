@@ -28,7 +28,7 @@ public struct DiagnosticsView: View {
             List {
                 if isVerbose {
                     Section {
-                        Label("详细日志已开启，记录的信息可能较多。", systemImage: "ladybug.fill")
+                        Label("已开启记录调试日志（仅当前会话生效），记录的信息可能较多。", systemImage: "ladybug.fill")
                             .font(.subheadline)
                             .foregroundStyle(.orange)
                     }
@@ -107,7 +107,7 @@ public struct DiagnosticsView: View {
                             await syncState()
                         }
                     } label: {
-                        Label("详细日志", systemImage: isVerbose ? "checkmark.square.fill" : "square")
+                        Label("记录调试日志", systemImage: isVerbose ? "checkmark.square.fill" : "square")
                     }
                     Divider()
                     Button {
