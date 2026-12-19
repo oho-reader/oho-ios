@@ -71,6 +71,13 @@ public struct DownloadsView: View {
         .task {
             await initializeIfNeeded()
             await reload()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { break }
+                if tasks.contains(where: { $0.state == .downloading || $0.state == .queued }) {
+                    await reload()
+                }
+            }
         }
     }
 
@@ -89,23 +96,27 @@ public struct DownloadsView: View {
                     NavigationLink {
                         DownloadsView(comic: group.comic)
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(group.comic.title)
-                                    .font(.body.weight(.medium))
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("\(group.tasks.count) 章")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                        HStack(alignment: .top, spacing: 12) {
+                            ComicCoverImageView(comic: group.comic, width: 48, height: 64, cornerRadius: 6)
 
-                            progressBar(for: group.progress)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(group.comic.title)
+                                        .font(.body.weight(.medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text("\(group.tasks.count) 章")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
 
-                            HStack {
-                                statusLabel(for: group.progress)
-                                Spacer()
-                                controlButtonsForGroup(group)
+                                progressBar(for: group.progress)
+
+                                HStack {
+                                    statusLabel(for: group.progress)
+                                    Spacer()
+                                    controlButtonsForGroup(group)
+                                }
                             }
                         }
                         .padding(.vertical, 2)
@@ -497,6 +508,10 @@ public struct ChapterDownloadView: View {
                 }
             } header: {
                 Text("共 \(visibleChapters.count) 章")
+            } footer: {
+                if hasMore {
+                    Text("目录尚未加载完整，加载全部章节后可使用全选")
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -509,6 +524,7 @@ public struct ChapterDownloadView: View {
                 } label: {
                     Image(systemName: "checklist.checked")
                 }
+                .disabled(hasMore)
                 .accessibilityLabel("全选")
 
                 Button {

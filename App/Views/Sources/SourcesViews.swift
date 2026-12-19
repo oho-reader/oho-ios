@@ -158,12 +158,13 @@ public struct SourcesView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button {
+                    guard source.enabled else { return }
                     Task { await toggleExpanded(sourceId) }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(source.enabled ? .secondary : .quaternary)
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
@@ -478,6 +479,7 @@ public struct SourceSettingsSection: View {
 
         case "button", "action":
             let actionLabel = entry["actionLabel"]?.stringValue ?? label
+            let isEnabled = entry["enabled"]?.boolValue ?? true
             HStack {
                 Text(label)
                     .font(.subheadline)
@@ -488,9 +490,15 @@ public struct SourceSettingsSection: View {
                 }
                 .font(.caption.weight(.medium))
                 .buttonStyle(.bordered)
+                .disabled(!isEnabled)
             }
 
+        case "info", "readonly", "text_info":
+            LabeledContent(label, value: entry["value"]?.stringValue ?? values[key]?.stringValue ?? "")
+                .font(.subheadline)
+
         default:
+            let isEnabled = entry["enabled"]?.boolValue ?? true
             VStack(alignment: .leading, spacing: 4) {
                 Text(label)
                     .font(.caption.weight(.medium))
@@ -502,6 +510,7 @@ public struct SourceSettingsSection: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .font(.subheadline)
+                            .disabled(!isEnabled)
                     } else {
                         TextField(label, text: textBinding(for: key))
                             .textFieldStyle(.roundedBorder)
@@ -509,12 +518,14 @@ public struct SourceSettingsSection: View {
                             .autocorrectionDisabled()
                             .keyboardType(isAddress ? .URL : .default)
                             .font(.subheadline)
+                            .disabled(!isEnabled)
                     }
                     Button("保存") {
                         onSaveSetting(key, .string(draftText[key] ?? values[key]?.stringValue ?? ""))
                     }
                     .font(.caption.weight(.medium))
                     .buttonStyle(.bordered)
+                    .disabled(!isEnabled)
                 }
             }
         }

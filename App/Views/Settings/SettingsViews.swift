@@ -589,7 +589,7 @@ public struct BrowsingSettingsView: View {
                         }
                     }
                 }
-                .disabled(isUpdatingTags)
+                .disabled(isUpdatingTags || !snapshot.tagTranslationEnabled)
             } header: {
                 Text("标签翻译")
             } footer: {
@@ -636,7 +636,24 @@ public struct SearchSettingsView: View {
     public init() {}
 
     public var body: some View {
-        SearchSourceOrderView()
+        List {
+            Section {
+                NavigationLink {
+                    SearchSourceOrderView()
+                } label: {
+                    Label("搜索源顺序", systemImage: "arrow.up.arrow.down")
+                }
+
+                NavigationLink {
+                    SearchFilterSettingsView()
+                } label: {
+                    Label("搜索过滤规则", systemImage: "line.3.horizontal.decrease.circle")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("搜索设置")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

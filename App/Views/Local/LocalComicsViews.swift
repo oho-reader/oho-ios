@@ -580,6 +580,7 @@ public struct LocalChaptersView: View {
     private func deleteSelectedChapters() async {
         let ids = Array(selectedIds)
         guard !ids.isEmpty else { return }
+        let deletedAll = ids.count >= item.chapters.count
         do {
             switch item {
             case .imported(let comic):
@@ -590,7 +591,9 @@ public struct LocalChaptersView: View {
             selectedIds.removeAll()
             isSelecting = false
             onChanged?()
-            dismiss()
+            if deletedAll {
+                dismiss()
+            }
         } catch {
             errorMessage = "\(error)"
         }
