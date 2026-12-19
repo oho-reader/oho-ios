@@ -153,18 +153,38 @@ public actor SQLiteDatabase {
         }
     }
 
+    private var transactionDepth: Int = 0
+
     private func exec(_ sql: String) throws {
         try Self.execStatic(sql, on: try requireDB())
     }
 
     private func inTransaction<T>(_ body: () throws -> T) throws -> T {
-        try exec("BEGIN IMMEDIATE TRANSACTION;")
+        let isNested = transactionDepth > 0
+        let savepoint = "sp_\(transactionDepth)"
+        if isNested {
+            try exec("SAVEPOINT \(savepoint);")
+        } else {
+            try exec("BEGIN IMMEDIATE TRANSACTION;")
+        }
+        transactionDepth += 1
         do {
             let result = try body()
-            try exec("COMMIT;")
+            transactionDepth -= 1
+            if isNested {
+                try exec("RELEASE SAVEPOINT \(savepoint);")
+            } else {
+                try exec("COMMIT;")
+            }
             return result
         } catch {
-            try? exec("ROLLBACK;")
+            transactionDepth -= 1
+            if isNested {
+                try? exec("ROLLBACK TO SAVEPOINT \(savepoint);")
+                try? exec("RELEASE SAVEPOINT \(savepoint);")
+            } else {
+                try? exec("ROLLBACK;")
+            }
             throw error
         }
     }
