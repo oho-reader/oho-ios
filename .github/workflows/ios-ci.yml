@@ -1,0 +1,79 @@
+name: iOS Build & Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    name: OhoCore Swift Tests
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift & Xcode versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Run OhoCore unit tests
+        run: swift test
+
+  ios-build:
+    name: Build Unsigned iOS App (IPA)
+    runs-on: macos-15
+    needs: core-tests
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project Oho.xcodeproj \
+            -scheme Oho
+
+      - name: Build unsigned iOS app
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Oho.xcodeproj \
+            -scheme Oho \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/Oho.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../Oho-unsigned.ipa Payload)
+          ls -lh build/Oho-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oho-unsigned-ipa
+          path: build/Oho-unsigned.ipa
+          retention-days: 14
