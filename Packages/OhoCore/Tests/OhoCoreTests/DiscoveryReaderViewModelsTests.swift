@@ -816,5 +816,49 @@ struct DiscoveryReaderViewModelsTests {
         #expect(await vm.chapter.id == "ch2")
         #expect(await vm.hasPreviousChapter == true)
         #expect(await vm.hasNextChapter == false)
+
+        await vm.setPageIndex(2, offset: 0.25, completed: true)
+        await vm.flushProgress()
+        let ch2History = try await historyRepo.find(identity: comic.identity)
+        #expect(ch2History?.chapterId == "ch2")
+        #expect(ch2History?.pageCount == 3)
+        #expect(ch2History?.pageIndex == 2)
+        #expect(ch2History?.position.pageOffset == 0.25)
+    }
+
+    @Test("selectReadingPage matches Flutter viewport-edge page selection")
+    func selectReadingPageParity() {
+        #expect(selectReadingPage([], pageCount: 5) == 0)
+        // First page anchored at top wins
+        #expect(
+            selectReadingPage(
+                [
+                    VisiblePageEdge(index: 0, leading: 0.0, trailing: 0.4),
+                    VisiblePageEdge(index: 1, leading: 0.4, trailing: 1.0),
+                ],
+                pageCount: 5
+            ) == 0
+        )
+        // Last page reaching bottom wins
+        #expect(
+            selectReadingPage(
+                [
+                    VisiblePageEdge(index: 3, leading: -0.2, trailing: 0.6),
+                    VisiblePageEdge(index: 4, leading: 0.6, trailing: 1.0),
+                ],
+                pageCount: 5
+            ) == 4
+        )
+        // Middle pages: page covering viewport center (0.5) wins
+        #expect(
+            selectReadingPage(
+                [
+                    VisiblePageEdge(index: 1, leading: -0.3, trailing: 0.3),
+                    VisiblePageEdge(index: 2, leading: 0.3, trailing: 0.8),
+                    VisiblePageEdge(index: 3, leading: 0.8, trailing: 1.4),
+                ],
+                pageCount: 5
+            ) == 2
+        )
     }
 }

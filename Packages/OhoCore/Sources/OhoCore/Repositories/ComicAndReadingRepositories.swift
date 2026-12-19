@@ -368,19 +368,25 @@ public struct PreparedReadingSession: Sendable {
     public let initialChapter: ChapterInfo
     public let initialPosition: ReadingPosition
     public let progressWriter: ReadingProgressWriter
+    public let historyRepository: HistoryRepository?
+    public let preloadAll: Bool
 
     public init(
         comic: ComicSummary,
         directory: ChapterDirectory,
         initialChapter: ChapterInfo,
         initialPosition: ReadingPosition,
-        progressWriter: ReadingProgressWriter
+        progressWriter: ReadingProgressWriter,
+        historyRepository: HistoryRepository? = nil,
+        preloadAll: Bool = false
     ) {
         self.comic = comic
         self.directory = directory
         self.initialChapter = initialChapter
         self.initialPosition = initialPosition
         self.progressWriter = progressWriter
+        self.historyRepository = historyRepository
+        self.preloadAll = preloadAll
     }
 }
 
@@ -451,7 +457,8 @@ public enum ReadingSession {
             directory: directory,
             initialChapter: initialChapter,
             initialPosition: initialPosition,
-            progressWriter: progressWriter
+            progressWriter: progressWriter,
+            historyRepository: historyRepository
         )
     }
 }

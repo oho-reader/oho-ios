@@ -854,14 +854,19 @@ public struct ReaderSettingsView: View {
         List {
             Section("阅读模式") {
                 Picker(
-                    "翻页方向",
+                    "阅读模式",
                     selection: Binding(
                         get: { reader.mode },
                         set: { mode in
+                            let updated = reader.with(mode: mode)
+                            reader = updated
+                            onSettingsChanged?(updated)
                             Task {
                                 guard let viewModel else { return }
                                 try? await viewModel.setReadingMode(mode)
-                                reader = await viewModel.snapshot.reader
+                                let synced = await viewModel.snapshot.reader
+                                reader = synced
+                                onSettingsChanged?(synced)
                             }
                         }
                     )
@@ -878,10 +883,15 @@ public struct ReaderSettingsView: View {
                     isOn: Binding(
                         get: { reader.tapToTurn },
                         set: { enabled in
+                            let updated = reader.with(tapToTurn: enabled)
+                            reader = updated
+                            onSettingsChanged?(updated)
                             Task {
                                 guard let viewModel else { return }
                                 try? await viewModel.setTapToTurn(enabled)
-                                reader = await viewModel.snapshot.reader
+                                let synced = await viewModel.snapshot.reader
+                                reader = synced
+                                onSettingsChanged?(synced)
                             }
                         }
                     ))
@@ -891,10 +901,15 @@ public struct ReaderSettingsView: View {
                     isOn: Binding(
                         get: { reader.doubleTapZoom },
                         set: { enabled in
+                            let updated = reader.with(doubleTapZoom: enabled)
+                            reader = updated
+                            onSettingsChanged?(updated)
                             Task {
                                 guard let viewModel else { return }
                                 try? await viewModel.setDoubleTapZoom(enabled)
-                                reader = await viewModel.snapshot.reader
+                                let synced = await viewModel.snapshot.reader
+                                reader = synced
+                                onSettingsChanged?(synced)
                             }
                         }
                     ))
@@ -904,10 +919,15 @@ public struct ReaderSettingsView: View {
                     isOn: Binding(
                         get: { reader.longPressZoom },
                         set: { enabled in
+                            let updated = reader.with(longPressZoom: enabled)
+                            reader = updated
+                            onSettingsChanged?(updated)
                             Task {
                                 guard let viewModel else { return }
                                 try? await viewModel.setLongPressZoom(enabled)
-                                reader = await viewModel.snapshot.reader
+                                let synced = await viewModel.snapshot.reader
+                                reader = synced
+                                onSettingsChanged?(synced)
                             }
                         }
                     ))
@@ -926,7 +946,9 @@ public struct ReaderSettingsView: View {
                             get: { Double(reader.preloadPages) },
                             set: { value in
                                 let count = Int(value.rounded())
-                                reader = reader.with(preloadPages: count)
+                                let updated = reader.with(preloadPages: count)
+                                reader = updated
+                                onSettingsChanged?(updated)
                                 Task {
                                     guard let viewModel else { return }
                                     try? await viewModel.setPreloadPages(count)

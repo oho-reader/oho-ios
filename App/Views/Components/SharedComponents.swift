@@ -28,14 +28,14 @@ struct ReaderRoutePayload: Hashable {
     let comic: ComicSummary
     let chapters: [ChapterInfo]
     let initialChapterId: String?
-    let initialPageIndex: Int
+    let initialPageIndex: Int?
     let isOffline: Bool
 
     init(
         comic: ComicSummary,
         chapters: [ChapterInfo] = [],
         initialChapterId: String? = nil,
-        initialPageIndex: Int = 0,
+        initialPageIndex: Int? = nil,
         isOffline: Bool = false
     ) {
         self.comic = comic

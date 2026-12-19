@@ -565,6 +565,11 @@ public actor ReaderViewModel {
     public let readerPreferences: ReaderPreferences
     public let comicRepository: ComicRepository
     public let imageFavoritesRepository: ImageFavoritesRepository?
+    public let followingRepository: FollowingRepository?
+    public let readLaterRepository: ReadLaterRepository?
+
+    public var canChooseChapters: Bool { session.comic.readingMode != "gallery" }
+    public var canSwitchAdjacent: Bool { session.comic.readingMode != "gallery" }
 
     public private(set) var chapter: ChapterInfo
     public private(set) var chapterContent: (any ChapterContent)?
@@ -576,26 +581,36 @@ public actor ReaderViewModel {
     public private(set) var preloadProgress: (completed: Int, total: Int)?
     public private(set) var hasPreviousChapter: Bool = false
     public private(set) var hasNextChapter: Bool = false
+    public private(set) var hasPreviousChapterState: Bool? = nil
+    public private(set) var hasNextChapterState: Bool? = nil
     public private(set) var previousChapterTitle: String?
     public private(set) var nextChapterTitle: String?
     public private(set) var isLoading: Bool = false
     public private(set) var error: String?
 
+    private var activeProgressWriter: ReadingProgressWriter
+    private var previousProgressWriters: [ReadingProgressWriter] = []
     private var pageCache: [Int: Data] = [:]
+    private var pageCacheOrder: [Int] = []
 
     public init(
         session: PreparedReadingSession,
         readerPreferences: ReaderPreferences,
         comicRepository: ComicRepository,
-        imageFavoritesRepository: ImageFavoritesRepository? = nil
+        imageFavoritesRepository: ImageFavoritesRepository? = nil,
+        followingRepository: FollowingRepository? = nil,
+        readLaterRepository: ReadLaterRepository? = nil
     ) {
         self.session = session
         self.readerPreferences = readerPreferences
         self.comicRepository = comicRepository
         self.imageFavoritesRepository = imageFavoritesRepository
+        self.followingRepository = followingRepository
+        self.readLaterRepository = readLaterRepository
         self.chapter = session.initialChapter
         self.pageIndex = session.initialPosition.pageIndex
         self.pageOffset = session.initialPosition.pageOffset
+        self.activeProgressWriter = session.progressWriter
     }
 
     public func open() async {
@@ -605,6 +620,9 @@ public actor ReaderViewModel {
         do {
             try await loadChapter(session.initialChapter, initialPosition: session.initialPosition)
             isLoading = false
+            if let readLaterRepository {
+                _ = try? await readLaterRepository.delete(identities: [session.comic.identity])
+            }
         } catch {
             self.error = "\(error)"
             isLoading = false
@@ -617,14 +635,26 @@ public actor ReaderViewModel {
 
     public func pageData(at index: Int) async throws -> Data {
         if let cached = pageCache[index] {
+            rememberPageCache(index, data: cached)
             return cached
         }
         guard let chapterContent else {
             throw LibraryValidationError("章节尚未加载")
         }
         let data = try await chapterContent.readPage(index)
-        pageCache[index] = data
+        rememberPageCache(index, data: data)
         return data
+    }
+
+    private func rememberPageCache(_ index: Int, data: Data) {
+        let limit = max(4, settings.preloadPages + 2)
+        pageCache[index] = data
+        pageCacheOrder.removeAll { $0 == index }
+        pageCacheOrder.append(index)
+        while pageCacheOrder.count > limit {
+            let evicted = pageCacheOrder.removeFirst()
+            pageCache.removeValue(forKey: evicted)
+        }
     }
 
     public func preloadAround(_ index: Int) async {
@@ -652,15 +682,22 @@ public actor ReaderViewModel {
         }
     }
 
-    public func setPageIndex(_ index: Int, offset: Double = 0) async {
+    public func reportPosition(_ position: ReadingPosition) async {
+        let maxIndex = max(0, pageCount - 1)
+        let clamped = min(max(position.pageIndex, 0), maxIndex)
+        let clampedOffset = position.pageOffset.isFinite ? min(max(position.pageOffset, 0), 1) : 0
+        pageIndex = clamped
+        pageOffset = clampedOffset
+        await activeProgressWriter.report(
+            ReadingPosition(pageIndex: clamped, pageOffset: clampedOffset, completed: position.completed)
+        )
+    }
+
+    public func setPageIndex(_ index: Int, offset: Double = 0, completed: Bool? = nil) async {
         let maxIndex = max(0, pageCount - 1)
         let clamped = min(max(index, 0), maxIndex)
-        pageIndex = clamped
-        pageOffset = offset
-        let isCompleted = pageCount > 0 && clamped == maxIndex
-        await session.progressWriter.report(
-            ReadingPosition(pageIndex: clamped, pageOffset: offset, completed: isCompleted)
-        )
+        let isCompleted = completed ?? (pageCount > 0 && clamped == maxIndex)
+        await reportPosition(ReadingPosition(pageIndex: clamped, pageOffset: offset, completed: isCompleted))
     }
 
     public func nextPage() async {
@@ -754,7 +791,11 @@ public actor ReaderViewModel {
     }
 
     public func flushProgress() async {
-        await session.progressWriter.flush()
+        for writer in previousProgressWriters {
+            await writer.flush()
+        }
+        previousProgressWriters.removeAll()
+        await activeProgressWriter.flush()
     }
 
     private func loadChapter(_ target: ChapterInfo, initialPosition: ReadingPosition) async throws {
@@ -763,29 +804,75 @@ public actor ReaderViewModel {
         chapterContent = content
         pageCount = content.pageCount
         pageCache.removeAll()
+        pageCacheOrder.removeAll()
         preloadProgress = nil
 
         let maxIndex = max(0, content.pageCount - 1)
         pageIndex = min(max(initialPosition.pageIndex, 0), maxIndex)
-        pageOffset = initialPosition.pageOffset
+        pageOffset = initialPosition.pageOffset.isFinite
+            ? min(max(initialPosition.pageOffset, 0), 1)
+            : 0
+
+        if let historyRepository = session.historyRepository {
+            let positionInfo = (try? await session.directory.chapterPosition(id: target.id))
+                ?? ChapterPosition(number: 1, hasMultipleChapters: false)
+            let comic = session.comic
+            let chapterCount = content.pageCount
+            previousProgressWriters.append(activeProgressWriter)
+            activeProgressWriter = ReadingProgressWriter { position in
+                let entry = HistoryEntry(
+                    identity: comic.identity,
+                    chapterId: target.id,
+                    chapterNumber: positionInfo.number,
+                    hasMultipleChapters: positionInfo.hasMultipleChapters,
+                    title: target.title,
+                    comicTitle: comic.title,
+                    coverUrl: comic.coverUrl,
+                    snapshot: comic,
+                    pageCount: chapterCount,
+                    position: position,
+                    lastReadAt: Date()
+                )
+                try await historyRepository.save(entry)
+            }
+        }
+
+        if let followingRepository {
+            try? await followingRepository.opened(identity: session.comic.identity, chapterId: target.id)
+        }
 
         await updateAdjacentMetadata(for: target.id)
     }
 
     private func updateAdjacentMetadata(for chapterId: String) async {
+        guard canSwitchAdjacent else {
+            hasPreviousChapter = false
+            hasNextChapter = false
+            hasPreviousChapterState = false
+            hasNextChapterState = false
+            previousChapterTitle = nil
+            nextChapterTitle = nil
+            return
+        }
+        hasPreviousChapterState = nil
+        hasNextChapterState = nil
         let items = await session.directory.items
         if let prevId = try? await session.directory.adjacent(id: chapterId, direction: -1) {
             hasPreviousChapter = true
+            hasPreviousChapterState = true
             previousChapterTitle = items.first { $0.id == prevId }?.title
         } else {
             hasPreviousChapter = false
+            hasPreviousChapterState = false
             previousChapterTitle = nil
         }
         if let nextId = try? await session.directory.adjacent(id: chapterId, direction: 1) {
             hasNextChapter = true
+            hasNextChapterState = true
             nextChapterTitle = items.first { $0.id == nextId }?.title
         } else {
             hasNextChapter = false
+            hasNextChapterState = false
             nextChapterTitle = nil
         }
     }

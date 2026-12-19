@@ -95,6 +95,50 @@ public enum ReadingResumePolicy: String, Sendable, Codable, Hashable {
     case firstAvailableChapter
 }
 
+/// Viewport-relative leading/trailing edges (in viewport fractions) of a visible continuous-mode page.
+public struct VisiblePageEdge: Sendable, Equatable, Hashable {
+    public let index: Int
+    public let leading: Double
+    public let trailing: Double
+
+    public init(index: Int, leading: Double, trailing: Double) {
+        self.index = index
+        self.leading = leading
+        self.trailing = trailing
+    }
+}
+
+/// Exact 1:1 port of Flutter `selectReadingPage`: edges are viewport fractions, not image-center positions.
+public func selectReadingPage(_ positions: [VisiblePageEdge], pageCount: Int) -> Int {
+    let visible = positions.filter { $0.trailing > 0.001 && $0.leading < 1.0 }
+    guard let first = visible.first else { return 0 }
+    if visible.contains(where: { $0.index == 0 && $0.leading >= -0.001 }) {
+        return 0
+    }
+    if pageCount > 0 && visible.contains(where: { $0.index == pageCount - 1 && $0.trailing <= 1.001 }) {
+        return pageCount - 1
+    }
+    func distance(_ p: VisiblePageEdge) -> Double {
+        if 0.5 < p.leading {
+            return p.leading - 0.5
+        }
+        if 0.5 > p.trailing {
+            return 0.5 - p.trailing
+        }
+        return 0
+    }
+    var best = first
+    var bestDist = distance(first)
+    for item in visible.dropFirst() {
+        let dist = distance(item)
+        if dist < bestDist {
+            best = item
+            bestDist = dist
+        }
+    }
+    return best.index
+}
+
 /// Serializes one chapter's reported positions independently of view lifetime.
 /// First write runs immediately; subsequent writes debounce by `debounceNanoseconds` (default 300ms).
 public actor ReadingProgressWriter {
