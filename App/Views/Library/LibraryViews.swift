@@ -204,7 +204,7 @@ struct FollowingView: View {
     private func load() async {
         autoCheck = await container.followingPreferences.isEnabled()
         if let installed = try? await container.sourceRepository.listInstalled() {
-            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0.name) })
+            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
         }
         do {
             let entries = try await container.followingRepository.list()
@@ -365,7 +365,7 @@ struct HistoryView: View {
 
     private func load() async {
         if let installed = try? await container.sourceRepository.listInstalled() {
-            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0.name) })
+            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
         }
         do {
             entries = try await container.historyRepository.list()
@@ -531,7 +531,7 @@ struct ReadLaterView: View {
 
     private func load() async {
         if let installed = try? await container.sourceRepository.listInstalled() {
-            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0.name) })
+            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
         }
         do {
             entries = try await container.readLaterRepository.list()

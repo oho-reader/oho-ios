@@ -211,7 +211,7 @@ private struct SourceLoginRouteHostView: View {
         )
         .task(id: sourceId) {
             let installed = (try? await container.sourceRepository.listInstalled()) ?? []
-            sourceName = installed.first { $0.id == sourceId }?.manifest.name ?? sourceId
+            sourceName = installed.first { $0.manifest.id == sourceId }?.manifest.name ?? sourceId
         }
     }
 }

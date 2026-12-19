@@ -292,19 +292,21 @@ struct ComicRowView: View {
         }
     }
 
+    private func starSymbol(index: Int, normalized: Double) -> String {
+        if Double(index) + 0.75 <= normalized {
+            return "star.fill"
+        } else if Double(index) + 0.25 <= normalized {
+            return "star.leadinghalf.filled"
+        } else {
+            return "star"
+        }
+    }
+
     private func ratingView(_ rating: ComicRating) -> some View {
         let normalized = rating.max > 0 ? (rating.value / rating.max) * 5.0 : 0
         return HStack(spacing: 2) {
             ForEach(0..<5, id: \.self) { idx in
-                let symbol: String
-                if Double(idx) + 0.75 <= normalized {
-                    symbol = "star.fill"
-                } else if Double(idx) + 0.25 <= normalized {
-                    symbol = "star.leadinghalf.filled"
-                } else {
-                    symbol = "star"
-                }
-                Image(systemName: symbol)
+                Image(systemName: starSymbol(index: idx, normalized: normalized))
                     .font(.system(size: 10))
                     .foregroundStyle(.orange)
             }
@@ -331,7 +333,7 @@ struct ComicRowView: View {
     }
 
     private var extractedRating: ComicRating? {
-        comic.fields["rating"]?.rating
+        comic.fields["rating"]?.items.compactMap(\.rating).first
     }
 }
 

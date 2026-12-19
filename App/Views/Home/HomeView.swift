@@ -50,10 +50,11 @@ struct HomeView: View {
             await load()
         }
         .sheet(isPresented: $showImportSheet) {
-            ImportComicsSheet {
-                Task { await load() }
-            }
-            .environmentObject(container)
+            ImportComicsSheet()
+                .environmentObject(container)
+                .onDisappear {
+                    Task { await load() }
+                }
         }
     }
 

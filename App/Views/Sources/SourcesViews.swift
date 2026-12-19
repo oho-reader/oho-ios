@@ -761,10 +761,11 @@ private struct EphemeralWKWebView: UIViewRepresentable {
             pollTimer = nil
         }
 
+        @MainActor
         func webView(
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
-            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+            decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
             guard let scheme = navigationAction.request.url?.scheme?.lowercased() else {
                 decisionHandler(.cancel)

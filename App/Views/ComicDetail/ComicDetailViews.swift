@@ -783,7 +783,7 @@ private struct ThumbnailTileView: View {
         .task {
             if let urlString = target.image["url"]?.stringValue,
                 let url = URL(string: urlString),
-                let transport = container.comicRepository.httpTransport
+                let transport = await container.comicRepository.httpTransport
             {
                 let response = try? await transport.send(
                     HTTPRequestOptions(

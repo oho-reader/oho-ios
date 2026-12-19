@@ -1,5 +1,5 @@
 import Foundation
-import JavaScriptCore
+@preconcurrency import JavaScriptCore
 import OhoCore
 
 /// `JSRuntimeFactory` creating isolated `JavaScriptCore` runtimes per source.

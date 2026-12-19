@@ -360,7 +360,9 @@ public struct LocalComicsView: View {
             } else {
                 targetListId = try await container.favoritesRepository.createList(name: "默认收藏")
             }
-            try await container.favoritesRepository.addToList(listId: targetListId, items: favItems)
+            for item in favItems {
+                try await container.favoritesRepository.add(item, to: [targetListId])
+            }
             selectedIds.removeAll()
             isSelecting = false
             statusBanner = "已添加 \(targets.count) 本漫画到收藏"

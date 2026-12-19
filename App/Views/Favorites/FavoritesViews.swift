@@ -491,30 +491,37 @@ struct FavoritesView: View {
 
                 if !networkSources.isEmpty {
                     Section("网络收藏") {
-                        ForEach(networkSources, id: \.id) { source in
-                            let folders = networkFoldersBySource[source.id] ?? []
+                        ForEach(networkSources, id: \.manifest.id) { source in
+                            let folders = networkFoldersBySource[source.manifest.id] ?? []
                             if folders.isEmpty {
                                 Button {
-                                    mode = .network(sourceId: source.id, folderId: nil, folderName: source.name)
+                                    mode = .network(
+                                        sourceId: source.manifest.id,
+                                        folderId: nil,
+                                        folderName: source.manifest.name
+                                    )
                                     showFolderSwitcher = false
                                     Task { await loadNetworkPage(direction: .reset) }
                                 } label: {
-                                    Label(source.name, systemImage: "icloud")
+                                    Label(source.manifest.name, systemImage: "icloud")
                                         .foregroundStyle(.primary)
                                 }
                             } else {
                                 ForEach(folders) { folder in
                                     Button {
                                         mode = .network(
-                                            sourceId: source.id,
+                                            sourceId: source.manifest.id,
                                             folderId: folder.id,
-                                            folderName: "\(source.name) · \(folder.name)"
+                                            folderName: "\(source.manifest.name) · \(folder.name)"
                                         )
                                         showFolderSwitcher = false
                                         Task { await loadNetworkPage(direction: .reset) }
                                     } label: {
                                         HStack {
-                                            Label("\(source.name) · \(folder.name)", systemImage: "icloud")
+                                            Label(
+                                                "\(source.manifest.name) · \(folder.name)",
+                                                systemImage: "icloud"
+                                            )
                                                 .foregroundStyle(.primary)
                                             Spacer()
                                             if let count = folder.count {
@@ -639,10 +646,18 @@ struct FavoritesView: View {
         errorMessage = nil
 
         if let installed = try? await container.sourceRepository.listInstalled() {
-            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0.name) })
-            networkSources = installed.filter { $0.enabled && $0.capabilities.contains("favorites") }
+            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
+            var capable: [InstalledSource] = []
+            for source in installed where source.enabled {
+                if let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id),
+                    await instance.supports(.getFavoriteFolders) || await instance.supports(.getFavoriteComics)
+                {
+                    capable.append(source)
+                }
+            }
+            networkSources = capable
             for source in networkSources {
-                await loadNetworkFolders(for: source.id)
+                await loadNetworkFolders(for: source.manifest.id)
             }
         }
 
@@ -1042,8 +1057,9 @@ struct FavoriteSelectionView: View {
             selectedLocalIds = Set(existingMemberships.map(\.listId))
 
             let installed = try await container.sourceRepository.listInstalled()
-            if let source = installed.first(where: { $0.id == comic.sourceId }),
-                source.capabilities.contains("favorites")
+            if let source = installed.first(where: { $0.manifest.id == comic.sourceId }),
+                let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id),
+                await instance.supports(.getFavoriteFolders) || await instance.supports(.getFavoriteComics)
             {
                 supportsNetwork = true
                 networkFolders =

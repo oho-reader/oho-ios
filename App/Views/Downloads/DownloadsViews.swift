@@ -427,7 +427,7 @@ public struct ChapterDownloadView: View {
             }
 
             Section {
-                ForEach(visibleChapters) { chapter in
+                ForEach(visibleChapters, id: \.id) { chapter in
                     let isDownloaded = downloadedChapterIds.contains(chapter.id)
                     let isQueued = queuedChapterIds.contains(chapter.id)
                     let isDisabled = isDownloaded || isQueued

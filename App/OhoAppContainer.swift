@@ -144,12 +144,12 @@ public final class OhoAppContainer: ObservableObject {
         self.importedComicsRepository = importedComicsRepository
 
         // Preferences
-        let downloadPreferences = DownloadPreferences(preferencesStore)
-        let explorePreferences = ExplorePreferences(preferencesStore)
-        let categoryPreferences = CategoryPreferences(preferencesStore)
-        let searchPreferences = SearchPreferences(preferencesStore)
-        let searchFilterPreferences = SearchFilterPreferences(preferencesStore)
-        let followingPreferences = FollowingPreferences(preferencesStore)
+        let downloadPreferences = DownloadPreferences(store: preferencesStore)
+        let explorePreferences = ExplorePreferences(store: preferencesStore)
+        let categoryPreferences = CategoryPreferences(store: preferencesStore)
+        let searchPreferences = SearchPreferences(store: preferencesStore)
+        let searchFilterPreferences = SearchFilterPreferences(store: preferencesStore)
+        let followingPreferences = FollowingPreferences(store: preferencesStore)
         self.downloadPreferences = downloadPreferences
         self.explorePreferences = explorePreferences
         self.categoryPreferences = categoryPreferences
