@@ -309,6 +309,10 @@ struct ManagementViewModelsTests {
             fileStore: DownloadFileStore(rootDirectory: dir.appendingPathComponent("dl")),
             coverStore: DownloadCoverStore(rootDirectory: dir.appendingPathComponent("dl-cover")),
             preferences: DownloadPreferences(store: prefs),
+            chapterLoader: { _, _ in
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+                return DownloadLoadedChapter(pages: []) { _ in Data() }
+            },
             initialConnectivity: .wifi
         )
 
@@ -320,22 +324,27 @@ struct ManagementViewModelsTests {
         await vm.load()
         #expect(await vm.networkBanner == nil)
         #expect(await vm.groups.count == 1)
+        #expect(await vm.tasks.first?.state == .downloading)
 
         try await vm.setWifiOnly(true)
         await vm.updateNetwork(.cellular)
         #expect(await vm.networkBanner == "等待 Wi-Fi...")
+        #expect(await vm.tasks.first?.state == .queued)
 
         await vm.updateNetwork(.none)
         #expect(await vm.networkBanner == "等待网络连接")
 
         await vm.updateNetwork(.wifi)
         #expect(await vm.networkBanner == nil)
+        #expect(await vm.tasks.first?.state == .downloading)
 
         try await vm.pauseAll()
         #expect(await vm.tasks.first?.state == .paused)
 
         try await vm.resumeAll()
-        #expect(await vm.tasks.first?.state == .queued)
+        #expect(await vm.tasks.first?.state == .downloading)
+
+        await downloadRepo.close()
     }
 
     @Test("DiagnosticsViewModel filters entries and toggles verbose mode")

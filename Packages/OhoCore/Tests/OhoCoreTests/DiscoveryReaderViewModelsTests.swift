@@ -676,16 +676,17 @@ struct DiscoveryReaderViewModelsTests {
             ChapterInfo(id: "ch4", title: "Ch 4", order: 4, group: "Vol 2", groupId: "v2"),
         ]
 
-        // ch1 downloaded, ch2 queued
+        // ch1 downloaded, ch2 queued (offline so it stays queued)
         _ = try await downloadRepo.enqueue(comic: comic, chapter: chapters[0], pageCount: 1)
-        await downloadRepo.runNextIfPossible()
         await downloadRepo.waitForActiveTasks()
+        await downloadRepo.updateNetwork(.none)
         _ = try await downloadRepo.enqueue(comic: comic, chapter: chapters[1], pageCount: 1)
 
         let dir = try ChapterDirectory(items: chapters)
         let vm = ChapterDownloadsViewModel(comic: comic, directory: dir, downloadRepository: downloadRepo)
         await vm.load()
 
+        #expect(await vm.isComplete == true)
         #expect(await vm.isDisabled("ch1") == true)
         #expect(await vm.isDisabled("ch2") == true)
         #expect(await vm.isDisabled("ch3") == false)
@@ -703,6 +704,39 @@ struct DiscoveryReaderViewModelsTests {
         let result = try await vm.enqueueSelected()
         #expect(result.added == 1)
         #expect(await vm.isDisabled("ch3") == true)
+    }
+
+    @Test("ChapterDownloadsViewModel loads all pages upfront on load")
+    func chapterDownloadsLoadsAllUpfront() async throws {
+        let root = try makeTempDir("chdl-all")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let downloadRepo = DownloadRepository(
+            store: db.downloads,
+            fileStore: DownloadFileStore(rootDirectory: root.appendingPathComponent("dl")),
+            coverStore: DownloadCoverStore(rootDirectory: root.appendingPathComponent("dl-cover")),
+            preferences: DownloadPreferences(store: prefs),
+            initialConnectivity: .none
+        )
+        let comic = ComicSummary(sourceId: "alpha", id: "c2", title: "MultiPage")
+        let dir = ChapterDirectory { cursor in
+            if cursor == nil {
+                return ChapterDirectoryPage(
+                    items: [ChapterInfo(id: "ch1", title: "Ch 1", order: 1)],
+                    nextCursor: "p2"
+                )
+            }
+            return ChapterDirectoryPage(
+                items: [ChapterInfo(id: "ch2", title: "Ch 2", order: 2)],
+                nextCursor: nil
+            )
+        }
+        let vm = ChapterDownloadsViewModel(comic: comic, directory: dir, downloadRepository: downloadRepo)
+        await vm.load()
+        #expect(await vm.isComplete == true)
+        #expect(await vm.chapters.map(\.id) == ["ch1", "ch2"])
     }
 
     // MARK: - ReaderViewModel

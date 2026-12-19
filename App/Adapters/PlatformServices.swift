@@ -167,6 +167,7 @@ public actor NetworkConnectivityMonitor {
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.oho.network.monitor")
     private var current: NetworkConnectivity = .wifi
+    private var hasReportedInitial = false
     private var onChange: (@Sendable (NetworkConnectivity) -> Void)?
     private var started = false
 
@@ -197,12 +198,14 @@ public actor NetworkConnectivityMonitor {
     public func stop() {
         guard started else { return }
         started = false
+        hasReportedInitial = false
         onChange = nil
         monitor.cancel()
     }
 
     private func update(_ next: NetworkConnectivity) {
-        guard next != current else { return }
+        guard !hasReportedInitial || next != current else { return }
+        hasReportedInitial = true
         current = next
         onChange?(next)
     }

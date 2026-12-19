@@ -454,12 +454,10 @@ public actor ChapterDownloadsViewModel {
         isLoading = true
         error = nil
         do {
-            chapters = await directory.items
-            let isDirectoryComplete = await directory.complete
-            if chapters.isEmpty && !isDirectoryComplete {
-                try await directory.loadNext()
-                chapters = await directory.items
+            if !(await directory.complete) {
+                try await directory.loadAll()
             }
+            chapters = await directory.items
             isComplete = await directory.complete
             groups = await directory.groups
             if let current = selectedGroupId, groups.contains(where: { $0.id == current }) {

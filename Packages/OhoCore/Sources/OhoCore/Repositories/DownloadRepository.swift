@@ -65,7 +65,7 @@ public actor DownloadRepository {
     private var connectivity: NetworkConnectivity = .wifi
     private var wifiOnly: Bool = false
     private var concurrencyLimit: Int = DownloadPreferences.defaultConcurrency
-    private var activeTaskJobs: [String: Task<Void, Never>] = [:]
+    private var activeTaskJobs: [String: (token: UUID, job: Task<Void, Never>)] = [:]
     private var initialized = false
     private var closed = false
 
@@ -106,6 +106,8 @@ public actor DownloadRepository {
         connectivity = next
         if canStartDownloads() {
             await runNextIfPossible()
+        } else {
+            await pauseActiveForNetwork()
         }
     }
 
@@ -114,6 +116,8 @@ public actor DownloadRepository {
         wifiOnly = value
         if canStartDownloads() {
             await runNextIfPossible()
+        } else {
+            await pauseActiveForNetwork()
         }
     }
 
@@ -148,16 +152,18 @@ public actor DownloadRepository {
         let task = DownloadTask(content: info, state: .queued)
         try await store.upsertTask(task)
         cachedTasks.append(task)
+        await runNextIfPossible()
         return DownloadEnqueueResult(added: 1, alreadyQueued: 0, alreadyDownloaded: 0)
     }
 
     public func pause(taskId: String) async throws {
         try await initialize()
-        activeTaskJobs[taskId]?.cancel()
+        activeTaskJobs[taskId]?.job.cancel()
         activeTaskJobs.removeValue(forKey: taskId)
         guard let index = cachedTasks.firstIndex(where: { $0.id == taskId }) else { return }
         cachedTasks[index].update(state: .paused, clearError: true)
         try await store.upsertTask(cachedTasks[index])
+        await runNextIfPossible()
     }
 
     public func resume(taskId: String) async throws {
@@ -166,13 +172,14 @@ public actor DownloadRepository {
         if cachedTasks[index].state == .paused || cachedTasks[index].state == .failed {
             cachedTasks[index].update(state: .queued, clearError: true)
             try await store.upsertTask(cachedTasks[index])
+            await runNextIfPossible()
         }
     }
 
     public func pauseAll() async throws {
         try await initialize()
-        for job in activeTaskJobs.values {
-            job.cancel()
+        for entry in activeTaskJobs.values {
+            entry.job.cancel()
         }
         activeTaskJobs.removeAll()
         for index in cachedTasks.indices {
@@ -185,11 +192,16 @@ public actor DownloadRepository {
 
     public func resumeAll() async throws {
         try await initialize()
+        var resumedAny = false
         for index in cachedTasks.indices {
             if cachedTasks[index].state == .paused || cachedTasks[index].state == .failed {
                 cachedTasks[index].update(state: .queued, clearError: true)
                 try await store.upsertTask(cachedTasks[index])
+                resumedAny = true
             }
+        }
+        if resumedAny {
+            await runNextIfPossible()
         }
     }
 
@@ -199,7 +211,7 @@ public actor DownloadRepository {
         for index in cachedTasks.indices where cachedTasks[index].content.comic.identity.key == targetKey {
             if shouldPause {
                 let taskId = cachedTasks[index].id
-                activeTaskJobs[taskId]?.cancel()
+                activeTaskJobs[taskId]?.job.cancel()
                 activeTaskJobs.removeValue(forKey: taskId)
                 if cachedTasks[index].state == .queued || cachedTasks[index].state == .downloading {
                     cachedTasks[index].update(state: .paused, clearError: true)
@@ -210,6 +222,7 @@ public actor DownloadRepository {
                 try await store.upsertTask(cachedTasks[index])
             }
         }
+        await runNextIfPossible()
     }
 
     public func reorderComics(keys: [String]) async throws {
@@ -261,11 +274,12 @@ public actor DownloadRepository {
 
     public func cancel(taskId: String) async throws {
         try await initialize()
-        activeTaskJobs[taskId]?.cancel()
+        activeTaskJobs[taskId]?.job.cancel()
         activeTaskJobs.removeValue(forKey: taskId)
         cachedTasks.removeAll { $0.id == taskId }
         try await store.removeTask(id: taskId)
         await fileStore.deleteDownload(taskId)
+        await runNextIfPossible()
     }
 
     public func cancelSource(sourceId: String) async throws {
@@ -337,17 +351,18 @@ public actor DownloadRepository {
             cachedTasks[nextIndex].update(state: .downloading, clearError: true)
             let task = cachedTasks[nextIndex]
             try? await store.upsertTask(task)
+            let token = UUID()
             let job: Task<Void, Never> = Task { [weak self] in
-                await self?.executeDownload(task)
+                await self?.executeDownload(task, token: token)
             }
-            activeTaskJobs[task.id] = job
+            activeTaskJobs[task.id] = (token: token, job: job)
         }
     }
 
     /// Awaits all currently executing download jobs (useful for tests and graceful drain).
     public func waitForActiveTasks() async {
         while !activeTaskJobs.isEmpty {
-            let current = Array(activeTaskJobs.values)
+            let current = activeTaskJobs.values.map(\.job)
             for job in current {
                 await job.value
             }
@@ -356,7 +371,7 @@ public actor DownloadRepository {
 
     public func close() async {
         closed = true
-        let jobs = Array(activeTaskJobs.values)
+        let jobs = activeTaskJobs.values.map(\.job)
         activeTaskJobs.removeAll()
         for job in jobs {
             job.cancel()
@@ -367,6 +382,19 @@ public actor DownloadRepository {
     }
 
     // MARK: - Execution
+
+    private func pauseActiveForNetwork() async {
+        guard !activeTaskJobs.isEmpty else { return }
+        let jobs = activeTaskJobs.values.map(\.job)
+        activeTaskJobs.removeAll()
+        for index in cachedTasks.indices where cachedTasks[index].state == .downloading {
+            cachedTasks[index].update(state: .queued, clearError: true)
+            try? await store.upsertTask(cachedTasks[index])
+        }
+        for job in jobs {
+            job.cancel()
+        }
+    }
 
     private func canStartDownloads() -> Bool {
         switch connectivity {
@@ -412,9 +440,11 @@ public actor DownloadRepository {
         }
     }
 
-    private func executeDownload(_ task: DownloadTask) async {
+    private func executeDownload(_ task: DownloadTask, token: UUID) async {
         defer {
-            activeTaskJobs.removeValue(forKey: task.id)
+            if activeTaskJobs[task.id]?.token == token {
+                activeTaskJobs.removeValue(forKey: task.id)
+            }
             if !closed && canStartDownloads() {
                 Task { await self.runNextIfPossible() }
             }
