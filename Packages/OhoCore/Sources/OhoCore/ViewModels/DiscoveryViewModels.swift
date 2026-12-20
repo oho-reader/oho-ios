@@ -502,7 +502,7 @@ public actor SearchViewModel {
             return []
         }
         do {
-            let resolved = try await comicRepository.resolveInput(input, sourceId: selectedSourceId)
+            let resolved = try await comicRepository.resolveInput(input, sourceId: nil)
             inputSuggestions = resolved
             return resolved
         } catch {

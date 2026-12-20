@@ -899,35 +899,46 @@ public struct SearchView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("直达漫画")
                 .font(.headline)
-            VStack(spacing: 8) {
-                ForEach(inputSuggestions, id: \.comic.identity.key) { item in
+            VStack(spacing: 0) {
+                ForEach(Array(inputSuggestions.enumerated()), id: \.element.comic.identity.key) { index, item in
                     Button {
                         selectedComic = item.comic
                     } label: {
                         HStack(spacing: 12) {
-                            ComicCoverImageView(comic: item.comic, width: 40, height: 56, cornerRadius: 6)
+                            Image(systemName: "link")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.comic.title)
+                                Text("打开漫画：\(item.sourceName)")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                Text("\(item.sourceName) · \(item.comic.id)")
+                                    .lineLimit(1)
+                                Text(item.comic.id)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                             Spacer()
-                            Image(systemName: "arrow.up.right.square")
-                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                         }
-                        .padding(10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color(.secondarySystemGroupedBackground))
-                        )
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+
+                    if index + 1 < inputSuggestions.count {
+                        Divider()
+                            .padding(.leading, 42)
+                    }
                 }
             }
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(.secondarySystemGroupedBackground))
+            )
         }
     }
 
