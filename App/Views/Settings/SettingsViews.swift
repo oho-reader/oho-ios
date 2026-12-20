@@ -674,12 +674,15 @@ public struct SearchFilterSettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(rule.keyword)
                             .font(.body)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color(.label))
                         Text("\(rule.scope.label) · \(rule.match.label)")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(.secondaryLabel))
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
             .onDelete { offsets in
                 rules.remove(atOffsets: offsets)
