@@ -843,6 +843,7 @@ struct FavoriteImageViewer: View {
 
     @State private var currentIndex: Int
     @State private var loadedImages: [String: UIImage] = [:]
+    @State private var failedErrors: [String: String] = [:]
     @State private var statusMessage: String?
     @State private var showRemoveConfirm = false
     @State private var openReaderTarget: ImageFavorite?
@@ -867,6 +868,24 @@ struct FavoriteImageViewer: View {
                         Group {
                             if let image = loadedImages[item.key] {
                                 ZoomableImageView(image: image)
+                            } else if let error = failedErrors[item.key] {
+                                VStack(spacing: 12) {
+                                    Image(systemName: "photo.badge.exclamationmark")
+                                        .font(.largeTitle)
+                                        .foregroundStyle(.white.opacity(0.75))
+                                    Text("图片加载失败")
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+                                    Text(error)
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.65))
+                                        .multilineTextAlignment(.center)
+                                        .padding(.horizontal, 24)
+                                    Button("重试") {
+                                        Task { await loadImage(for: item, force: true) }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                }
                             } else {
                                 ProgressView()
                                     .tint(.white)
@@ -934,11 +953,13 @@ struct FavoriteImageViewer: View {
                 )
             ) {
                 if let target = openReaderTarget {
-                    ReaderRouteHostView(
-                        comic: target.comic,
-                        initialChapterId: target.chapterId,
-                        initialPageIndex: target.pageIndex
-                    )
+                    NavigationStack {
+                        ReaderRouteHostView(
+                            comic: target.comic,
+                            initialChapterId: target.chapterId,
+                            initialPageIndex: target.pageIndex
+                        )
+                    }
                     .environmentObject(container)
                 }
             }
@@ -961,12 +982,21 @@ struct FavoriteImageViewer: View {
         }
     }
 
-    private func loadImage(for item: ImageFavorite) async {
-        guard loadedImages[item.key] == nil else { return }
-        if let data = try? await container.imageFavoritesRepository.image(for: item),
-            let image = UIImage(data: data)
-        {
-            loadedImages[item.key] = image
+    private func loadImage(for item: ImageFavorite, force: Bool = false) async {
+        guard force || loadedImages[item.key] == nil else { return }
+        failedErrors[item.key] = nil
+        do {
+            let data = try await container.imageFavoritesRepository.image(for: item)
+            guard !Task.isCancelled else { return }
+            if let image = UIImage(data: data) {
+                loadedImages[item.key] = image
+            } else {
+                failedErrors[item.key] = "无法解码图片数据"
+            }
+        } catch {
+            if !Task.isCancelled {
+                failedErrors[item.key] = "\(error)"
+            }
         }
     }
 

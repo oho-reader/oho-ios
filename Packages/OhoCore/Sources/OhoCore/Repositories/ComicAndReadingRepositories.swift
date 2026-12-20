@@ -295,6 +295,12 @@ public actor ComicRepository {
             }
         }
 
+        if details == nil, comic.readingMode == "gallery" {
+            return try ChapterDirectory(items: [
+                ChapterInfo(id: galleryChapterId, title: comic.title, order: 1)
+            ])
+        }
+
         if let loaded = try? await self.details(identity: comic.identity) {
             if !loaded.chapters.isEmpty {
                 return try ChapterDirectory(items: loaded.chapters)
@@ -464,7 +470,14 @@ public enum ReadingSession {
         comicRepository: ComicRepository,
         historyRepository: HistoryRepository
     ) async throws -> PreparedReadingSession {
-        let directory = try await comicRepository.directory(for: comic, details: details)
+        let directory: ChapterDirectory
+        if requestedChapterId == galleryChapterId {
+            directory = try ChapterDirectory(items: [
+                ChapterInfo(id: galleryChapterId, title: comic.title, order: 1)
+            ])
+        } else {
+            directory = try await comicRepository.directory(for: comic, details: details)
+        }
         let history = try await historyRepository.find(identity: comic.identity)
 
         let targetChapterId: String

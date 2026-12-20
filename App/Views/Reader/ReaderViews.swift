@@ -941,6 +941,7 @@ public struct ReaderChaptersView: View {
 
 /// Async loader that prepares a `PreparedReadingSession` for navigation routes before presenting `ReaderView`.
 struct ReaderRouteHostView: View {
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var container: OhoAppContainer
 
     let comic: ComicSummary
@@ -976,9 +977,21 @@ struct ReaderRouteHostView: View {
                         Task { await prepare() }
                     }
                     .buttonStyle(.borderedProminent)
+
+                    Button("返回") {
+                        dismiss()
+                    }
+                    .buttonStyle(.bordered)
                 }
             } else {
                 ProgressView("正在准备阅读器...")
+            }
+        }
+        .toolbar {
+            if session == nil {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
             }
         }
         .task(id: "\(comic.identity.key)::\(initialChapterId ?? "")::\(initialPageIndex.map(String.init) ?? "saved")") {

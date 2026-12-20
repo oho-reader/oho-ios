@@ -275,6 +275,8 @@ struct FavoriteImageThumbnailView: View {
 
     @State private var image: UIImage?
     @State private var loadedKey: String?
+    @State private var failedKey: String?
+    @State private var isLoading = false
 
     private var cacheKey: String {
         "fav::\(item.key)"
@@ -282,6 +284,7 @@ struct FavoriteImageThumbnailView: View {
 
     var body: some View {
         let resolvedImage = (loadedKey == cacheKey ? image : nil) ?? CoverMemoryCache.shared.image(forKey: cacheKey)
+        let hasFailed = failedKey == cacheKey && !isLoading
 
         Group {
             if preserveAspectRatio {
@@ -296,8 +299,14 @@ struct FavoriteImageThumbnailView: View {
                         .fill(Color(.tertiarySystemFill))
                         .aspectRatio(0.75, contentMode: .fit)
                         .overlay {
-                            ProgressView()
-                                .controlSize(.small)
+                            if hasFailed {
+                                Image(systemName: "photo.badge.exclamationmark")
+                                    .font(.title3)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
                         }
                 }
             } else {
@@ -308,6 +317,10 @@ struct FavoriteImageThumbnailView: View {
                         Image(uiImage: resolvedImage)
                             .resizable()
                             .scaledToFill()
+                    } else if hasFailed {
+                        Image(systemName: "photo.badge.exclamationmark")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
                     } else {
                         ProgressView()
                             .controlSize(.small)
@@ -318,17 +331,34 @@ struct FavoriteImageThumbnailView: View {
             }
         }
         .task(id: cacheKey) {
-            if let cached = CoverMemoryCache.shared.image(forKey: cacheKey) {
-                image = cached
-                loadedKey = cacheKey
-                return
-            }
-            if let data = try? await container.imageFavoritesRepository.image(for: item),
-                let decoded = UIImage(data: data)
-            {
-                CoverMemoryCache.shared.store(decoded, forKey: cacheKey)
+            await loadThumbnail(for: cacheKey)
+        }
+    }
+
+    private func loadThumbnail(for key: String) async {
+        if let cached = CoverMemoryCache.shared.image(forKey: key) {
+            image = cached
+            loadedKey = key
+            failedKey = nil
+            return
+        }
+        isLoading = true
+        failedKey = nil
+        defer { isLoading = false }
+        do {
+            let data = try await container.imageFavoritesRepository.image(for: item)
+            guard !Task.isCancelled else { return }
+            if let decoded = UIImage(data: data) {
+                CoverMemoryCache.shared.store(decoded, forKey: key)
                 image = decoded
-                loadedKey = cacheKey
+                loadedKey = key
+                failedKey = nil
+            } else {
+                failedKey = key
+            }
+        } catch {
+            if !Task.isCancelled {
+                failedKey = key
             }
         }
     }

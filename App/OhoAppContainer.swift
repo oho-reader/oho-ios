@@ -137,10 +137,6 @@ public final class OhoAppContainer: ObservableObject {
         let historyRepository = HistoryRepository(store: database.history)
         let readLaterRepository = ReadLaterRepository(store: database.readLater)
         let followingRepository = FollowingRepository(store: database.following)
-        let imageFavoritesRepository = ImageFavoritesRepository(
-            store: database.imageFavorites,
-            files: favoriteImageStore
-        )
         let importedComicsRepository = ImportedComicsRepository(
             store: database.importedComics,
             files: importedComicFileStore,
@@ -150,7 +146,6 @@ public final class OhoAppContainer: ObservableObject {
         self.historyRepository = historyRepository
         self.readLaterRepository = readLaterRepository
         self.followingRepository = followingRepository
-        self.imageFavoritesRepository = imageFavoritesRepository
         self.importedComicsRepository = importedComicsRepository
 
         // Preferences
@@ -242,6 +237,22 @@ public final class OhoAppContainer: ObservableObject {
             log: appLog
         )
         self.comicRepository = comicRepository
+
+        let imageFavoritesRepository = ImageFavoritesRepository(
+            store: database.imageFavorites,
+            files: favoriteImageStore,
+            fetcher: { item in
+                let chapter = try await comicRepository.chapter(
+                    comic: item.comic,
+                    chapterId: item.chapterId
+                )
+                guard item.pageIndex >= 0, item.pageIndex < chapter.pageCount else {
+                    throw LibraryValidationError("收藏的图片已不可用")
+                }
+                return try await chapter.readPage(item.pageIndex)
+            }
+        )
+        self.imageFavoritesRepository = imageFavoritesRepository
 
         self.exploreRepository = ExploreRepository(
             sourceRepository: sourceRepository,
