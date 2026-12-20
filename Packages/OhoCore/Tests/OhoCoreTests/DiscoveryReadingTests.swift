@@ -636,4 +636,101 @@ struct DiscoveryRepositoriesTests {
         #expect(states.count == 10)
         #expect(await batchRecorder.batches.map(\.count) == [4, 4, 2])
     }
+
+    @Test("SourceFavoritesRepository resolves multi-folder and single-container options")
+    func testSourceFavoritesFolderData() async throws {
+        let root = try makeTempDirectory("favorites-folder-data")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+
+        let multiDescriptor: JSONValue = .object([
+            "methods": .array([
+                .string("getComic"),
+                .string("getChapter"),
+                .string("resolveImage"),
+                .string("getFavoriteFolders"),
+                .string("getFavoriteComics"),
+                .string("createFavoriteFolder"),
+            ]),
+            "favorites": .object([
+                "folders": .bool(true),
+                "create": .bool(true),
+                "membership": .string("multiple"),
+            ]),
+        ])
+
+        let singleDescriptor: JSONValue = .object([
+            "methods": .array([
+                .string("getComic"),
+                .string("getChapter"),
+                .string("resolveImage"),
+                .string("getFavoriteFolders"),
+                .string("getFavoriteComics"),
+            ]),
+            "favorites": .object([
+                "folders": .bool(false),
+                "membership": .string("single"),
+            ]),
+        ])
+
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: [
+                "multi": multiDescriptor,
+                "single": singleDescriptor,
+            ],
+            handlers: [
+                "multi": { method, _ in
+                    if method == "getFavoriteFolders" {
+                        return .array([
+                            .object([
+                                "id": .string("f1"),
+                                "name": .string("Folder 1"),
+                                "count": .int(3),
+                                "capabilities": .array([.string("rename"), .string("delete"), .string("remove")]),
+                            ]),
+                            .object([
+                                "id": .string("f2"),
+                                "name": .string("Folder 2"),
+                                "capabilities": .array([.string("remove")]),
+                            ]),
+                        ])
+                    }
+                    return .null
+                },
+                "single": { method, _ in
+                    if method == "getFavoriteFolders" {
+                        return .array([
+                            .object([
+                                "id": .string("default"),
+                                "name": .string("Favorites"),
+                                "capabilities": .array([.string("remove")]),
+                            ])
+                        ])
+                    }
+                    return .null
+                },
+            ]
+        )
+
+        let sourceRepo = SourceRepository(rootDirectory: root, registry: registry, runtimeFactory: factory)
+        try await sourceRepo.install(scriptData: makeScriptData(id: "multi", name: "Multi Source"))
+        try await sourceRepo.install(scriptData: makeScriptData(id: "single", name: "Single Source"))
+
+        let favRepo = SourceFavoritesRepository(sourceRepository: sourceRepo)
+
+        let multiData = try await favRepo.folderData(sourceId: "multi")
+        #expect(multiData.options.hasFolders == true)
+        #expect(multiData.options.canCreate == true)
+        #expect(multiData.options.singleMembership == false)
+        #expect(multiData.folders.map { $0.id } == ["f1", "f2"])
+        #expect(multiData.folders.first?.count == 3)
+
+        let singleData = try await favRepo.folderData(sourceId: "single")
+        #expect(singleData.options.hasFolders == false)
+        #expect(singleData.options.canCreate == false)
+        #expect(singleData.options.singleMembership == true)
+        #expect(singleData.folders.map { $0.id } == ["default"])
+    }
 }

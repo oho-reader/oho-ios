@@ -10,7 +10,7 @@ struct FavoritesView: View {
 
     private enum Mode: Equatable {
         case local(listId: Int?)
-        case network(sourceId: String, folderId: String?, folderName: String)
+        case network(sourceId: String, folder: NetworkFavoriteFolder?)
     }
 
     @State private var mode: Mode = .local(listId: nil)
@@ -22,7 +22,11 @@ struct FavoritesView: View {
     @State private var isSearchBarVisible = false
     @State private var sourceNames: [String: String] = [:]
     @State private var networkSources: [InstalledSource] = []
-    @State private var networkFoldersBySource: [String: [NetworkFavoriteFolder]] = [:]
+    @State private var networkOptions: NetworkFavoriteOptions?
+    @State private var networkFolders: [NetworkFavoriteFolder] = []
+    @State private var isLoadingNetworkFolders = false
+    @State private var hasLoadedNetworkFolders = false
+    @State private var networkFoldersError: String?
     @State private var networkItems: [NetworkFavoriteComic] = []
     @State private var networkPagination = PaginationCursorState()
 
@@ -32,9 +36,13 @@ struct FavoritesView: View {
     @State private var showFilterSort = false
     @State private var showCreateListAlert = false
     @State private var newListName = ""
+    @State private var showCreateNetworkFolderAlert = false
+    @State private var newNetworkFolderName = ""
     @State private var showRenameListAlert = false
     @State private var renameListName = ""
+    @State private var folderPendingRename: NetworkFavoriteFolder?
     @State private var showDeleteListConfirm = false
+    @State private var folderPendingDelete: NetworkFavoriteFolder?
     @State private var showListOrderSheet = false
     @State private var showComicOrderSheet = false
     @State private var exportURL: URL?
@@ -132,7 +140,7 @@ struct FavoritesView: View {
             }
         }
         .refreshable {
-            await reloadCurrent()
+            await reloadCurrent(forceNetworkRefresh: true)
         }
         .task {
             if localVM == nil {
@@ -142,12 +150,12 @@ struct FavoritesView: View {
                     snapshotRepository: container.snapshotRepository
                 )
             }
-            await reloadCurrent()
+            await reloadCurrent(forceNetworkRefresh: false)
         }
         .onAppear {
             Task {
                 if localVM != nil {
-                    await reloadCurrent()
+                    await reloadCurrent(forceNetworkRefresh: false)
                 }
             }
         }
@@ -203,25 +211,69 @@ struct FavoritesView: View {
                 }
             }
         }
+        .alert("创建文件夹", isPresented: $showCreateNetworkFolderAlert) {
+            TextField("文件夹名称", text: $newNetworkFolderName)
+            Button("取消", role: .cancel) {
+                newNetworkFolderName = ""
+            }
+            Button("创建") {
+                let name = newNetworkFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                newNetworkFolderName = ""
+                guard !name.isEmpty, case .network(let sourceId, _) = mode else { return }
+                Task {
+                    do {
+                        _ = try await container.sourceFavoritesRepository.create(
+                            sourceId: sourceId,
+                            name: name
+                        )
+                        await refreshNetworkFolders(for: sourceId)
+                    } catch {
+                        showStatus("创建失败：\(error)")
+                    }
+                }
+            }
+        }
         .alert("重命名文件夹", isPresented: $showRenameListAlert) {
             TextField("新名称", text: $renameListName)
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) {
+                folderPendingRename = nil
+            }
             Button("保存") {
                 let name = renameListName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let pendingFolder = folderPendingRename
+                folderPendingRename = nil
                 guard !name.isEmpty else { return }
                 Task {
                     switch mode {
                     case .local(let listId?):
                         try? await localVM?.renameList(id: listId, name: name)
                         await refreshLocalState()
-                    case .network(let sourceId, let folderId?, _):
-                        try? await container.sourceFavoritesRepository.rename(
-                            sourceId: sourceId,
-                            folderId: folderId,
-                            name: name
-                        )
-                        mode = .network(sourceId: sourceId, folderId: folderId, folderName: name)
-                        await loadNetworkFolders(for: sourceId)
+                    case .network(let sourceId, let currentFolder):
+                        guard let targetFolder = pendingFolder ?? currentFolder else { return }
+                        do {
+                            try await container.sourceFavoritesRepository.rename(
+                                sourceId: sourceId,
+                                folderId: targetFolder.id,
+                                name: name
+                            )
+                            await refreshNetworkFolders(for: sourceId)
+                            if case .network(let activeSourceId, let activeFolder) = mode,
+                                activeSourceId == sourceId,
+                                activeFolder?.id == targetFolder.id
+                            {
+                                let updated =
+                                    networkFolders.first(where: { $0.id == targetFolder.id })
+                                    ?? NetworkFavoriteFolder(
+                                        id: targetFolder.id,
+                                        name: name,
+                                        count: targetFolder.count,
+                                        capabilities: targetFolder.capabilities
+                                    )
+                                mode = .network(sourceId: sourceId, folder: updated)
+                            }
+                        } catch {
+                            showStatus("重命名失败：\(error)")
+                        }
                     default:
                         break
                     }
@@ -230,25 +282,39 @@ struct FavoritesView: View {
         }
         .confirmationDialog("确定删除此文件夹？", isPresented: $showDeleteListConfirm, titleVisibility: .visible) {
             Button("删除文件夹", role: .destructive) {
+                let pendingFolder = folderPendingDelete
+                folderPendingDelete = nil
                 Task {
                     switch mode {
                     case .local(let listId?):
                         try? await localVM?.deleteList(id: listId)
                         mode = .local(listId: nil)
                         await refreshLocalState()
-                    case .network(let sourceId, let folderId?, _):
-                        try? await container.sourceFavoritesRepository.delete(
-                            sourceId: sourceId,
-                            folderId: folderId
-                        )
-                        mode = .local(listId: nil)
-                        await refreshLocalState()
+                    case .network(let sourceId, let currentFolder):
+                        guard let targetFolder = pendingFolder ?? currentFolder else { return }
+                        do {
+                            try await container.sourceFavoritesRepository.delete(
+                                sourceId: sourceId,
+                                folderId: targetFolder.id
+                            )
+                            if case .network(let activeSourceId, let activeFolder) = mode,
+                                activeSourceId == sourceId,
+                                activeFolder?.id == targetFolder.id
+                            {
+                                showNetworkFolders(sourceId: sourceId)
+                            }
+                            await refreshNetworkFolders(for: sourceId)
+                        } catch {
+                            showStatus("删除失败：\(error)")
+                        }
                     default:
                         break
                     }
                 }
             }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) {
+                folderPendingDelete = nil
+            }
         }
     }
 
@@ -256,20 +322,37 @@ struct FavoritesView: View {
 
     private var folderControlBar: some View {
         HStack(spacing: 12) {
-            Button {
-                showFolderSwitcher = true
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.subheadline.weight(.medium))
-                    Text(currentTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+            if case .network(let sourceId, let folder?) = mode, networkOptions?.hasFolders == true {
+                Button {
+                    showNetworkFolders(sourceId: sourceId)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.left")
+                            .font(.subheadline.weight(.semibold))
+                        Text(folder.name)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.primary)
                 }
-                .foregroundStyle(.primary)
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回文件夹")
+            } else {
+                Button {
+                    showFolderSwitcher = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.subheadline.weight(.medium))
+                        Text(currentTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("切换文件夹")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("切换文件夹")
 
             Spacer(minLength: 8)
 
@@ -294,18 +377,29 @@ struct FavoritesView: View {
                         .font(.body)
                 }
                 .accessibilityLabel("搜索收藏")
+            } else if case .network = mode {
+                Button {
+                    Task { await reloadCurrent(forceNetworkRefresh: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.body)
+                }
+                .disabled(isLoadingNetworkFolders || networkPagination.isLoading)
+                .accessibilityLabel("刷新")
             }
 
-            Button {
-                isSelecting.toggle()
-                if !isSelecting { selectedKeys.removeAll() }
-            } label: {
-                Image(systemName: isSelecting ? "checkmark" : "checklist")
-                    .font(.body)
-            }
-            .accessibilityLabel(isSelecting ? "完成" : "多选")
+            if !isShowingNetworkFolders {
+                Button {
+                    isSelecting.toggle()
+                    if !isSelecting { selectedKeys.removeAll() }
+                } label: {
+                    Image(systemName: isSelecting ? "checkmark" : "checklist")
+                        .font(.body)
+                }
+                .accessibilityLabel(isSelecting ? "完成" : "多选")
 
-            folderMenu
+                folderMenu
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -329,52 +423,150 @@ struct FavoritesView: View {
                 }
                 .listStyle(.plain)
             }
-        case .network:
-            let filtered = filteredNetworkItems
-            if filtered.isEmpty && (!hasLoadedNetwork || isLoading || networkPagination.isLoading) {
-                ProgressView("加载中...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let errorMessage, filtered.isEmpty {
-                ContentUnavailableView {
-                    Label("加载失败", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("重试") {
-                        Task { await loadNetworkPage(direction: .reset) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .network(let sourceId, _):
+            if isShowingNetworkFolders {
+                networkFoldersContent(sourceId: sourceId)
             } else {
-                List {
-                    ForEach(filtered, id: \.key) { item in
-                        networkRow(item: item)
+                let filtered = filteredNetworkItems
+                if filtered.isEmpty && (!hasLoadedNetwork || isLoading || networkPagination.isLoading) {
+                    ProgressView("加载中...")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorMessage, filtered.isEmpty {
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(errorMessage)
+                    } actions: {
+                        Button("重试") {
+                            Task { await loadNetworkPage(direction: .reset) }
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(filtered, id: \.key) { item in
+                            networkRow(item: item)
+                        }
 
-                    if networkPagination.shouldShowPaginationBar {
-                        ComicPaginationBarView(
-                            pagination: networkPagination,
-                            onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
-                            onNext: { Task { await loadNetworkPage(direction: .next) } },
-                            onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
-                        )
-                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .onAppear { isInlineNetworkPaginationVisible = true }
-                        .onDisappear { isInlineNetworkPaginationVisible = false }
+                        if networkPagination.shouldShowPaginationBar {
+                            ComicPaginationBarView(
+                                pagination: networkPagination,
+                                onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
+                                onNext: { Task { await loadNetworkPage(direction: .next) } },
+                                onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
+                            )
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .onAppear { isInlineNetworkPaginationVisible = true }
+                            .onDisappear { isInlineNetworkPaginationVisible = false }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .smartFloatingPagination(
+                        pagination: networkPagination,
+                        isInlineBarVisible: isInlineNetworkPaginationVisible,
+                        onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
+                        onNext: { Task { await loadNetworkPage(direction: .next) } },
+                        onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
+                    )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func networkFoldersContent(sourceId: String) -> some View {
+        if isLoadingNetworkFolders && networkFolders.isEmpty {
+            ProgressView("加载中...")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let networkFoldersError, networkFolders.isEmpty {
+            ContentUnavailableView {
+                Label("加载失败", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(networkFoldersError)
+            } actions: {
+                Button("重试") {
+                    Task { await loadNetworkSource(sourceId: sourceId) }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if networkFolders.isEmpty && networkOptions?.canCreate != true {
+            ContentUnavailableView {
+                Label("暂无文件夹", systemImage: "folder")
+            } actions: {
+                Button("刷新") {
+                    Task { await loadNetworkSource(sourceId: sourceId) }
+                }
+                .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                ForEach(networkFolders) { folder in
+                    Button {
+                        selectNetworkFolder(sourceId: sourceId, folder: folder)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "folder.fill")
+                                .foregroundStyle(.tint)
+                            Text(folder.name)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            if let count = folder.count {
+                                Text("\(count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .swipeActions(edge: .trailing) {
+                        if folder.capabilities.contains("delete") {
+                            Button(role: .destructive) {
+                                folderPendingDelete = folder
+                                showDeleteListConfirm = true
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                    .contextMenu {
+                        if folder.capabilities.contains("rename") {
+                            Button {
+                                folderPendingRename = folder
+                                renameListName = folder.name
+                                showRenameListAlert = true
+                            } label: {
+                                Label("重命名", systemImage: "pencil")
+                            }
+                        }
+                        if folder.capabilities.contains("delete") {
+                            Button(role: .destructive) {
+                                folderPendingDelete = folder
+                                showDeleteListConfirm = true
+                            } label: {
+                                Label("删除文件夹", systemImage: "trash")
+                            }
+                        }
                     }
                 }
-                .listStyle(.plain)
-                .smartFloatingPagination(
-                    pagination: networkPagination,
-                    isInlineBarVisible: isInlineNetworkPaginationVisible,
-                    onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
-                    onNext: { Task { await loadNetworkPage(direction: .next) } },
-                    onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
-                )
+
+                if networkOptions?.canCreate == true {
+                    Button {
+                        newNetworkFolderName = ""
+                        showCreateNetworkFolderAlert = true
+                    } label: {
+                        Label("创建文件夹", systemImage: "folder.badge.plus")
+                    }
+                }
             }
+            .listStyle(.plain)
         }
     }
 
@@ -450,10 +642,12 @@ struct FavoritesView: View {
         } else {
             ChevronlessNavigationRow(value: OhoRoute.comicDetail(item.summary)) { row }
                 .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) {
-                        Task { await removeNetworkItems([item]) }
-                    } label: {
-                        Label("取消收藏", systemImage: "bookmark.slash")
+                    if canRemoveCurrentNetworkItems {
+                        Button(role: .destructive) {
+                            Task { await removeNetworkItems([item]) }
+                        } label: {
+                            Label("取消收藏", systemImage: "bookmark.slash")
+                        }
                     }
                 }
                 .contextMenu {
@@ -505,7 +699,7 @@ struct FavoritesView: View {
                         Label("删除文件夹", systemImage: "trash")
                     }
                 }
-            case .network(let sourceId, let folderId, let folderName):
+            case .network(let sourceId, let folder):
                 Button {
                     isSelecting.toggle()
                     if !isSelecting { selectedKeys.removeAll() }
@@ -513,18 +707,26 @@ struct FavoritesView: View {
                     Label(isSelecting ? "退出多选" : "多选", systemImage: "checkmark.circle")
                 }
                 Button {
-                    Task { await convertNetworkFolderToLocal(sourceId: sourceId, folderId: folderId, name: folderName) }
+                    let name =
+                        (networkOptions?.hasFolders == true ? folder?.name : nil)
+                        ?? sourceNames[sourceId]
+                        ?? sourceId
+                    Task { await convertNetworkFolderToLocal(sourceId: sourceId, folderId: folder?.id, name: name) }
                 } label: {
                     Label("转换为本地", systemImage: "square.and.arrow.down.on.square")
                 }
-                if folderId != nil {
+                if let folder, folder.capabilities.contains("rename") {
                     Button {
-                        renameListName = folderName
+                        folderPendingRename = folder
+                        renameListName = folder.name
                         showRenameListAlert = true
                     } label: {
                         Label("重命名", systemImage: "pencil")
                     }
+                }
+                if let folder, folder.capabilities.contains("delete") {
                     Button(role: .destructive) {
+                        folderPendingDelete = folder
                         showDeleteListConfirm = true
                     } label: {
                         Label("删除文件夹", systemImage: "trash")
@@ -542,12 +744,8 @@ struct FavoritesView: View {
             List {
                 Section("本地收藏") {
                     Button {
-                        mode = .local(listId: nil)
+                        selectLocalList(nil)
                         showFolderSwitcher = false
-                        Task {
-                            try? await localVM?.selectList(nil)
-                            await refreshLocalState()
-                        }
                     } label: {
                         HStack {
                             Label("全部收藏", systemImage: "bookmark.fill")
@@ -556,17 +754,17 @@ struct FavoritesView: View {
                             Text("\(snapshot.comics.count)")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
+                            if mode == .local(listId: nil) {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.tint)
+                            }
                         }
                     }
 
                     ForEach(snapshot.lists) { list in
                         Button {
-                            mode = .local(listId: list.id)
+                            selectLocalList(list.id)
                             showFolderSwitcher = false
-                            Task {
-                                try? await localVM?.selectList(list.id)
-                                await refreshLocalState()
-                            }
                         } label: {
                             HStack {
                                 Label(list.name, systemImage: "folder")
@@ -575,6 +773,10 @@ struct FavoritesView: View {
                                 Text("\(snapshot.inList(list.id).count)")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
+                                if mode == .local(listId: list.id) {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.tint)
+                                }
                             }
                         }
                     }
@@ -600,50 +802,19 @@ struct FavoritesView: View {
                 if !networkSources.isEmpty {
                     Section("网络收藏") {
                         ForEach(networkSources, id: \.manifest.id) { source in
-                            let folders = networkFoldersBySource[source.manifest.id] ?? []
-                            if folders.isEmpty {
-                                Button {
-                                    mode = .network(
-                                        sourceId: source.manifest.id,
-                                        folderId: nil,
-                                        folderName: source.manifest.name
-                                    )
-                                    networkItems = []
-                                    errorMessage = nil
-                                    hasLoadedNetwork = false
-                                    showFolderSwitcher = false
-                                    Task { await loadNetworkPage(direction: .reset) }
-                                } label: {
+                            Button {
+                                showFolderSwitcher = false
+                                selectNetworkSource(source.manifest.id)
+                            } label: {
+                                HStack {
                                     Label(source.manifest.name, systemImage: "icloud")
                                         .foregroundStyle(.primary)
-                                }
-                            } else {
-                                ForEach(folders) { folder in
-                                    Button {
-                                        mode = .network(
-                                            sourceId: source.manifest.id,
-                                            folderId: folder.id,
-                                            folderName: "\(source.manifest.name) · \(folder.name)"
-                                        )
-                                        networkItems = []
-                                        errorMessage = nil
-                                        hasLoadedNetwork = false
-                                        showFolderSwitcher = false
-                                        Task { await loadNetworkPage(direction: .reset) }
-                                    } label: {
-                                        HStack {
-                                            Label(
-                                                "\(source.manifest.name) · \(folder.name)",
-                                                systemImage: "icloud"
-                                            )
-                                                .foregroundStyle(.primary)
-                                            Spacer()
-                                            if let count = folder.count {
-                                                Text("\(count)")
-                                                    .font(.caption.monospacedDigit())
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
+                                    Spacer()
+                                    if case .network(let activeSourceId, _) = mode,
+                                        activeSourceId == source.manifest.id
+                                    {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(.tint)
                                     }
                                 }
                             }
@@ -713,6 +884,16 @@ struct FavoritesView: View {
 
     // MARK: - Helpers & Actions
 
+    private var isShowingNetworkFolders: Bool {
+        guard case .network(_, let folder) = mode else { return false }
+        return folder == nil && networkOptions?.hasFolders != false
+    }
+
+    private var canRemoveCurrentNetworkItems: Bool {
+        guard case .network(_, let folder) = mode else { return true }
+        return folder?.capabilities.contains("remove") == true
+    }
+
     private var currentTitle: String {
         switch mode {
         case .local(let listId):
@@ -720,8 +901,11 @@ struct FavoritesView: View {
                 return list.name
             }
             return "全部收藏"
-        case .network(_, _, let folderName):
-            return folderName
+        case .network(let sourceId, let folder):
+            if networkOptions?.hasFolders == true, let folder {
+                return folder.name
+            }
+            return sourceNames[sourceId] ?? sourceId
         }
     }
 
@@ -747,42 +931,108 @@ struct FavoritesView: View {
                 title: "取消收藏",
                 systemImage: "bookmark.slash",
                 role: .destructive,
-                isDisabled: disabled
+                isDisabled: disabled || !canRemoveCurrentNetworkItems
             ) {
                 Task { await removeSelected() }
             },
         ]
     }
 
-    private func reloadCurrent() async {
+    private func selectLocalList(_ listId: Int?) {
+        mode = .local(listId: listId)
+        isSelecting = false
+        selectedKeys.removeAll()
+        Task {
+            try? await localVM?.selectList(listId)
+            await refreshLocalState()
+        }
+    }
+
+    private func selectNetworkSource(_ sourceId: String) {
+        mode = .network(sourceId: sourceId, folder: nil)
+        isSelecting = false
+        selectedKeys.removeAll()
+        isSearchBarVisible = false
+        searchQuery = ""
+        networkOptions = nil
+        networkFolders = []
+        networkFoldersError = nil
+        hasLoadedNetworkFolders = false
+        networkItems = []
+        errorMessage = nil
+        hasLoadedNetwork = false
+        networkPagination = PaginationCursorState()
+        Task {
+            await loadNetworkSource(sourceId: sourceId)
+        }
+    }
+
+    private func selectNetworkFolder(sourceId: String, folder: NetworkFavoriteFolder) {
+        mode = .network(sourceId: sourceId, folder: folder)
+        isSelecting = false
+        selectedKeys.removeAll()
+        networkItems = []
+        errorMessage = nil
+        hasLoadedNetwork = false
+        networkPagination = PaginationCursorState()
+        Task {
+            await loadNetworkPage(direction: .reset)
+        }
+    }
+
+    private func showNetworkFolders(sourceId: String) {
+        mode = .network(sourceId: sourceId, folder: nil)
+        isSelecting = false
+        selectedKeys.removeAll()
+        networkItems = []
+        errorMessage = nil
+        hasLoadedNetwork = false
+        networkPagination = PaginationCursorState()
+    }
+
+    private func reloadCurrent(forceNetworkRefresh: Bool) async {
         isLoading = true
         defer { isLoading = false }
-        errorMessage = nil
 
-        if let installed = try? await container.sourceRepository.listInstalled() {
-            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
-            var capable: [InstalledSource] = []
-            for source in installed where source.enabled {
-                if let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id) {
-                    let hasFolders = await instance.supports(.getFavoriteFolders)
-                    let hasComics = await instance.supports(.getFavoriteComics)
-                    if hasFolders || hasComics {
-                        capable.append(source)
-                    }
-                }
-            }
-            networkSources = capable
-            for source in networkSources {
-                await loadNetworkFolders(for: source.manifest.id)
-            }
-        }
+        await refreshNetworkSources()
 
         switch mode {
         case .local:
+            errorMessage = nil
             await refreshLocalState()
-        case .network:
-            await loadNetworkPage(direction: .reset)
+        case .network(let sourceId, let folder):
+            if isShowingNetworkFolders {
+                if forceNetworkRefresh || !hasLoadedNetworkFolders {
+                    await loadNetworkSource(sourceId: sourceId)
+                }
+            } else if forceNetworkRefresh || !hasLoadedNetwork {
+                if forceNetworkRefresh {
+                    await refreshNetworkFolders(for: sourceId)
+                    if let folder,
+                        let updated = networkFolders.first(where: { $0.id == folder.id })
+                    {
+                        mode = .network(sourceId: sourceId, folder: updated)
+                    }
+                }
+                await loadNetworkPage(direction: .reset)
+            }
         }
+    }
+
+    private func refreshNetworkSources() async {
+        guard let installed = try? await container.sourceRepository.listInstalled() else { return }
+        sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
+        var capable: [InstalledSource] = []
+        for source in installed where source.enabled {
+            if let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id) {
+                let hasFolders = await instance.supports(.getFavoriteFolders)
+                let hasComics = await instance.supports(.getFavoriteComics)
+                if hasFolders || hasComics {
+                    capable.append(source)
+                }
+            }
+        }
+        networkSources = capable
     }
 
     private func refreshLocalState() async {
@@ -796,9 +1046,40 @@ struct FavoritesView: View {
         hasLoadedLocal = true
     }
 
-    private func loadNetworkFolders(for sourceId: String) async {
-        if let folders = try? await container.sourceFavoritesRepository.folders(sourceId: sourceId) {
-            networkFoldersBySource[sourceId] = folders
+    private func loadNetworkSource(sourceId: String) async {
+        isLoadingNetworkFolders = true
+        networkFoldersError = nil
+        defer { isLoadingNetworkFolders = false }
+
+        do {
+            let data = try await container.sourceFavoritesRepository.folderData(sourceId: sourceId)
+            guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
+            networkOptions = data.options
+            networkFolders = data.folders
+            hasLoadedNetworkFolders = true
+
+            if !data.options.hasFolders {
+                mode = .network(sourceId: sourceId, folder: data.folders.first)
+                await loadNetworkPage(direction: .reset)
+            }
+        } catch {
+            guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
+            networkFoldersError = "\(error)"
+            hasLoadedNetworkFolders = true
+        }
+    }
+
+    private func refreshNetworkFolders(for sourceId: String) async {
+        do {
+            let data = try await container.sourceFavoritesRepository.folderData(sourceId: sourceId)
+            guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
+            networkOptions = data.options
+            networkFolders = data.folders
+            networkFoldersError = nil
+            hasLoadedNetworkFolders = true
+        } catch {
+            guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
+            networkFoldersError = "\(error)"
         }
     }
 
@@ -808,7 +1089,7 @@ struct FavoritesView: View {
     }
 
     private func loadNetworkPage(direction: PageDirection) async {
-        guard case .network(let sourceId, let folderId, _) = mode else { return }
+        guard case .network(let sourceId, let folder) = mode else { return }
         let navigation: ListNavigation
         let targetPage: Int
         switch direction {
@@ -838,23 +1119,20 @@ struct FavoritesView: View {
 
         networkPagination.beginLoad(reset: true)
         errorMessage = nil
-        defer { hasLoadedNetwork = true }
         do {
-            var resolvedFolderId = folderId
-            if resolvedFolderId == nil,
-                let instance = try? await container.sourceRepository.load(sourceId: sourceId),
-                await instance.supports(.getFavoriteFolders)
-            {
-                let folders = try await container.sourceFavoritesRepository.folders(sourceId: sourceId)
-                networkFoldersBySource[sourceId] = folders
-                resolvedFolderId = folders.first?.id
-            }
             let result = try await container.sourceFavoritesRepository.page(
                 sourceId: sourceId,
-                folderId: resolvedFolderId,
+                folderId: folder?.id,
                 navigation: navigation
             )
+            guard case .network(let activeSourceId, let activeFolder) = mode,
+                activeSourceId == sourceId,
+                activeFolder?.id == folder?.id
+            else {
+                return
+            }
             networkItems = result.items
+            hasLoadedNetwork = true
             networkPagination.finishLoad(
                 page: targetPage,
                 nextCursor: result.nextCursor,
@@ -868,6 +1146,13 @@ struct FavoritesView: View {
                 seek: result.seek
             )
         } catch {
+            guard case .network(let activeSourceId, let activeFolder) = mode,
+                activeSourceId == sourceId,
+                activeFolder?.id == folder?.id
+            else {
+                return
+            }
+            hasLoadedNetwork = true
             networkPagination.fail("\(error)")
             errorMessage = "\(error)"
         }
@@ -931,12 +1216,12 @@ struct FavoritesView: View {
     }
 
     private func removeNetworkItems(_ items: [NetworkFavoriteComic]) async {
-        guard case .network(let sourceId, let folderId, _) = mode else { return }
+        guard case .network(let sourceId, let folder) = mode else { return }
         let favoriteIds = items.map(\.favoriteId)
         try? await container.sourceFavoritesRepository.removeEntries(
             sourceId: sourceId,
             favoriteIds: favoriteIds,
-            folderId: folderId
+            folderId: folder?.id
         )
         await loadNetworkPage(direction: .reset)
     }

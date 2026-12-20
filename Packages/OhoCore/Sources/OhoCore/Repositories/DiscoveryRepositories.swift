@@ -486,6 +486,40 @@ public actor SourceFavoritesRepository {
         self.comicCache = comicCache
     }
 
+    public func options(sourceId: String) async throws -> NetworkFavoriteOptions {
+        let instance = try await sourceRepository.load(sourceId: sourceId)
+        let raw = instance.descriptor.favorites
+        let supportsFolders = await instance.supports(.getFavoriteFolders)
+        let supportsCreate = await instance.supports(.createFavoriteFolder)
+        let hasFolders = raw?["folders"]?.boolValue ?? supportsFolders
+        let canCreate: Bool
+        if let declaredCreate = raw?["create"]?.boolValue {
+            canCreate = declaredCreate && supportsCreate
+        } else if raw == nil {
+            canCreate = supportsCreate
+        } else {
+            canCreate = false
+        }
+        let singleMembership = raw?["membership"]?.stringValue == "single"
+        return NetworkFavoriteOptions(
+            hasFolders: hasFolders,
+            canCreate: canCreate,
+            singleMembership: singleMembership
+        )
+    }
+
+    public func folderData(sourceId: String) async throws -> NetworkFavoriteSourceData {
+        let instance = try await sourceRepository.load(sourceId: sourceId)
+        let opts = try await options(sourceId: sourceId)
+        let folderList: [NetworkFavoriteFolder]
+        if await instance.supports(.getFavoriteFolders) {
+            folderList = try await instance.getFavoriteFolders()
+        } else {
+            folderList = []
+        }
+        return NetworkFavoriteSourceData(options: opts, folders: folderList)
+    }
+
     public func folders(sourceId: String) async throws -> [NetworkFavoriteFolder] {
         let instance = try await sourceRepository.load(sourceId: sourceId)
         return try await instance.getFavoriteFolders()

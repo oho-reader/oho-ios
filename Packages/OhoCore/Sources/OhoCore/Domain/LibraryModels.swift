@@ -211,6 +211,32 @@ public struct NetworkFavoriteState: Sendable, Codable, Equatable, Hashable {
     }
 }
 
+public struct NetworkFavoriteOptions: Sendable, Codable, Equatable, Hashable {
+    public let hasFolders: Bool
+    public let canCreate: Bool
+    public let singleMembership: Bool
+
+    public init(
+        hasFolders: Bool = false,
+        canCreate: Bool = false,
+        singleMembership: Bool = false
+    ) {
+        self.hasFolders = hasFolders
+        self.canCreate = canCreate
+        self.singleMembership = singleMembership
+    }
+}
+
+public struct NetworkFavoriteSourceData: Sendable, Equatable, Hashable {
+    public let options: NetworkFavoriteOptions
+    public let folders: [NetworkFavoriteFolder]
+
+    public init(options: NetworkFavoriteOptions, folders: [NetworkFavoriteFolder]) {
+        self.options = options
+        self.folders = folders
+    }
+}
+
 public struct NetworkFavoriteFolder: Sendable, Codable, Equatable, Hashable, Identifiable {
     public let id: String
     public let name: String
