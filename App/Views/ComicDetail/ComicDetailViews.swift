@@ -47,6 +47,7 @@ public struct ComicDetailView: View {
 
     @State private var isLoading = false
     @State private var isDescriptionExpanded = false
+    @State private var isDescriptionTruncated = false
     @State private var errorMessage: String?
     @State private var toastMessage: String?
     @State private var showNavTitle = false
@@ -58,6 +59,7 @@ public struct ComicDetailView: View {
     @State private var activeSession: ReaderLaunchTarget?
     @State private var selectedRecommendation: ComicSummary?
     @State private var tagSearchTarget: String?
+    @State private var tagListTarget: CategoryEntry?
 
     public init(identity: ComicIdentity, initialSummary: ComicSummary? = nil) {
         self.identity = identity
@@ -176,6 +178,9 @@ public struct ComicDetailView: View {
         }
         .navigationDestination(item: $tagSearchTarget) { query in
             SearchResultsView(initialQuery: query, initialSourceId: identity.source == "local" ? nil : identity.source)
+        }
+        .navigationDestination(item: $tagListTarget) { entry in
+            CategoryListView(entry: entry)
         }
         .fullScreenCover(
             item: $activeSession,
@@ -412,7 +417,33 @@ public struct ComicDetailView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(isDescriptionExpanded ? nil : 4)
                 .textSelection(.enabled)
-            if text.count > 120 || text.contains("\n") {
+                .background {
+                    if !isDescriptionExpanded {
+                        GeometryReader { visibleGeo in
+                            Text(text)
+                                .font(.subheadline)
+                                .frame(width: visibleGeo.size.width, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .background {
+                                    GeometryReader { fullGeo in
+                                        Color.clear
+                                            .onAppear {
+                                                isDescriptionTruncated =
+                                                    fullGeo.size.height > visibleGeo.size.height + 1
+                                            }
+                                            .onChange(of: fullGeo.size.height) { _, newFullHeight in
+                                                isDescriptionTruncated = newFullHeight > visibleGeo.size.height + 1
+                                            }
+                                            .onChange(of: visibleGeo.size.height) { _, newVisibleHeight in
+                                                isDescriptionTruncated = fullGeo.size.height > newVisibleHeight + 1
+                                            }
+                                    }
+                                }
+                                .hidden()
+                        }
+                    }
+                }
+            if isDescriptionTruncated || isDescriptionExpanded {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isDescriptionExpanded.toggle()
@@ -465,13 +496,15 @@ public struct ComicDetailView: View {
             ]
             for (key, field) in summary.fields.sorted(by: { $0.key < $1.key })
             where field.state == "value" && !field.items.isEmpty {
+                let hasListItem = field.items.contains { $0.target != nil }
                 let hasSearchableItem = field.items.contains { $0.query != nil }
+                let inferredAction = hasListItem ? "list" : (hasSearchableItem ? "search" : "none")
                 groups.append(
                     ResolvedMetadataGroup(
                         id: key,
                         label: fallbackLabels[key] ?? key,
                         type: field.items.contains(where: { $0.rating != nil }) ? "rating" : "text",
-                        action: hasSearchableItem ? "search" : "none",
+                        action: inferredAction,
                         items: field.items
                     )
                 )
@@ -503,10 +536,18 @@ public struct ComicDetailView: View {
                                 ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
                                     let displayText = container.displayLabel(for: item)
                                     if !displayText.isEmpty {
-                                        let canSearch = group.action == "search" && (item.query != nil || !displayText.isEmpty)
-                                        if canSearch {
+                                        let canOpenList =
+                                            group.action == "list" && identity.source != "local" && item.target != nil
+                                        let canSearch =
+                                            group.action == "search" && identity.source != "local"
+                                            && (item.query != nil || !displayText.isEmpty)
+                                        if canOpenList || canSearch {
                                             Button {
-                                                tagSearchTarget = item.query ?? item.text ?? displayText
+                                                if canOpenList, let target = item.target {
+                                                    Task { await openListTarget(title: displayText, target: target) }
+                                                } else {
+                                                    tagSearchTarget = item.query ?? item.text ?? displayText
+                                                }
                                             } label: {
                                                 Text(displayText)
                                                     .font(.subheadline)
@@ -813,6 +854,25 @@ public struct ComicDetailView: View {
             }
         } else {
             showChapterDownloads = true
+        }
+    }
+
+    private func openListTarget(title: String, target: [String: JSONValue]) async {
+        guard identity.source != "local" else { return }
+        do {
+            let installed = (try? await container.sourceRepository.listInstalled()) ?? []
+            let manifest = installed.first(where: { $0.manifest.id == identity.source })?.manifest
+            let instance = try await container.sourceRepository.load(sourceId: identity.source)
+            let source = CategorySource(
+                id: identity.source,
+                name: manifest?.name ?? (sourceName.isEmpty ? identity.source : sourceName),
+                revision: manifest?.version ?? "",
+                filters: instance.descriptor.listFilters,
+                pagination: instance.descriptor.paginationMode(for: "getList")
+            )
+            tagListTarget = CategoryEntry(source: source, title: title, target: target)
+        } catch {
+            toastMessage = "漫画源不可用：\(error)"
         }
     }
 
