@@ -514,14 +514,20 @@ struct ComicCoverImageView: View {
 
     @State private var image: UIImage?
     @State private var loadedKey: String?
+    @State private var attemptedKey: String?
     @State private var isLoading = false
 
     private var cacheKey: String {
         "\(comic.identity.key)::\(comic.coverUrl ?? "")"
     }
 
+    private var hasCoverSource: Bool {
+        comic.sourceId == "local" || !(comic.coverUrl?.isEmpty ?? true)
+    }
+
     var body: some View {
         let resolvedImage = (loadedKey == cacheKey ? image : nil) ?? CoverMemoryCache.shared.image(forKey: cacheKey)
+        let pendingLoad = hasCoverSource && resolvedImage == nil && (isLoading || attemptedKey != cacheKey)
 
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -531,7 +537,7 @@ struct ComicCoverImageView: View {
                 Image(uiImage: resolvedImage)
                     .resizable()
                     .scaledToFill()
-            } else if isLoading {
+            } else if pendingLoad {
                 ProgressView()
                     .controlSize(.small)
             } else {
@@ -555,10 +561,20 @@ struct ComicCoverImageView: View {
         if let cached = CoverMemoryCache.shared.image(forKey: key) {
             image = cached
             loadedKey = key
+            attemptedKey = key
+            return
+        }
+        guard hasCoverSource else {
+            attemptedKey = key
             return
         }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            if !Task.isCancelled {
+                attemptedKey = key
+            }
+        }
         let maxPointSide = max(width ?? 128, height ?? 160)
         let maxPixels = maxPointSide * 3.0
         if let data = try? await container.comicRepository.cover(for: comic),

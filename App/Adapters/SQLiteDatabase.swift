@@ -264,6 +264,9 @@ public actor SQLiteDatabase {
         bindText(stmt, index: 2, value: summary.id)
         bindText(stmt, index: 3, value: try JSONValue.object(summary.toJSON()).encodeString())
         try stepDone(stmt)
+        notifyFavorites()
+        notifyHistory()
+        notifyReadLater()
     }
 
     fileprivate func loadSnapshot(identity: ComicIdentity) throws -> ComicSummary? {
@@ -364,22 +367,32 @@ public actor SQLiteDatabase {
         var summaries: [String: ComicSummary] = [:]
         do {
             let stmt = try prepare(
-                "SELECT source, comic_id, title, metadata, added_at FROM favorite_comics ORDER BY added_at DESC;"
+                """
+                SELECT fc.source, fc.comic_id, fc.title, fc.metadata, fc.added_at, cs.content_json
+                FROM favorite_comics fc
+                LEFT JOIN comic_snapshots cs
+                    ON cs.source = fc.source AND cs.comic_id = fc.comic_id
+                ORDER BY fc.added_at DESC;
+                """
             )
             defer { sqlite3_finalize(stmt) }
             while sqlite3_step(stmt) == SQLITE_ROW {
                 let source = columnText(stmt, index: 0) ?? ""
                 let comicId = columnText(stmt, index: 1) ?? ""
-                let title = columnText(stmt, index: 2) ?? ""
+                let rawTitle = columnText(stmt, index: 2) ?? ""
                 let metadata = columnText(stmt, index: 3)
                 let addedAt = sqlite3_column_int64(stmt, 4)
+                let snapshotJson = columnText(stmt, index: 5)
+                let resolvedSummary: ComicSummary? =
+                    [snapshotJson, metadata].compactMap { $0 }.lazy.compactMap { raw in
+                        guard let obj = try? JSONValue.parse(string: raw).objectValue else { return nil }
+                        return try? ComicSummary.fromJSON(sourceId: source, obj)
+                    }.first
+                let title = resolvedSummary?.title ?? rawTitle
                 let comic = FavoriteComic(source: source, comicId: comicId, title: title, addedAt: addedAt)
                 comics.append(comic)
-                if let metadata,
-                    let obj = try? JSONValue.parse(string: metadata).objectValue,
-                    let summary = try? ComicSummary.fromJSON(sourceId: source, obj)
-                {
-                    summaries[comic.identity.key] = summary
+                if let resolvedSummary {
+                    summaries[comic.identity.key] = resolvedSummary
                 }
             }
         }
@@ -763,11 +776,13 @@ public actor SQLiteDatabase {
 
     fileprivate func listHistory() throws -> [HistoryEntry] {
         let sql = """
-            SELECT source, comic_id, chapter_id, chapter_number, has_multiple_chapters,
-                   title, comic_title, summary_json, cover_url, page_count, page_index,
-                   page_offset, completed, last_read_at_micros
-            FROM reading_history
-            ORDER BY last_read_at_micros DESC;
+            SELECT rh.source, rh.comic_id, rh.chapter_id, rh.chapter_number, rh.has_multiple_chapters,
+                   rh.title, rh.comic_title, COALESCE(cs.content_json, rh.summary_json), rh.cover_url,
+                   rh.page_count, rh.page_index, rh.page_offset, rh.completed, rh.last_read_at_micros
+            FROM reading_history rh
+            LEFT JOIN comic_snapshots cs
+                ON cs.source = rh.source AND cs.comic_id = rh.comic_id
+            ORDER BY rh.last_read_at_micros DESC;
             """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
@@ -804,8 +819,8 @@ public actor SQLiteDatabase {
             chapterNumber: chapterNumber,
             hasMultipleChapters: hasMultiple,
             title: title,
-            comicTitle: comicTitle,
-            coverUrl: coverUrl,
+            comicTitle: comicTitle ?? snapshot?.title,
+            coverUrl: coverUrl ?? snapshot?.coverUrl,
             snapshot: snapshot,
             pageCount: pageCount,
             position: ReadingPosition(pageIndex: pageIndex, pageOffset: pageOffset, completed: completed),
@@ -835,11 +850,13 @@ public actor SQLiteDatabase {
 
     fileprivate func findHistory(identity: ComicIdentity) throws -> HistoryEntry? {
         let sql = """
-            SELECT source, comic_id, chapter_id, chapter_number, has_multiple_chapters,
-                   title, comic_title, summary_json, cover_url, page_count, page_index,
-                   page_offset, completed, last_read_at_micros
-            FROM reading_history
-            WHERE source = ? AND comic_id = ?;
+            SELECT rh.source, rh.comic_id, rh.chapter_id, rh.chapter_number, rh.has_multiple_chapters,
+                   rh.title, rh.comic_title, COALESCE(cs.content_json, rh.summary_json), rh.cover_url,
+                   rh.page_count, rh.page_index, rh.page_offset, rh.completed, rh.last_read_at_micros
+            FROM reading_history rh
+            LEFT JOIN comic_snapshots cs
+                ON cs.source = rh.source AND cs.comic_id = rh.comic_id
+            WHERE rh.source = ? AND rh.comic_id = ?;
             """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
@@ -909,9 +926,12 @@ public actor SQLiteDatabase {
 
     fileprivate func listReadLater() throws -> [ReadLaterEntry] {
         let sql = """
-            SELECT source, comic_id, title, summary_json, cover_url, added_at_micros
-            FROM read_later_comics
-            ORDER BY added_at_micros DESC;
+            SELECT rl.source, rl.comic_id, rl.title, COALESCE(cs.content_json, rl.summary_json),
+                   rl.cover_url, rl.added_at_micros
+            FROM read_later_comics rl
+            LEFT JOIN comic_snapshots cs
+                ON cs.source = rl.source AND cs.comic_id = rl.comic_id
+            ORDER BY rl.added_at_micros DESC;
             """
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
@@ -931,8 +951,8 @@ public actor SQLiteDatabase {
             result.append(
                 ReadLaterEntry(
                     identity: ComicIdentity(source, comicId),
-                    title: title,
-                    coverUrl: coverUrl,
+                    title: snapshot?.title ?? title,
+                    coverUrl: coverUrl ?? snapshot?.coverUrl,
                     snapshot: snapshot,
                     addedAt: Date(timeIntervalSince1970: Double(micros) / 1_000_000.0)
                 ))
@@ -1665,12 +1685,19 @@ public actor SQLiteDatabase {
             }
 
             for comic in payload.favoriteComics {
+                let metadataJson: String?
+                if let snapshot = payload.snapshots[comic.identity.key] {
+                    metadataJson = try? JSONValue.object(snapshot.toJSON()).encodeString()
+                } else {
+                    metadataJson = nil
+                }
                 let stmt = try prepare(
                     """
                     INSERT INTO favorite_comics (source, comic_id, title, metadata, added_at)
-                    VALUES (?, ?, ?, NULL, ?)
+                    VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT(source, comic_id) DO UPDATE SET
                         title = excluded.title,
+                        metadata = COALESCE(excluded.metadata, favorite_comics.metadata),
                         added_at = MIN(favorite_comics.added_at, excluded.added_at);
                     """
                 )
@@ -1678,7 +1705,8 @@ public actor SQLiteDatabase {
                 bindText(stmt, index: 1, value: comic.source)
                 bindText(stmt, index: 2, value: comic.comicId)
                 bindText(stmt, index: 3, value: comic.title)
-                bindInt(stmt, index: 4, value: comic.addedAt)
+                bindText(stmt, index: 4, value: metadataJson)
+                bindInt(stmt, index: 5, value: comic.addedAt)
                 try stepDone(stmt)
             }
             for (idx, m) in payload.favoriteMemberships.enumerated() {
