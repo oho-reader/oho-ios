@@ -863,12 +863,13 @@ public struct ComicDetailView: View {
             let installed = (try? await container.sourceRepository.listInstalled()) ?? []
             let manifest = installed.first(where: { $0.manifest.id == identity.source })?.manifest
             let instance = try await container.sourceRepository.load(sourceId: identity.source)
+            let descriptor = await instance.descriptor
             let source = CategorySource(
                 id: identity.source,
                 name: manifest?.name ?? (sourceName.isEmpty ? identity.source : sourceName),
                 revision: manifest?.version ?? "",
-                filters: instance.descriptor.listFilters,
-                pagination: instance.descriptor.paginationMode(for: "getList")
+                filters: descriptor.listFilters,
+                pagination: descriptor.paginationMode(for: "getList")
             )
             tagListTarget = CategoryEntry(source: source, title: title, target: target)
         } catch {
