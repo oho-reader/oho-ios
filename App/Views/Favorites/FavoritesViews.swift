@@ -8,6 +8,17 @@ import SwiftUI
 struct FavoritesView: View {
     @EnvironmentObject private var container: OhoAppContainer
 
+    let drawerController: SideDrawerController?
+    var onOpenSources: (() -> Void)?
+
+    init(
+        drawerController: SideDrawerController? = nil,
+        onOpenSources: (() -> Void)? = nil
+    ) {
+        self.drawerController = drawerController
+        self.onOpenSources = onOpenSources
+    }
+
     private enum Mode: Equatable {
         case local(listId: Int?)
         case network(sourceId: String, folder: NetworkFavoriteFolder?)
@@ -130,6 +141,7 @@ struct FavoritesView: View {
         .onDisappear {
             statusToastTask?.cancel()
             statusToastTask = nil
+            drawerController?.dismiss()
         }
         .onChange(of: searchQuery) { _, newValue in
             Task {
@@ -160,7 +172,7 @@ struct FavoritesView: View {
             }
         }
         .sheet(isPresented: $showFolderSwitcher) {
-            folderSwitcherSheet
+            folderDrawerContent
         }
         .sheet(isPresented: $showFilterSort) {
             filterSortSheet
@@ -339,7 +351,7 @@ struct FavoritesView: View {
                 .accessibilityLabel("返回文件夹")
             } else {
                 Button {
-                    showFolderSwitcher = true
+                    openFolderDrawer()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "line.3.horizontal")
@@ -517,9 +529,7 @@ struct FavoritesView: View {
                                 .lineLimit(1)
                             Spacer()
                             if let count = folder.count {
-                                Text("\(count)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                folderCountBadge(count)
                             }
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
@@ -551,8 +561,14 @@ struct FavoritesView: View {
                                 folderPendingDelete = folder
                                 showDeleteListConfirm = true
                             } label: {
-                                Label("删除文件夹", systemImage: "trash")
+                                Label {
+                                    Text("删除文件夹")
+                                } icon: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(.red)
+                                }
                             }
+                            .tint(.red)
                         }
                     }
                 }
@@ -696,8 +712,14 @@ struct FavoritesView: View {
                     Button(role: .destructive) {
                         showDeleteListConfirm = true
                     } label: {
-                        Label("删除文件夹", systemImage: "trash")
+                        Label {
+                            Text("删除文件夹")
+                        } icon: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(.red)
+                        }
                     }
+                    .tint(.red)
                 }
             case .network(let sourceId, let folder):
                 Button {
@@ -729,8 +751,14 @@ struct FavoritesView: View {
                         folderPendingDelete = folder
                         showDeleteListConfirm = true
                     } label: {
-                        Label("删除文件夹", systemImage: "trash")
+                        Label {
+                            Text("删除文件夹")
+                        } icon: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(.red)
+                        }
                     }
+                    .tint(.red)
                 }
             }
         } label: {
@@ -739,97 +767,214 @@ struct FavoritesView: View {
         .accessibilityLabel("更多操作")
     }
 
-    private var folderSwitcherSheet: some View {
-        NavigationStack {
-            List {
-                Section("本地收藏") {
-                    Button {
-                        selectLocalList(nil)
-                        showFolderSwitcher = false
-                    } label: {
-                        HStack {
-                            Label("全部收藏", systemImage: "bookmark.fill")
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Text("\(snapshot.comics.count)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            if mode == .local(listId: nil) {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.tint)
+    private func openFolderDrawer() {
+        if let drawerController {
+            drawerController.present {
+                folderDrawerContent
+            }
+        } else {
+            showFolderSwitcher = true
+        }
+    }
+
+    private func closeFolderDrawer() {
+        if let drawerController {
+            drawerController.dismiss()
+        } else {
+            showFolderSwitcher = false
+        }
+    }
+
+    private var folderDrawerContent: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    closeFolderDrawer()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭文件夹")
+
+                Text("文件夹")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(spacing: 0) {
+                    // Local section header
+                    HStack(spacing: 12) {
+                        Image(systemName: "bookmark.fill")
+                            .font(.body)
+                            .foregroundStyle(.tint)
+                            .frame(width: 24)
+                        Text("本地")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Menu {
+                            Button {
+                                closeFolderDrawer()
+                                newListName = ""
+                                showCreateListAlert = true
+                            } label: {
+                                Label("新建文件夹", systemImage: "folder.badge.plus")
                             }
+
+                            if snapshot.lists.count > 1 {
+                                Button {
+                                    closeFolderDrawer()
+                                    showListOrderSheet = true
+                                } label: {
+                                    Label("文件夹排序", systemImage: "arrow.up.arrow.down")
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("本地文件夹菜单")
+                    }
+                    .padding(.leading, 16)
+                    .padding(.trailing, 8)
+                    .padding(.vertical, 6)
+
+                    drawerFolderTile(
+                        title: "全部",
+                        selected: mode == .local(listId: nil),
+                        count: snapshot.comics.count
+                    ) {
+                        selectLocalList(nil)
+                        closeFolderDrawer()
                     }
 
                     ForEach(snapshot.lists) { list in
-                        Button {
+                        drawerFolderTile(
+                            title: list.name,
+                            selected: mode == .local(listId: list.id),
+                            count: snapshot.inList(list.id).count
+                        ) {
                             selectLocalList(list.id)
-                            showFolderSwitcher = false
-                        } label: {
-                            HStack {
-                                Label(list.name, systemImage: "folder")
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                Text("\(snapshot.inList(list.id).count)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                if mode == .local(listId: list.id) {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(.tint)
-                                }
-                            }
+                            closeFolderDrawer()
                         }
                     }
 
-                    Button {
-                        showFolderSwitcher = false
-                        newListName = ""
-                        showCreateListAlert = true
-                    } label: {
-                        Label("新建文件夹", systemImage: "folder.badge.plus")
-                    }
+                    Divider()
+                        .padding(.vertical, 12)
 
-                    if snapshot.lists.count > 1 {
-                        Button {
-                            showFolderSwitcher = false
-                            showListOrderSheet = true
-                        } label: {
-                            Label("文件夹排序", systemImage: "arrow.up.arrow.down")
-                        }
-                    }
-                }
-
-                if !networkSources.isEmpty {
-                    Section("网络收藏") {
-                        ForEach(networkSources, id: \.manifest.id) { source in
+                    // Network section header
+                    HStack(spacing: 12) {
+                        Image(systemName: "cloud.fill")
+                            .font(.body)
+                            .foregroundStyle(.tint)
+                            .frame(width: 24)
+                        Text("网络")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if let onOpenSources {
                             Button {
-                                showFolderSwitcher = false
-                                selectNetworkSource(source.manifest.id)
+                                closeFolderDrawer()
+                                onOpenSources()
                             } label: {
-                                HStack {
-                                    Label(source.manifest.name, systemImage: "icloud")
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                    if case .network(let activeSourceId, _) = mode,
-                                        activeSourceId == source.manifest.id
-                                    {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(.tint)
-                                    }
-                                }
+                                Image(systemName: "gearshape")
+                                    .font(.body)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 36, height: 36)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("网络收藏设置")
+                        }
+                    }
+                    .padding(.leading, 16)
+                    .padding(.trailing, 8)
+                    .padding(.vertical, 6)
+
+                    ForEach(networkSources, id: \.manifest.id) { source in
+                        let isSelected: Bool = {
+                            if case .network(let activeSourceId, _) = mode {
+                                return activeSourceId == source.manifest.id
+                            }
+                            return false
+                        }()
+                        drawerFolderTile(
+                            title: source.manifest.name,
+                            selected: isSelected,
+                            count: nil
+                        ) {
+                            selectNetworkSource(source.manifest.id)
+                            closeFolderDrawer()
                         }
                     }
                 }
-            }
-            .navigationTitle("收藏夹")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { showFolderSwitcher = false }
-                }
+                .padding(.bottom, 24)
             }
         }
+    }
+
+    private func drawerFolderTile(
+        title: String,
+        selected: Bool,
+        count: Int?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let count {
+                    folderCountBadge(count)
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if selected {
+                    Rectangle().fill(.tint.opacity(0.12))
+                }
+            }
+            .overlay(alignment: .leading) {
+                if selected {
+                    Rectangle()
+                        .fill(.tint)
+                        .frame(width: 3)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func folderCountBadge(_ count: Int) -> some View {
+        Text("\(count)")
+            .font(.subheadline.monospacedDigit().weight(.medium))
+            .foregroundStyle(.primary)
+            .frame(minWidth: 28)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                Color(.secondarySystemFill),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
     }
 
     private var filterSortSheet: some View {

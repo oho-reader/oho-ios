@@ -31,11 +31,94 @@ private struct GlobalWebViewSheetModifier: ViewModifier {
     }
 }
 
+/// Coordinates presenting a full-height leading side drawer above the root `TabView`.
+@MainActor
+final class SideDrawerController: ObservableObject {
+    @Published var isPresented = false
+    @Published var content: AnyView?
+
+    func present<Content: View>(@ViewBuilder content: () -> Content) {
+        self.content = AnyView(content())
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
+            isPresented = true
+        }
+    }
+
+    func update<Content: View>(@ViewBuilder content: () -> Content) {
+        guard isPresented else { return }
+        self.content = AnyView(content())
+    }
+
+    func dismiss() {
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.92)) {
+            isPresented = false
+        }
+    }
+}
+
+/// Full-screen leading drawer overlay with dimmed backdrop and swipe-left-to-close gesture.
+private struct SideDrawerOverlay<Content: View>: View {
+    let isPresented: Bool
+    let onDismiss: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var dragOffset: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { proxy in
+            let drawerWidth = min(proxy.size.width * 0.79, 360)
+            ZStack(alignment: .leading) {
+                if isPresented {
+                    Color.black.opacity(0.35)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            onDismiss()
+                        }
+                        .transition(.opacity)
+                        .zIndex(1)
+
+                    content()
+                        .frame(width: drawerWidth)
+                        .frame(maxHeight: .infinity)
+                        .background(Color(.systemBackground).ignoresSafeArea())
+                        .shadow(color: Color.black.opacity(0.18), radius: 16, x: 4, y: 0)
+                        .offset(x: dragOffset)
+                        .gesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { value in
+                                    dragOffset = min(0, value.translation.width)
+                                }
+                                .onEnded { value in
+                                    let shouldClose =
+                                        value.translation.width < -drawerWidth * 0.28
+                                        || value.predictedEndTranslation.width < -drawerWidth * 0.5
+                                    if shouldClose {
+                                        dragOffset = 0
+                                        onDismiss()
+                                    } else {
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+                                            dragOffset = 0
+                                        }
+                                    }
+                                }
+                        )
+                        .transition(.move(edge: .leading))
+                        .zIndex(2)
+                }
+            }
+            .animation(.spring(response: 0.3, dampingFraction: 0.88), value: isPresented)
+        }
+        .allowsHitTesting(isPresented)
+    }
+}
+
 /// Root 4-tab iOS shell (`首页`, `收藏`, `探索`, `分类`) with shared Search/Settings toolbar
 /// actions, `OhoRoute` navigation destinations, and global `WKWebViewSourceSession` sheet.
 struct AppShellView: View {
     @EnvironmentObject private var container: OhoAppContainer
 
+    @StateObject private var drawerController = SideDrawerController()
     @State private var selectedTab: ShellTab = .home
     @State private var homePath = NavigationPath()
     @State private var favoritesPath = NavigationPath()
@@ -50,38 +133,56 @@ struct AppShellView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            tabStack(path: $homePath) {
-                HomeView()
-            }
-            .tabItem {
-                Label("首页", systemImage: "house")
-            }
-            .tag(ShellTab.home)
+        ZStack(alignment: .leading) {
+            TabView(selection: $selectedTab) {
+                tabStack(path: $homePath) {
+                    HomeView()
+                }
+                .tabItem {
+                    Label("首页", systemImage: "house")
+                }
+                .tag(ShellTab.home)
 
-            tabStack(path: $favoritesPath) {
-                FavoritesView()
-            }
-            .tabItem {
-                Label("收藏", systemImage: "bookmark")
-            }
-            .tag(ShellTab.favorites)
+                tabStack(path: $favoritesPath) {
+                    FavoritesView(
+                        drawerController: drawerController,
+                        onOpenSources: {
+                            favoritesPath.append(OhoRoute.sources)
+                        }
+                    )
+                }
+                .tabItem {
+                    Label("收藏", systemImage: "bookmark")
+                }
+                .tag(ShellTab.favorites)
 
-            tabStack(path: $explorePath) {
-                ExploreView()
-            }
-            .tabItem {
-                Label("探索", systemImage: "safari")
-            }
-            .tag(ShellTab.explore)
+                tabStack(path: $explorePath) {
+                    ExploreView()
+                }
+                .tabItem {
+                    Label("探索", systemImage: "safari")
+                }
+                .tag(ShellTab.explore)
 
-            tabStack(path: $categoryPath) {
-                CategoryView()
+                tabStack(path: $categoryPath) {
+                    CategoryView()
+                }
+                .tabItem {
+                    Label("分类", systemImage: "square.grid.2x2")
+                }
+                .tag(ShellTab.category)
             }
-            .tabItem {
-                Label("分类", systemImage: "square.grid.2x2")
-            }
-            .tag(ShellTab.category)
+
+            SideDrawerOverlay(
+                isPresented: drawerController.isPresented && drawerController.content != nil,
+                onDismiss: { drawerController.dismiss() },
+                content: {
+                    if let drawerContent = drawerController.content {
+                        drawerContent
+                    }
+                }
+            )
+            .zIndex(100)
         }
         .modifier(GlobalWebViewSheetModifier(session: container.webViewSession))
     }
