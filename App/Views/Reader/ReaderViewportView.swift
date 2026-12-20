@@ -120,6 +120,7 @@ public final class ReaderViewportController: UIViewController {
     // Continuous visible & edge state
     private var lastVisiblePages: [Int] = []
     private var cachedAspectRatios: [Int: CGFloat] = [:]
+    private var isConfiguringCell = false
     private var atStart = false
     private var atEnd = false
     private var pageDirection = 0
@@ -614,6 +615,20 @@ public final class ReaderViewportController: UIViewController {
     }
 
     private func handlePageDisplayed(logicalIndex: Int, image: UIImage) {
+        if isConfiguringCell {
+            Task { @MainActor [weak self] in
+                guard let self,
+                    logicalIndex >= 0,
+                    logicalIndex < self.cache.pageCount,
+                    self.cache[logicalIndex].image === image
+                else {
+                    return
+                }
+                self.handlePageDisplayed(logicalIndex: logicalIndex, image: image)
+            }
+            return
+        }
+
         let ratio = image.size.width > 0 ? (image.size.height / image.size.width) : 1.3
         let oldRatio = cachedAspectRatios[logicalIndex]
         if mode == .continuous, oldRatio == nil || abs((oldRatio ?? 0) - ratio) > 0.002 {
@@ -806,16 +821,16 @@ extension ReaderViewportController: UICollectionViewDataSource, UICollectionView
         _ collectionView: UICollectionView,
         cellForItemAt indexPath: IndexPath
     ) -> UICollectionViewCell {
-        guard
-            let cell = collectionView.dequeueReusableCell(
-                withReuseIdentifier: ReaderPageCollectionCell.reuseID,
-                for: indexPath
-            ) as? ReaderPageCollectionCell
-        else {
-            return UICollectionViewCell()
+        let dequeued = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ReaderPageCollectionCell.reuseID,
+            for: indexPath
+        )
+        guard let cell = dequeued as? ReaderPageCollectionCell else {
+            return dequeued
         }
         let logical = logicalIndex(forDisplay: indexPath.item)
         cache.load(logical)
+        isConfiguringCell = true
         cell.configure(
             index: logical,
             slot: cache[logical],
@@ -826,6 +841,7 @@ extension ReaderViewportController: UICollectionViewDataSource, UICollectionView
                 self?.handlePageDisplayed(logicalIndex: logical, image: image)
             }
         )
+        isConfiguringCell = false
         return cell
     }
 
