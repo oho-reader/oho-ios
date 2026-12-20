@@ -1625,7 +1625,8 @@ struct MultiSelectAction: Identifiable {
     let handler: () -> Void
 }
 
-/// Bottom multi-select toolbar with Select All / Clear / Invert and contextual actions.
+/// Single-row top multi-select bar matching Flutter's selection header:
+/// close button, selected count, select-all / deselect / invert icon buttons, and overflow action menu.
 struct MultiSelectToolbar: View {
     let selectedCount: Int
     let onSelectAll: () -> Void
@@ -1635,47 +1636,73 @@ struct MultiSelectToolbar: View {
     let onDone: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Text("已选 \(selectedCount) 项")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-
-                Spacer()
-
-                Button("全选", action: onSelectAll)
-                    .font(.caption)
-                Button("反选", action: onInvert)
-                    .font(.caption)
-                Button("清空", action: onClear)
-                    .font(.caption)
-                    .disabled(selectedCount == 0)
-                Button("完成", action: onDone)
-                    .font(.caption.weight(.semibold))
+        HStack(spacing: 14) {
+            Button(action: onDone) {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("取消选择")
+
+            Text("已选 \(selectedCount)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .monospacedDigit()
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Button(action: onSelectAll) {
+                Image(systemName: "checklist.checked")
+                    .font(.body)
+            }
+            .accessibilityLabel("全选")
+
+            Button(action: onClear) {
+                Image(systemName: "checklist.unchecked")
+                    .font(.body)
+            }
+            .disabled(selectedCount == 0)
+            .accessibilityLabel("全不选")
+
+            Button(action: onInvert) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.body)
+            }
+            .accessibilityLabel("反选")
 
             if !actions.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(actions) { action in
+                Menu {
+                    ForEach(actions) { action in
+                        if action.role == .destructive {
+                            Button(role: .destructive, action: action.handler) {
+                                Label {
+                                    Text(action.title)
+                                } icon: {
+                                    Image(systemName: action.systemImage)
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                            .tint(.red)
+                            .disabled(action.isDisabled)
+                        } else {
                             Button(role: action.role, action: action.handler) {
                                 Label(action.title, systemImage: action.systemImage)
-                                    .font(.caption.weight(.medium))
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                             .disabled(action.isDisabled)
                         }
                     }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.body)
                 }
+                .disabled(selectedCount == 0)
+                .accessibilityLabel("操作")
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
-        .overlay(alignment: .top) {
-            Divider()
-        }
+        .padding(.vertical, 8)
+        .background(Color(.systemBackground))
     }
 }

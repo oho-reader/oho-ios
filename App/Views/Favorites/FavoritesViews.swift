@@ -69,7 +69,21 @@ struct FavoritesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            folderControlBar
+            if isSelecting {
+                MultiSelectToolbar(
+                    selectedCount: selectedKeys.count,
+                    onSelectAll: selectAll,
+                    onClear: { selectedKeys.removeAll() },
+                    onInvert: invertSelection,
+                    actions: multiSelectActions,
+                    onDone: {
+                        isSelecting = false
+                        selectedKeys.removeAll()
+                    }
+                )
+            } else {
+                folderControlBar
+            }
             Divider()
 
             if isSearchBarVisible, case .local = mode {
@@ -98,20 +112,6 @@ struct FavoritesView: View {
 
             contentList
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if isSelecting {
-                MultiSelectToolbar(
-                    selectedCount: selectedKeys.count,
-                    onSelectAll: selectAll,
-                    onClear: { selectedKeys.removeAll() },
-                    onInvert: invertSelection,
-                    actions: multiSelectActions,
-                    onDone: {
-                        isSelecting = false
-                        selectedKeys.removeAll()
-                    }
-                )
-            }
         }
         .navigationTitle("收藏")
         .navigationBarTitleDisplayMode(.large)
@@ -130,7 +130,7 @@ struct FavoritesView: View {
                 .background(.regularMaterial, in: Capsule())
                 .shadow(color: Color.black.opacity(0.16), radius: 8, y: 4)
                 .padding(.horizontal, 20)
-                .padding(.bottom, isSelecting ? 64 : 16)
+                .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .onTapGesture {
                     dismissStatusToast()

@@ -271,6 +271,7 @@ struct FavoriteImageThumbnailView: View {
     var width: CGFloat? = nil
     var height: CGFloat? = nil
     var cornerRadius: CGFloat = 8
+    var aspectRatio: CGFloat? = nil
     var preserveAspectRatio: Bool = false
 
     @State private var image: UIImage?
@@ -310,9 +311,18 @@ struct FavoriteImageThumbnailView: View {
                         }
                 }
             } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(Color(.tertiarySystemFill))
+                let base = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color(.tertiarySystemFill))
+                    .frame(width: width, height: height)
+
+                Group {
+                    if let aspectRatio {
+                        base.aspectRatio(aspectRatio, contentMode: .fit)
+                    } else {
+                        base
+                    }
+                }
+                .overlay {
                     if let resolvedImage {
                         Image(uiImage: resolvedImage)
                             .resizable()
@@ -326,8 +336,8 @@ struct FavoriteImageThumbnailView: View {
                             .controlSize(.small)
                     }
                 }
-                .frame(width: width, height: height)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
         }
         .task(id: cacheKey) {
@@ -348,7 +358,7 @@ struct FavoriteImageThumbnailView: View {
         do {
             let data = try await container.imageFavoritesRepository.image(for: item)
             guard !Task.isCancelled else { return }
-            if let decoded = UIImage(data: data) {
+            if let decoded = await decodeCoverThumbnail(data: data, maxPixelSize: 600) ?? UIImage(data: data) {
                 CoverMemoryCache.shared.store(decoded, forKey: key)
                 image = decoded
                 loadedKey = key

@@ -20,30 +20,6 @@ struct FollowingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !hasLoaded && updatedEntries.isEmpty && otherEntries.isEmpty {
-                ProgressView("加载中...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    if !updatedEntries.isEmpty {
-                        Section("有更新") {
-                            ForEach(updatedEntries, id: \.comic.identity.key) { entry in
-                                followingRow(entry)
-                            }
-                        }
-                    }
-
-                    if !otherEntries.isEmpty {
-                        Section("其他追更") {
-                            ForEach(otherEntries, id: \.comic.identity.key) { entry in
-                                followingRow(entry)
-                            }
-                        }
-                    }
-                }
-                .listStyle(.plain)
-            }
-
             if isSelecting {
                 MultiSelectToolbar(
                     selectedCount: selectedKeys.count,
@@ -70,6 +46,31 @@ struct FollowingView: View {
                         selectedKeys.removeAll()
                     }
                 )
+                Divider()
+            }
+
+            if !hasLoaded && updatedEntries.isEmpty && otherEntries.isEmpty {
+                ProgressView("加载中...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    if !updatedEntries.isEmpty {
+                        Section("有更新") {
+                            ForEach(updatedEntries, id: \.comic.identity.key) { entry in
+                                followingRow(entry)
+                            }
+                        }
+                    }
+
+                    if !otherEntries.isEmpty {
+                        Section("其他追更") {
+                            ForEach(otherEntries, id: \.comic.identity.key) { entry in
+                                followingRow(entry)
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
             }
         }
         .navigationTitle("追更")
@@ -248,6 +249,42 @@ struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if isSelecting {
+                MultiSelectToolbar(
+                    selectedCount: selectedKeys.count,
+                    onSelectAll: { selectedKeys = Set(entries.map(\.identity.key)) },
+                    onClear: { selectedKeys.removeAll() },
+                    onInvert: {
+                        selectedKeys = Set(entries.map(\.identity.key)).symmetricDifference(selectedKeys)
+                    },
+                    actions: [
+                        MultiSelectAction(title: "收藏", systemImage: "bookmark", isDisabled: selectedKeys.isEmpty) {
+                            Task { await favoriteSelected() }
+                        },
+                        MultiSelectAction(
+                            title: "刷新",
+                            systemImage: "arrow.clockwise",
+                            isDisabled: selectedKeys.isEmpty
+                        ) {
+                            Task { await refreshSelected() }
+                        },
+                        MultiSelectAction(
+                            title: "删除",
+                            systemImage: "trash",
+                            role: .destructive,
+                            isDisabled: selectedKeys.isEmpty
+                        ) {
+                            showClearConfirm = true
+                        },
+                    ],
+                    onDone: {
+                        isSelecting = false
+                        selectedKeys.removeAll()
+                    }
+                )
+                Divider()
+            }
+
             if !hasLoaded && entries.isEmpty {
                 ProgressView("加载中...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -309,41 +346,6 @@ struct HistoryView: View {
                     }
                 }
                 .listStyle(.plain)
-            }
-
-            if isSelecting {
-                MultiSelectToolbar(
-                    selectedCount: selectedKeys.count,
-                    onSelectAll: { selectedKeys = Set(entries.map(\.identity.key)) },
-                    onClear: { selectedKeys.removeAll() },
-                    onInvert: {
-                        selectedKeys = Set(entries.map(\.identity.key)).symmetricDifference(selectedKeys)
-                    },
-                    actions: [
-                        MultiSelectAction(title: "收藏", systemImage: "bookmark", isDisabled: selectedKeys.isEmpty) {
-                            Task { await favoriteSelected() }
-                        },
-                        MultiSelectAction(
-                            title: "刷新",
-                            systemImage: "arrow.clockwise",
-                            isDisabled: selectedKeys.isEmpty
-                        ) {
-                            Task { await refreshSelected() }
-                        },
-                        MultiSelectAction(
-                            title: "删除",
-                            systemImage: "trash",
-                            role: .destructive,
-                            isDisabled: selectedKeys.isEmpty
-                        ) {
-                            showClearConfirm = true
-                        },
-                    ],
-                    onDone: {
-                        isSelecting = false
-                        selectedKeys.removeAll()
-                    }
-                )
             }
         }
         .navigationTitle("历史")
@@ -428,50 +430,6 @@ struct ReadLaterView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !hasLoaded && entries.isEmpty {
-                ProgressView("加载中...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(entries, id: \.identity.key) { entry in
-                    let key = entry.identity.key
-                    let row = ComicRowView(
-                        comic: entry.summary,
-                        scene: .library,
-                        sourceBadge: sourceNames[entry.identity.source] ?? entry.identity.source,
-                        isSelecting: isSelecting,
-                        isSelected: selectedKeys.contains(key)
-                    )
-
-                    if isSelecting {
-                        Button {
-                            if selectedKeys.contains(key) {
-                                selectedKeys.remove(key)
-                            } else {
-                                selectedKeys.insert(key)
-                            }
-                        } label: {
-                            row
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        ChevronlessNavigationRow(value: OhoRoute.comicDetail(entry.summary)) {
-                            row
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                Task {
-                                    try? await container.readLaterRepository.delete(identities: [entry.identity])
-                                    await load()
-                                }
-                            } label: {
-                                Label("移除", systemImage: "trash")
-                            }
-                        }
-                    }
-                }
-                .listStyle(.plain)
-            }
-
             if isSelecting {
                 MultiSelectToolbar(
                     selectedCount: selectedKeys.count,
@@ -514,6 +472,51 @@ struct ReadLaterView: View {
                         selectedKeys.removeAll()
                     }
                 )
+                Divider()
+            }
+
+            if !hasLoaded && entries.isEmpty {
+                ProgressView("加载中...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(entries, id: \.identity.key) { entry in
+                    let key = entry.identity.key
+                    let row = ComicRowView(
+                        comic: entry.summary,
+                        scene: .library,
+                        sourceBadge: sourceNames[entry.identity.source] ?? entry.identity.source,
+                        isSelecting: isSelecting,
+                        isSelected: selectedKeys.contains(key)
+                    )
+
+                    if isSelecting {
+                        Button {
+                            if selectedKeys.contains(key) {
+                                selectedKeys.remove(key)
+                            } else {
+                                selectedKeys.insert(key)
+                            }
+                        } label: {
+                            row
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        ChevronlessNavigationRow(value: OhoRoute.comicDetail(entry.summary)) {
+                            row
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                Task {
+                                    try? await container.readLaterRepository.delete(identities: [entry.identity])
+                                    await load()
+                                }
+                            } label: {
+                                Label("移除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
             }
         }
         .navigationTitle("稍后再看")
@@ -571,19 +574,6 @@ struct ImageFavoritesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                if isMasonryLayout {
-                    masonryLayout
-                } else {
-                    LazyVGrid(columns: gridColumns, spacing: 4) {
-                        ForEach(Array(filteredItems.enumerated()), id: \.element.key) { index, item in
-                            cellView(item: item, index: index, aspectRatio: 0.75)
-                        }
-                    }
-                    .padding(4)
-                }
-            }
-
             if isSelecting {
                 MultiSelectToolbar(
                     selectedCount: selectedKeys.count,
@@ -614,6 +604,20 @@ struct ImageFavoritesView: View {
                         selectedKeys.removeAll()
                     }
                 )
+                Divider()
+            }
+
+            ScrollView {
+                if isMasonryLayout {
+                    masonryLayout
+                } else {
+                    LazyVGrid(columns: gridColumns, spacing: 4) {
+                        ForEach(Array(filteredItems.enumerated()), id: \.element.key) { index, item in
+                            cellView(item: item, index: index, aspectRatio: 0.75)
+                        }
+                    }
+                    .padding(4)
+                }
             }
         }
         .navigationTitle("图片收藏")
@@ -730,9 +734,7 @@ struct ImageFavoritesView: View {
             }
         } label: {
             ZStack(alignment: .topTrailing) {
-                FavoriteImageThumbnailView(item: item, cornerRadius: 6)
-                    .aspectRatio(aspectRatio, contentMode: .fill)
-                    .clipped()
+                FavoriteImageThumbnailView(item: item, cornerRadius: 6, aspectRatio: aspectRatio)
 
                 if isSelecting {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
