@@ -470,7 +470,8 @@ public struct ComicDetailView: View {
 
     private var resolvedMetadataGroups: [ResolvedMetadataGroup] {
         var groups: [ResolvedMetadataGroup] = []
-        if let display = sourceDisplay, !display.detail.isEmpty {
+        let activeDisplay = sourceDisplay ?? container.display(for: identity.source)
+        if let display = activeDisplay, !display.detail.isEmpty {
             for key in display.detail {
                 guard let field = summary.fields[key], field.state == "value", !field.items.isEmpty else {
                     continue
@@ -540,13 +541,18 @@ public struct ComicDetailView: View {
                                             group.action == "list" && identity.source != "local" && item.target != nil
                                         let canSearch =
                                             group.action == "search" && identity.source != "local"
-                                            && (item.query != nil || !displayText.isEmpty)
+                                            && item.query != nil
                                         if canOpenList || canSearch {
                                             Button {
                                                 if canOpenList, let target = item.target {
-                                                    Task { await openListTarget(title: displayText, target: target) }
-                                                } else {
-                                                    tagSearchTarget = item.query ?? item.text ?? displayText
+                                                    Task {
+                                                        await openListTarget(
+                                                            title: item.text ?? displayText,
+                                                            target: target
+                                                        )
+                                                    }
+                                                } else if let query = item.query {
+                                                    tagSearchTarget = query
                                                 }
                                             } label: {
                                                 Text(displayText)
@@ -775,15 +781,18 @@ public struct ComicDetailView: View {
         await vm.load(forceRefresh: false)
         await syncAll(from: vm)
         historyEntry = try? await container.historyRepository.find(identity: identity)
+        isLoading = false
+
         if canThumbnails {
             hasMoreThumbnails = true
-            await loadMoreThumbnails()
+            Task { await loadMoreThumbnails() }
         }
         if canRecommendations {
-            await vm.loadRecommendations()
-            recommendations = await vm.recommendations
+            Task {
+                await vm.loadRecommendations()
+                recommendations = await vm.recommendations
+            }
         }
-        isLoading = false
     }
 
     private func refreshInfo() async {
