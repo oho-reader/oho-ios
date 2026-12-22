@@ -373,6 +373,153 @@ struct DiscoveryReaderViewModelsTests {
         #expect(await vm.history.isEmpty)
     }
 
+    @Test("ExploreViewModel, CategoryListViewModel, and SearchViewModel apply local SearchFilterRule and track filteredCount")
+    func discoveryLocalSearchFilteringWorkflow() async throws {
+        let root = try makeTempDir("discovery-filtering")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let filterPrefs = SearchFilterPreferences(store: prefs)
+        try await filterPrefs.add(try SearchFilterRule(keyword: "bannedTag", scope: .tags, match: .exact))
+        try await filterPrefs.add(try SearchFilterRule(keyword: "BlockedTitle", scope: .title, match: .contains))
+
+        let display: JSONValue = .object([
+            "fields": .object([
+                "tags": .object([
+                    "label": .string("标签"),
+                    "type": .string("text"),
+                    "action": .string("none"),
+                ])
+            ]),
+            "list": .object([
+                "tags": .array([.string("tags")])
+            ]),
+            "detail": .array([.string("tags")]),
+            "capabilities": .object([:]),
+        ])
+        let descriptor: JSONValue = .object([
+            "methods": .array(
+                ["getComic", "getChapter", "resolveImage", "getHome", "getList", "getCategories", "search"]
+                    .map { .string($0) }),
+            "readingMode": .string("chapters"),
+            "pagination": .string("page"),
+            "display": display,
+            "explore": .array([
+                .object([
+                    "id": .string("latest"),
+                    "title": .string("Latest"),
+                    "target": .object(["sort": .string("latest")]),
+                ])
+            ]),
+        ])
+
+        let sampleItems: [JSONValue] = [
+            comicJSON(id: "ok", title: "Normal Comic", tags: ["safe"]),
+            comicJSON(id: "bad-tag", title: "Tagged Comic", tags: ["bannedTag"]),
+            comicJSON(id: "bad-title", title: "BlockedTitle Comic", tags: ["safe"]),
+        ]
+
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": descriptor],
+            handlers: [
+                "alpha": { method, _ in
+                    switch method {
+                    case "getHome":
+                        return .array([
+                            .object([
+                                "id": .string("hot"),
+                                "title": .string("Hot"),
+                                "comics": .array(sampleItems),
+                            ])
+                        ])
+                    case "getCategories":
+                        return .array([
+                            .object([
+                                "title": .string("Genre"),
+                                "items": .array([
+                                    .object([
+                                        "title": .string("Action"),
+                                        "target": .object(["tag": .string("action")]),
+                                    ])
+                                ]),
+                            ])
+                        ])
+                    case "getList", "search":
+                        return .object([
+                            "items": .array(sampleItems),
+                            "totalPages": .int(1),
+                        ])
+                    default:
+                        return .null
+                    }
+                }
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        // 1. CategoryListViewModel filters tagged & title-blocked comics and reports filteredCount
+        let catRepo = CategoryRepository(sourceRepository: sourceRepo, preferences: CategoryPreferences(store: prefs))
+        let groups = try await catRepo.getCategories(sourceId: "alpha")
+        let entry = try #require(groups.first?.items.first)
+        let catListVM = CategoryListViewModel(
+            entry: entry,
+            categoryRepository: catRepo,
+            filterPreferences: filterPrefs
+        )
+        await catListVM.loadPage()
+        #expect(await catListVM.items.map(\.id) == ["ok"])
+        #expect(await catListVM.filteredCount == 2)
+
+        await catListVM.setLocalSearchFilterEnabled(false)
+        #expect(await catListVM.items.map(\.id) == ["ok", "bad-tag", "bad-title"])
+        #expect(await catListVM.filteredCount == 2)
+
+        // 2. ExploreViewModel filters home sections and list pages and reports currentFilteredCount
+        let exploreRepo = ExploreRepository(sourceRepository: sourceRepo, preferences: ExplorePreferences(store: prefs))
+        let exploreVM = ExploreViewModel(exploreRepository: exploreRepo, filterPreferences: filterPrefs)
+        await exploreVM.loadEntries()
+        await exploreVM.loadHome()
+        #expect(await exploreVM.currentSections.first?.comics.map(\.id) == ["ok"])
+        #expect(await exploreVM.currentFilteredCount == 2)
+        await exploreVM.setLocalSearchFilterEnabled(false)
+        #expect(await exploreVM.currentSections.first?.comics.count == 3)
+
+        // 3. SearchViewModel filters results, reports filteredCount, and toggles instantly without refetching
+        let tagRepo = TagTranslationRepository(
+            preferencesStore: prefs,
+            cacheFileURL: root.appendingPathComponent("tags.json")
+        )
+        let searchRepo = SearchRepository(
+            sourceRepository: sourceRepo,
+            preferences: SearchPreferences(store: prefs),
+            filterPreferences: filterPrefs,
+            tagTranslationRepository: tagRepo
+        )
+        let searchVM = SearchViewModel(searchRepository: searchRepo)
+        await searchVM.loadSources()
+        await searchVM.search("comic")
+        #expect(await searchVM.results.map(\.id) == ["ok"])
+        #expect(await searchVM.filteredCount == 2)
+
+        await searchVM.setApplyLocalFilters(false)
+        #expect(await searchVM.results.map(\.id) == ["ok", "bad-tag", "bad-title"])
+        #expect(await searchVM.filteredCount == 2)
+
+        try await filterPrefs.remove(at: 0)
+        await searchVM.reloadFilterRules()
+        await searchVM.setApplyLocalFilters(true)
+        #expect(await searchVM.results.map(\.id) == ["ok", "bad-tag"])
+        #expect(await searchVM.filteredCount == 1)
+    }
+
     // MARK: - NetworkFavorites & FavoriteSelection
 
     @Test("NetworkFavoritesViewModel and FavoriteSelectionViewModel manage remote and local folders")

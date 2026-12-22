@@ -6,6 +6,7 @@ import Foundation
 public actor ExploreViewModel {
     public let exploreRepository: ExploreRepository
     public let preferences: ExplorePreferences
+    public let filterPreferences: SearchFilterPreferences?
 
     public private(set) var entries: [SourceExplore] = []
     public private(set) var selectedKey: String?
@@ -18,9 +19,17 @@ public actor ExploreViewModel {
     public private(set) var isLoading: Bool = false
     public private(set) var error: String?
 
-    public init(exploreRepository: ExploreRepository, preferences: ExplorePreferences? = nil) {
+    private var filterRules: [SearchFilterRule] = []
+    private var sourceDisplays: [String: SourceDisplay] = [:]
+
+    public init(
+        exploreRepository: ExploreRepository,
+        preferences: ExplorePreferences? = nil,
+        filterPreferences: SearchFilterPreferences? = nil
+    ) {
         self.exploreRepository = exploreRepository
         self.preferences = preferences ?? exploreRepository.preferences
+        self.filterPreferences = filterPreferences
     }
 
     public var selectedEntry: SourceExplore? {
@@ -30,12 +39,34 @@ public actor ExploreViewModel {
 
     public var currentSections: [ExploreSection] {
         guard let selectedKey else { return [] }
-        return homeSections[selectedKey] ?? []
+        let raw = homeSections[selectedKey] ?? []
+        guard isLocalSearchFilterEnabled, !filterRules.isEmpty else { return raw }
+        return raw.map { section in
+            ExploreSection(
+                id: section.id,
+                title: section.title,
+                comics: section.comics.filter { !hides($0) },
+                more: section.more
+            )
+        }
     }
 
     public var currentItems: [ComicSummary] {
         guard let selectedKey else { return [] }
-        return pages[selectedKey] ?? []
+        let raw = pages[selectedKey] ?? []
+        guard isLocalSearchFilterEnabled, !filterRules.isEmpty else { return raw }
+        return raw.filter { !hides($0) }
+    }
+
+    public var currentFilteredCount: Int {
+        guard let selectedKey, !filterRules.isEmpty else { return 0 }
+        if selectedEntry?.hasHome == true {
+            return (homeSections[selectedKey] ?? [])
+                .flatMap(\.comics)
+                .filter { hides($0) }
+                .count
+        }
+        return (pages[selectedKey] ?? []).filter { hides($0) }.count
     }
 
     public var currentPagination: PaginationCursorState {
@@ -88,6 +119,28 @@ public actor ExploreViewModel {
         isLocalSearchFilterEnabled = enabled
     }
 
+    public func reloadFilterRules() async {
+        if let filterPreferences {
+            filterRules = await filterPreferences.loadRules()
+        } else {
+            filterRules = []
+        }
+    }
+
+    private func hides(_ comic: ComicSummary) -> Bool {
+        guard !filterRules.isEmpty else { return false }
+        let display = sourceDisplays[comic.sourceId]
+        return filterRules.contains { $0.matches(comic, display: display) }
+    }
+
+    private func cacheDisplay(for sourceId: String) async {
+        if sourceDisplays[sourceId] == nil,
+            let instance = try? await exploreRepository.sourceRepository.load(sourceId: sourceId)
+        {
+            sourceDisplays[sourceId] = instance.descriptor.display
+        }
+    }
+
     public func loadFilters(for key: String? = nil) async {
         guard let entry = resolveEntry(for: key) else { return }
         do {
@@ -111,6 +164,8 @@ public actor ExploreViewModel {
         guard let entry = resolveEntry(for: key) else { return }
         isLoading = true
         error = nil
+        await reloadFilterRules()
+        await cacheDisplay(for: entry.sourceId)
         do {
             let sections = try await exploreRepository.getHome(entry: entry, forceRefresh: forceRefresh)
             homeSections[entry.key] = sections
@@ -132,6 +187,8 @@ public actor ExploreViewModel {
         state.beginLoad(reset: true)
         pagination[entry.key] = state
         error = nil
+        await reloadFilterRules()
+        await cacheDisplay(for: entry.sourceId)
 
         do {
             let activeFilters = filterValues[entry.key] ?? entry.filters
@@ -282,22 +339,64 @@ public actor CategoryListViewModel {
     public let entry: CategoryEntry
     public let categoryRepository: CategoryRepository
     public let preferences: CategoryPreferences
+    public let filterPreferences: SearchFilterPreferences?
 
-    public private(set) var items: [ComicSummary] = []
+    public private(set) var rawItems: [ComicSummary] = []
     public private(set) var filters: [SearchFilter] = []
     public private(set) var filterValues: [String: JSONValue] = [:]
+    public private(set) var isLocalSearchFilterEnabled: Bool = true
     public private(set) var pagination: PaginationCursorState
     public private(set) var error: String?
+
+    private var filterRules: [SearchFilterRule] = []
+    private var sourceDisplay: SourceDisplay?
 
     public init(
         entry: CategoryEntry,
         categoryRepository: CategoryRepository,
-        preferences: CategoryPreferences? = nil
+        preferences: CategoryPreferences? = nil,
+        filterPreferences: SearchFilterPreferences? = nil
     ) {
         self.entry = entry
         self.categoryRepository = categoryRepository
         self.preferences = preferences ?? categoryRepository.preferences
+        self.filterPreferences = filterPreferences
         self.pagination = PaginationCursorState(pagination: entry.source.pagination)
+    }
+
+    public var items: [ComicSummary] {
+        guard isLocalSearchFilterEnabled, !filterRules.isEmpty else { return rawItems }
+        return rawItems.filter { !hides($0) }
+    }
+
+    public var filteredCount: Int {
+        guard !filterRules.isEmpty else { return 0 }
+        return rawItems.filter { hides($0) }.count
+    }
+
+    public func setLocalSearchFilterEnabled(_ enabled: Bool) {
+        isLocalSearchFilterEnabled = enabled
+    }
+
+    public func reloadFilterRules() async {
+        if let filterPreferences {
+            filterRules = await filterPreferences.loadRules()
+        } else {
+            filterRules = []
+        }
+    }
+
+    private func hides(_ comic: ComicSummary) -> Bool {
+        guard !filterRules.isEmpty else { return false }
+        return filterRules.contains { $0.matches(comic, display: sourceDisplay) }
+    }
+
+    private func cacheDisplay() async {
+        if sourceDisplay == nil,
+            let instance = try? await categoryRepository.sourceRepository.load(sourceId: entry.source.id)
+        {
+            sourceDisplay = instance.descriptor.display
+        }
     }
 
     public func loadFilters() async {
@@ -326,6 +425,8 @@ public actor CategoryListViewModel {
         let targetPage = navigation.page ?? 1
         pagination.beginLoad(reset: true)
         error = nil
+        await reloadFilterRules()
+        await cacheDisplay()
         do {
             let result = try await categoryRepository.getPage(
                 entry: entry,
@@ -333,7 +434,7 @@ public actor CategoryListViewModel {
                 filters: filterValues,
                 forceRefresh: forceRefresh
             )
-            items = result.items
+            rawItems = result.items
             pagination.finishLoad(
                 page: targetPage,
                 nextCursor: result.nextCursor,
@@ -395,17 +496,31 @@ public actor SearchViewModel {
     public private(set) var sources: [SearchSource] = []
     public private(set) var selectedSourceId: String?
     public private(set) var filterValues: [String: JSONValue] = [:]
+    public private(set) var savedFiltersBySource: [String: [String: JSONValue]] = [:]
     public private(set) var applyLocalFilters: Bool = true
     public private(set) var history: [String] = []
     public private(set) var suggestions: [TagSuggestion] = []
     public private(set) var inputSuggestions: [ComicInputSuggestion] = []
-    public private(set) var results: [ComicSummary] = []
+    public private(set) var rawResults: [ComicSummary] = []
     public private(set) var pagination: PaginationCursorState = PaginationCursorState()
     public private(set) var error: String?
+
+    private var filterRules: [SearchFilterRule] = []
+    private var sourceDisplays: [String: SourceDisplay] = [:]
 
     public init(searchRepository: SearchRepository, comicRepository: ComicRepository? = nil) {
         self.searchRepository = searchRepository
         self.comicRepository = comicRepository
+    }
+
+    public var results: [ComicSummary] {
+        guard applyLocalFilters, !filterRules.isEmpty else { return rawResults }
+        return rawResults.filter { !hides($0) }
+    }
+
+    public var filteredCount: Int {
+        guard !filterRules.isEmpty else { return 0 }
+        return rawResults.filter { hides($0) }.count
     }
 
     public var selectedSource: SearchSource? {
@@ -413,12 +528,32 @@ public actor SearchViewModel {
         return sources.first { $0.id == selectedSourceId }
     }
 
+    public func reloadFilterRules() async {
+        filterRules = await searchRepository.filterPreferences.loadRules()
+    }
+
+    private func hides(_ comic: ComicSummary) -> Bool {
+        guard !filterRules.isEmpty else { return false }
+        let display = sourceDisplays[comic.sourceId]
+        return filterRules.contains { $0.matches(comic, display: display) }
+    }
+
+    private func cacheDisplay(for sourceId: String) async {
+        if sourceDisplays[sourceId] == nil,
+            let instance = try? await searchRepository.sourceRepository.load(sourceId: sourceId)
+        {
+            sourceDisplays[sourceId] = instance.descriptor.display
+        }
+    }
+
     public func loadSources() async {
         error = nil
+        await reloadFilterRules()
         do {
             let loaded = try await searchRepository.sources()
             sources = loaded
             let prefState = await searchRepository.preferences.load()
+            savedFiltersBySource = prefState.filters
             if let savedId = prefState.selectedSourceId, loaded.contains(where: { $0.id == savedId }) {
                 selectedSourceId = savedId
             } else if let current = selectedSourceId, loaded.contains(where: { $0.id == current }) {
@@ -441,6 +576,7 @@ public actor SearchViewModel {
         guard let source = sources.first(where: { $0.id == sourceId }) else { return }
         selectedSourceId = sourceId
         let prefState = await searchRepository.preferences.load()
+        savedFiltersBySource = prefState.filters
         filterValues = prefState.filters[sourceId] ?? [:]
         pagination = PaginationCursorState(pagination: source.pagination)
         try? await searchRepository.preferences.selectSource(sourceId)
@@ -453,6 +589,7 @@ public actor SearchViewModel {
     public func setFilterValues(_ values: [String: JSONValue]) async {
         filterValues = values
         if let selectedSourceId {
+            savedFiltersBySource[selectedSourceId] = values
             try? await searchRepository.preferences.setFilters(for: selectedSourceId, values: values)
         }
     }
@@ -572,15 +709,17 @@ public actor SearchViewModel {
         let targetPage = navigation.page ?? 1
         pagination.beginLoad(reset: true)
         error = nil
+        await reloadFilterRules()
+        await cacheDisplay(for: sourceId)
         do {
             let page = try await searchRepository.getPage(
                 sourceId: sourceId,
                 query: query,
                 navigation: navigation,
                 filters: filterValues,
-                applyLocalFilters: applyLocalFilters
+                applyLocalFilters: false
             )
-            results = page.items
+            rawResults = page.items
             pagination.finishLoad(
                 page: targetPage,
                 nextCursor: page.nextCursor,

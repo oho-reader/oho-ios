@@ -19,6 +19,8 @@ public struct ExploreView: View {
     @State private var pagination = PaginationCursorState()
     @State private var filters: [SearchFilter] = []
     @State private var filterValues: [String: JSONValue] = [:]
+    @State private var isLocalFilterEnabled = true
+    @State private var filteredCount = 0
     @State private var isLoading = true
     @State private var hasLoadedPage = false
     @State private var errorMessage: String?
@@ -68,12 +70,19 @@ public struct ExploreView: View {
         .sheet(isPresented: $showFilterSheet) {
             if let entry = selectedEntry {
                 SourceFilterSheet(
-                    title: "\(entry.title) 筛选",
-                    filters: filters,
-                    values: filterValues,
-                    onApply: { updated in
+                    title: "筛选与排序",
+                    filters: entry.hasHome ? [] : filters,
+                    initialValues: entry.hasHome ? [:] : filterValues,
+                    showsLocalFilterToggle: true,
+                    initialLocalFilterEnabled: isLocalFilterEnabled,
+                    matchCount: filteredCount,
+                    onApply: { updated, localEnabled in
                         Task {
-                            await applyFilters(updated)
+                            await applyFilterSheet(
+                                values: updated,
+                                localFilterEnabled: localEnabled,
+                                isHome: entry.hasHome
+                            )
                         }
                     }
                 )
@@ -319,7 +328,8 @@ public struct ExploreView: View {
         if viewModel == nil {
             viewModel = ExploreViewModel(
                 exploreRepository: container.exploreRepository,
-                preferences: container.explorePreferences
+                preferences: container.explorePreferences,
+                filterPreferences: container.searchFilterPreferences
             )
         }
         guard let vm = viewModel else { return }
@@ -350,6 +360,8 @@ public struct ExploreView: View {
             sections = await vm.currentSections
             filters = await vm.currentFilters
             filterValues = await vm.currentFilterValues
+            isLocalFilterEnabled = await vm.isLocalSearchFilterEnabled
+            filteredCount = await vm.currentFilteredCount
             errorMessage = await vm.error
             isLoading = await vm.isLoading
         } else {
@@ -362,23 +374,39 @@ public struct ExploreView: View {
             pagination = await vm.currentPagination
             filters = await vm.currentFilters
             filterValues = await vm.currentFilterValues
+            isLocalFilterEnabled = await vm.isLocalSearchFilterEnabled
+            filteredCount = await vm.currentFilteredCount
             errorMessage = await vm.error
             hasLoadedPage = true
             isLoading = pagination.isLoading
         }
     }
 
-    private func applyFilters(_ values: [String: JSONValue]) async {
+    private func applyFilterSheet(
+        values: [String: JSONValue],
+        localFilterEnabled: Bool,
+        isHome: Bool
+    ) async {
         guard let vm = viewModel, let key = selectedKey else { return }
-        await vm.setFilterValues(values, for: key)
-        filterValues = await vm.currentFilterValues
-        await loadSelected(forceRefresh: true)
+        let filtersChanged = !isHome && values != filterValues
+        await vm.setLocalSearchFilterEnabled(localFilterEnabled)
+        isLocalFilterEnabled = await vm.isLocalSearchFilterEnabled
+        if filtersChanged {
+            await vm.setFilterValues(values, for: key)
+            filterValues = await vm.currentFilterValues
+            await loadSelected(forceRefresh: true)
+        } else {
+            sections = await vm.currentSections
+            items = await vm.currentItems
+            filteredCount = await vm.currentFilteredCount
+        }
     }
 
     private func nextPage() async {
         guard let vm = viewModel else { return }
         await vm.nextPage()
         items = await vm.currentItems
+        filteredCount = await vm.currentFilteredCount
         pagination = await vm.currentPagination
         errorMessage = await vm.error
     }
@@ -387,6 +415,7 @@ public struct ExploreView: View {
         guard let vm = viewModel else { return }
         await vm.previousPage()
         items = await vm.currentItems
+        filteredCount = await vm.currentFilteredCount
         pagination = await vm.currentPagination
         errorMessage = await vm.error
     }
@@ -395,6 +424,7 @@ public struct ExploreView: View {
         guard let vm = viewModel else { return }
         await vm.jumpToPage(page)
         items = await vm.currentItems
+        filteredCount = await vm.currentFilteredCount
         pagination = await vm.currentPagination
         errorMessage = await vm.error
     }
@@ -403,6 +433,7 @@ public struct ExploreView: View {
         guard let vm = viewModel else { return }
         await vm.seek(request)
         items = await vm.currentItems
+        filteredCount = await vm.currentFilteredCount
         pagination = await vm.currentPagination
         errorMessage = await vm.error
     }
@@ -601,6 +632,8 @@ public struct CategoryListView: View {
     @State private var items: [ComicSummary] = []
     @State private var filters: [SearchFilter] = []
     @State private var filterValues: [String: JSONValue] = [:]
+    @State private var isLocalFilterEnabled = true
+    @State private var filteredCount = 0
     @State private var pagination = PaginationCursorState()
     @State private var isLoading = true
     @State private var hasLoaded = false
@@ -706,13 +739,20 @@ public struct CategoryListView: View {
         }
         .sheet(isPresented: $showFilterSheet) {
             SourceFilterSheet(
-                title: "\(entry.title) 筛选",
+                title: "筛选与排序",
                 filters: filters,
-                values: filterValues,
-                onApply: { updated in
+                initialValues: filterValues,
+                showsLocalFilterToggle: true,
+                initialLocalFilterEnabled: isLocalFilterEnabled,
+                matchCount: filteredCount,
+                onApply: { updated, localEnabled in
                     Task {
                         guard let vm = viewModel else { return }
-                        await vm.applyFilters(updated)
+                        let filtersChanged = updated != filterValues
+                        await vm.setLocalSearchFilterEnabled(localEnabled)
+                        if filtersChanged {
+                            await vm.applyFilters(updated)
+                        }
                         await syncState(from: vm)
                     }
                 }
@@ -740,6 +780,12 @@ public struct CategoryListView: View {
         }
         .task {
             await bootstrap()
+            let stream = await container.preferencesStore.changes(for: [.searchSettings])
+            for await _ in stream {
+                guard let vm = viewModel else { continue }
+                await vm.reloadFilterRules()
+                await syncState(from: vm)
+            }
         }
     }
 
@@ -749,7 +795,8 @@ public struct CategoryListView: View {
             viewModel = CategoryListViewModel(
                 entry: entry,
                 categoryRepository: container.categoryRepository,
-                preferences: container.categoryPreferences
+                preferences: container.categoryPreferences,
+                filterPreferences: container.searchFilterPreferences
             )
         }
         guard let vm = viewModel else {
@@ -791,6 +838,8 @@ public struct CategoryListView: View {
         items = await vm.items
         filters = await vm.filters
         filterValues = await vm.filterValues
+        isLocalFilterEnabled = await vm.isLocalSearchFilterEnabled
+        filteredCount = await vm.filteredCount
         pagination = await vm.pagination
         errorMessage = await vm.error
     }
@@ -1300,7 +1349,9 @@ public struct SearchResultsView: View {
     @State private var sources: [SearchSource] = []
     @State private var selectedSourceId: String?
     @State private var filterValues: [String: JSONValue] = [:]
+    @State private var savedFiltersBySource: [String: [String: JSONValue]] = [:]
     @State private var applyLocalFilters = true
+    @State private var filteredCount = 0
     @State private var results: [ComicSummary] = []
     @State private var pagination = PaginationCursorState()
     @State private var isSearching = true
@@ -1423,26 +1474,37 @@ public struct SearchResultsView: View {
         .sheet(isPresented: $showConditionsSheet) {
             SearchConditionsSheet(
                 sources: sources,
-                selectedSourceId: $selectedSourceId,
-                filterValues: $filterValues,
-                applyLocalFilters: $applyLocalFilters,
-                canSubmit: !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                onApply: {
+                initialSourceId: selectedSourceId,
+                savedFiltersBySource: savedFiltersBySource,
+                initialFilterValues: filterValues,
+                initialApplyLocalFilters: applyLocalFilters,
+                matchCount: filteredCount,
+                canSubmit: { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                onApply: { newSourceId, newFilters, newLocalEnabled in
                     Task {
                         guard let vm = viewModel else { return }
                         let prevSourceId = await vm.selectedSourceId
                         let prevFilters = await vm.filterValues
-                        let sourceOrFiltersChanged = (prevSourceId != selectedSourceId) || (prevFilters != filterValues)
-                        if let sid = selectedSourceId {
-                            await vm.selectSource(sid)
-                        }
-                        await vm.setFilterValues(filterValues)
-                        await vm.setApplyLocalFilters(applyLocalFilters)
-                        if sourceOrFiltersChanged {
-                            await runSearch()
-                        } else {
+                        let prevQuery = await vm.query
+                        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let onlyFilterChanged =
+                            newLocalEnabled != applyLocalFilters
+                            && trimmedQuery == prevQuery
+                            && newSourceId == prevSourceId
+                            && newFilters == prevFilters
+                        await vm.setApplyLocalFilters(newLocalEnabled)
+                        if onlyFilterChanged {
                             await syncState(from: vm)
+                            return
                         }
+                        if newSourceId != prevSourceId {
+                            await vm.selectSource(newSourceId)
+                        }
+                        await vm.setFilterValues(newFilters)
+                        selectedSourceId = await vm.selectedSourceId
+                        filterValues = await vm.filterValues
+                        savedFiltersBySource = await vm.savedFiltersBySource
+                        await runSearch()
                     }
                 }
             )
@@ -1466,6 +1528,15 @@ public struct SearchResultsView: View {
         }
         .task {
             await bootstrap()
+            let stream = await container.preferencesStore.changes(for: [
+                .searchSettings, .searchOrder, .searchDisabled,
+            ])
+            for await _ in stream {
+                guard let vm = viewModel else { continue }
+                await vm.loadSources()
+                sources = await vm.sources
+                await syncState(from: vm)
+            }
         }
     }
 
@@ -1488,6 +1559,7 @@ public struct SearchResultsView: View {
         sources = await vm.sources
         selectedSourceId = await vm.selectedSourceId
         filterValues = await vm.filterValues
+        savedFiltersBySource = await vm.savedFiltersBySource
         applyLocalFilters = await vm.applyLocalFilters
         await runSearch()
     }
@@ -1522,6 +1594,9 @@ public struct SearchResultsView: View {
 
     private func syncState(from vm: SearchViewModel) async {
         results = await vm.results
+        filteredCount = await vm.filteredCount
+        applyLocalFilters = await vm.applyLocalFilters
+        savedFiltersBySource = await vm.savedFiltersBySource
         pagination = await vm.pagination
         errorMessage = await vm.error
     }
@@ -1529,120 +1604,150 @@ public struct SearchResultsView: View {
 
 // MARK: - SearchConditionsSheet
 
+/// Sheet matching original `oho`'s `SearchConditionsDialog`: justified source chips,
+/// justified source filter groups, local filter toggle with filtered count, and search settings shortcut.
 public struct SearchConditionsSheet: View {
     public let sources: [SearchSource]
-    @Binding public var selectedSourceId: String?
-    @Binding public var filterValues: [String: JSONValue]
-    @Binding public var applyLocalFilters: Bool
-    public let canSubmit: Bool
-    public let onApply: () -> Void
+    public let initialSourceId: String?
+    public let savedFiltersBySource: [String: [String: JSONValue]]
+    public let initialFilterValues: [String: JSONValue]
+    public let initialApplyLocalFilters: Bool
+    public let matchCount: Int
+    public let canSubmit: () -> Bool
+    public let onApply: (String, [String: JSONValue], Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
+    @State private var draftSourceId: String?
+    @State private var drafts: [String: [String: JSONValue]] = [:]
+    @State private var draftApplyLocalFilters: Bool = true
+    @State private var validationError: String?
+
     public init(
         sources: [SearchSource],
-        selectedSourceId: Binding<String?>,
-        filterValues: Binding<[String: JSONValue]>,
-        applyLocalFilters: Binding<Bool>,
-        canSubmit: Bool = true,
-        onApply: @escaping () -> Void
+        initialSourceId: String?,
+        savedFiltersBySource: [String: [String: JSONValue]] = [:],
+        initialFilterValues: [String: JSONValue] = [:],
+        initialApplyLocalFilters: Bool = true,
+        matchCount: Int = 0,
+        canSubmit: @escaping () -> Bool = { true },
+        onApply: @escaping (String, [String: JSONValue], Bool) -> Void
     ) {
         self.sources = sources
-        _selectedSourceId = selectedSourceId
-        _filterValues = filterValues
-        _applyLocalFilters = applyLocalFilters
+        self.initialSourceId = initialSourceId
+        self.savedFiltersBySource = savedFiltersBySource
+        self.initialFilterValues = initialFilterValues
+        self.initialApplyLocalFilters = initialApplyLocalFilters
+        self.matchCount = matchCount
         self.canSubmit = canSubmit
         self.onApply = onApply
+        self._draftSourceId = State(initialValue: initialSourceId)
+        self._draftApplyLocalFilters = State(initialValue: initialApplyLocalFilters)
+        if let initialSourceId {
+            self._drafts = State(initialValue: [initialSourceId: initialFilterValues])
+        }
     }
 
     private var currentSource: SearchSource? {
-        sources.first { $0.id == selectedSourceId }
+        guard let draftSourceId else { return nil }
+        return sources.first { $0.id == draftSourceId }
+    }
+
+    private func values(for sourceId: String) -> [String: JSONValue] {
+        if let existing = drafts[sourceId] {
+            return existing
+        }
+        if sourceId == initialSourceId {
+            return initialFilterValues
+        }
+        return savedFiltersBySource[sourceId] ?? [:]
     }
 
     public var body: some View {
         NavigationStack {
-            List {
-                if !sources.isEmpty {
-                    Section("搜索来源") {
-                        Picker("来源", selection: $selectedSourceId) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("搜索于")
+                            .font(.headline)
+                        JustifiedFlowLayout(spacing: 8) {
                             ForEach(sources, id: \.id) { source in
-                                Text(source.name).tag(Optional(source.id))
+                                let isSelected = source.id == currentSource?.id
+                                Button {
+                                    draftSourceId = source.id
+                                    validationError = nil
+                                } label: {
+                                    Text(source.name)
+                                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .frame(minWidth: 0, maxWidth: .infinity)
+                                        .background(
+                                            Capsule()
+                                                .fill(
+                                                    isSelected
+                                                        ? AnyShapeStyle(TintShapeStyle.tint)
+                                                        : AnyShapeStyle(Color(.secondarySystemFill))
+                                                )
+                                        )
+                                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
-                }
 
-                if let source = currentSource, !source.filters.isEmpty {
-                    ForEach(source.filters, id: \.key) { filter in
-                        Section(filter.label) {
-                            if filter.multiple {
-                                let selected = Set(
-                                    filterValues[filter.key]?.arrayValue?.compactMap(\.stringValue) ?? [])
-                                ForEach(filter.options, id: \.value) { option in
-                                    let isOn = selected.contains(option.value)
-                                    Button {
-                                        var updated = selected
-                                        if isOn {
-                                            updated.remove(option.value)
-                                        } else {
-                                            updated.insert(option.value)
-                                        }
-                                        filterValues[filter.key] = .array(updated.sorted().map { .string($0) })
-                                    } label: {
-                                        HStack {
-                                            Text(option.label)
-                                                .foregroundStyle(.primary)
-                                            Spacer()
-                                            if isOn {
-                                                Image(systemName: "checkmark")
-                                                    .foregroundStyle(.tint)
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                let current = filterValues[filter.key]?.stringValue
-                                ForEach(filter.options, id: \.value) { option in
-                                    let isOn = current == option.value
-                                    Button {
-                                        filterValues[filter.key] = .string(option.value)
-                                    } label: {
-                                        HStack {
-                                            Text(option.label)
-                                                .foregroundStyle(.primary)
-                                            Spacer()
-                                            if isOn {
-                                                Image(systemName: "checkmark")
-                                                    .foregroundStyle(.tint)
-                                            }
-                                        }
-                                    }
-                                }
+                    if let source = currentSource, !source.filters.isEmpty {
+                        SourceFilterGroupsView(
+                            filters: source.filters,
+                            values: values(for: source.id),
+                            onChanged: { key, value in
+                                var updated = values(for: source.id)
+                                updated[key] = value
+                                drafts[source.id] = updated
                             }
-                        }
+                        )
                     }
-                }
 
-                Section("本地过滤") {
-                    Toggle("启用本地搜索过滤规则", isOn: $applyLocalFilters)
-                    NavigationLink(destination: SearchSettingsView()) {
-                        Label("搜索设置与过滤规则", systemImage: "gearshape")
+                    ComicFilterOptionsView(
+                        enabled: $draftApplyLocalFilters,
+                        matchCount: draftApplyLocalFilters == initialApplyLocalFilters ? matchCount : nil
+                    )
+
+                    if let validationError {
+                        Text(validationError)
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
                     }
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("搜索条件")
+            .background(Color(.systemBackground))
+            .navigationTitle("搜索选项")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("应用") {
-                        onApply()
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink(destination: SearchSettingsView()) {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("搜索设置")
+
+                    Button("确定") {
+                        guard let source = currentSource else { return }
+                        if !canSubmit() {
+                            validationError = "请输入搜索关键词"
+                            return
+                        }
+                        onApply(source.id, values(for: source.id), draftApplyLocalFilters)
                         dismiss()
                     }
-                    .disabled(!canSubmit)
+                    .fontWeight(.semibold)
+                    .disabled(currentSource == nil)
                 }
             }
         }

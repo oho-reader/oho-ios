@@ -1200,28 +1200,121 @@ extension View {
     }
 }
 
+// MARK: - Source Filter Groups & Comic Filter Options
+
+/// Renders source-declared `SearchFilter` groups as justified chip rows (matching Flutter's `SourceFilterGroups`).
+struct SourceFilterGroupsView: View {
+    let filters: [SearchFilter]
+    let values: [String: JSONValue]
+    let onChanged: (String, JSONValue) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(filters, id: \.key) { filter in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(filter.label)
+                        .font(.headline)
+                    JustifiedFlowLayout(spacing: 8) {
+                        ForEach(filter.options, id: \.value) { option in
+                            let isSelected = isOptionSelected(filter: filter, optionValue: option.value)
+                            Button {
+                                toggleOption(filter: filter, optionValue: option.value)
+                            } label: {
+                                Text(option.label)
+                                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .frame(minWidth: 0, maxWidth: .infinity)
+                                    .background(
+                                        Capsule()
+                                            .fill(
+                                                isSelected
+                                                    ? AnyShapeStyle(TintShapeStyle.tint)
+                                                    : AnyShapeStyle(Color(.secondarySystemFill))
+                                            )
+                                    )
+                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!filter.enabled)
+                            .opacity(filter.enabled ? 1 : 0.5)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func isOptionSelected(filter: SearchFilter, optionValue: String) -> Bool {
+        if filter.multiple {
+            let current = (values[filter.key] ?? filter.defaultValue)?.arrayValue?.compactMap(\.stringValue) ?? []
+            return current.contains(optionValue)
+        } else {
+            let current = (values[filter.key] ?? filter.defaultValue)?.stringValue
+            return current == optionValue
+        }
+    }
+
+    private func toggleOption(filter: SearchFilter, optionValue: String) {
+        if filter.multiple {
+            var current = (values[filter.key] ?? filter.defaultValue)?.arrayValue?.compactMap(\.stringValue) ?? []
+            if let index = current.firstIndex(of: optionValue) {
+                current.remove(at: index)
+            } else {
+                current.append(optionValue)
+            }
+            onChanged(filter.key, .array(current.map { .string($0) }))
+        } else {
+            onChanged(filter.key, .string(optionValue))
+        }
+    }
+}
+
+/// Renders local search-filter toggle and match count (matching Flutter's `ComicFilterOptions`).
+struct ComicFilterOptionsView: View {
+    @Binding var enabled: Bool
+    /// `nil` while the draft toggle no longer matches the currently applied state.
+    let matchCount: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("过滤")
+                .font(.headline)
+            Toggle("启用", isOn: $enabled)
+            if let matchCount {
+                Text(enabled ? "已过滤 \(matchCount) 项" : "未启用过滤")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 // MARK: - Source Filter Sheet
 
-/// Sheet rendering source-declared `SearchFilter` dropdown and multiselect groups.
+/// Sheet rendering source-declared `SearchFilter` chip groups and local filter toggle (matching Flutter's `SourceFilterDialog`).
 struct SourceFilterSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let title: String
     let filters: [SearchFilter]
     let initialValues: [String: JSONValue]
-    var showsLocalFilterToggle: Bool = false
+    var showsLocalFilterToggle: Bool = true
     var initialLocalFilterEnabled: Bool = true
+    var matchCount: Int = 0
     let onApply: ([String: JSONValue], Bool) -> Void
 
     @State private var values: [String: JSONValue] = [:]
     @State private var localFilterEnabled = true
 
     init(
-        title: String,
+        title: String = "筛选与排序",
         filters: [SearchFilter],
         initialValues: [String: JSONValue],
-        showsLocalFilterToggle: Bool = false,
+        showsLocalFilterToggle: Bool = true,
         initialLocalFilterEnabled: Bool = true,
+        matchCount: Int = 0,
         onApply: @escaping ([String: JSONValue], Bool) -> Void
     ) {
         self.title = title
@@ -1229,11 +1322,12 @@ struct SourceFilterSheet: View {
         self.initialValues = initialValues
         self.showsLocalFilterToggle = showsLocalFilterToggle
         self.initialLocalFilterEnabled = initialLocalFilterEnabled
+        self.matchCount = matchCount
         self.onApply = onApply
     }
 
     init(
-        title: String,
+        title: String = "筛选与排序",
         filters: [SearchFilter],
         values: [String: JSONValue],
         onApply: @escaping ([String: JSONValue]) -> Void
@@ -1243,30 +1337,35 @@ struct SourceFilterSheet: View {
         self.initialValues = values
         self.showsLocalFilterToggle = false
         self.initialLocalFilterEnabled = true
+        self.matchCount = 0
         self.onApply = { updated, _ in onApply(updated) }
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                if showsLocalFilterToggle {
-                    Section {
-                        Toggle("启用本地搜索过滤规则", isOn: $localFilterEnabled)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if !filters.isEmpty {
+                        SourceFilterGroupsView(
+                            filters: filters,
+                            values: values,
+                            onChanged: { key, value in
+                                values[key] = value
+                            }
+                        )
                     }
-                }
 
-                if filters.isEmpty {
-                    Section {
-                        Text("当前来源没有可配置的筛选条件")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    ForEach(filters, id: \.key) { filter in
-                        filterSection(filter)
+                    if showsLocalFilterToggle {
+                        ComicFilterOptionsView(
+                            enabled: $localFilterEnabled,
+                            matchCount: localFilterEnabled == initialLocalFilterEnabled ? matchCount : nil
+                        )
                     }
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(Color(.systemBackground))
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1274,78 +1373,27 @@ struct SourceFilterSheet: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("应用") {
+                    Button("确定") {
                         onApply(values, localFilterEnabled)
                         dismiss()
                     }
                 }
-                ToolbarItem(placement: .bottomBar) {
-                    Button("重置筛选") {
-                        var defaults: [String: JSONValue] = [:]
-                        for filter in filters {
-                            if let def = filter.defaultValue {
-                                defaults[filter.key] = def
+                if filters.contains(where: \.enabled) {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("重置") {
+                            for filter in filters where filter.enabled {
+                                values.removeValue(forKey: filter.key)
+                                if let def = filter.defaultValue {
+                                    values[filter.key] = def
+                                }
                             }
                         }
-                        values = defaults
                     }
                 }
             }
             .onAppear {
                 values = initialValues
                 localFilterEnabled = initialLocalFilterEnabled
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func filterSection(_ filter: SearchFilter) -> some View {
-        if filter.multiple {
-            Section(filter.label) {
-                let selected = Set(values[filter.key]?.arrayValue?.compactMap(\.stringValue) ?? [])
-                ForEach(filter.options, id: \.value) { option in
-                    Button {
-                        var next = selected
-                        if next.contains(option.value) {
-                            next.remove(option.value)
-                        } else {
-                            next.insert(option.value)
-                        }
-                        values[filter.key] = .array(next.sorted().map { .string($0) })
-                    } label: {
-                        HStack {
-                            Text(option.label)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            if selected.contains(option.value) {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.tint)
-                            }
-                        }
-                    }
-                    .disabled(!filter.enabled)
-                }
-            }
-        } else {
-            Section(filter.label) {
-                let current =
-                    values[filter.key]?.stringValue
-                    ?? filter.defaultValue?.stringValue
-                    ?? filter.options.first?.value
-                    ?? ""
-                Picker(
-                    filter.label,
-                    selection: Binding(
-                        get: { current },
-                        set: { values[filter.key] = .string($0) }
-                    )
-                ) {
-                    ForEach(filter.options, id: \.value) { option in
-                        Text(option.label).tag(option.value)
-                    }
-                }
-                .pickerStyle(.menu)
-                .disabled(!filter.enabled)
             }
         }
     }
