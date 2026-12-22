@@ -245,7 +245,7 @@ public actor SourceHost {
                     "data": parsedBody,
                 ]))
         default:
-            let text = String(data: response.body, encoding: .utf8) ?? ""
+            let text = String(decoding: response.body, as: UTF8.self)
             return .json(
                 .object([
                     "status": .int(Int64(response.statusCode)),
@@ -538,9 +538,26 @@ public actor SourceHost {
         return .object(obj)
     }
 
-    private static func encodeWebCookie(_ cookie: StoredCookie, url: String) -> JSONValue {
+    private static func encodeWebCookie(_ cookie: StoredCookie, fallbackURL: String) -> JSONValue {
         var obj = encodeCookie(cookie).objectValue ?? [:]
-        obj["url"] = .string(url)
+        let trimmedDomain = cookie.domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let bareDomain = trimmedDomain.hasPrefix(".") ? String(trimmedDomain.dropFirst()) : trimmedDomain
+        let resolvedURL: String
+        if let parsed = URL(string: fallbackURL),
+            let fallbackHost = parsed.host?.lowercased(),
+            !bareDomain.isEmpty,
+            fallbackHost == bareDomain
+                || (trimmedDomain.hasPrefix(".") && fallbackHost.hasSuffix("." + bareDomain))
+        {
+            resolvedURL = fallbackURL
+        } else if !bareDomain.isEmpty {
+            let scheme = cookie.isSecure ? "https" : (URL(string: fallbackURL)?.scheme ?? "https")
+            let path = cookie.path.hasPrefix("/") ? cookie.path : "/"
+            resolvedURL = "\(scheme)://\(bareDomain)\(path)"
+        } else {
+            resolvedURL = fallbackURL
+        }
+        obj["url"] = .string(resolvedURL)
         return .object(obj)
     }
 
@@ -571,7 +588,7 @@ public actor SourceHost {
         let jsonObj: [String: JSONValue] = [
             "url": .string(result.url),
             "result": result.result.map { .object($0) } ?? .null,
-            "cookies": .array(result.cookies.map { Self.encodeWebCookie($0, url: result.url) }),
+            "cookies": .array(result.cookies.map { Self.encodeWebCookie($0, fallbackURL: result.url) }),
             "userAgent": .string(result.userAgent),
         ]
         let value = JSONValue.object(jsonObj)

@@ -299,9 +299,13 @@ public final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
     private let delegate: NoRedirectDelegate
 
     public init(configuration: URLSessionConfiguration = .ephemeral) {
+        let config = (configuration.copy() as? URLSessionConfiguration) ?? configuration
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.httpCookieStorage = nil
         let delegate = NoRedirectDelegate()
         self.delegate = delegate
-        self.session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     }
 
     deinit {
@@ -313,6 +317,7 @@ public final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
         urlRequest.httpMethod = request.method
         urlRequest.timeoutInterval = request.timeoutSeconds
         urlRequest.httpBody = request.body
+        urlRequest.httpShouldHandleCookies = false
         for (key, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }

@@ -311,6 +311,55 @@ struct SourceHostTests {
         #expect(afterClear.jsonValue?.arrayValue?.isEmpty == true)
     }
 
+    @Test("Decodes malformed UTF-8 HTTP text lossily and derives per-domain WebView cookie URLs")
+    func httpLossyUTF8AndWebViewCookieURLs() async throws {
+        struct StubTransport: HTTPTransport {
+            func send(_ request: HTTPRequestOptions) async throws -> HTTPResponseData {
+                // Valid HTML containing a single invalid UTF-8 byte (0xFF)
+                var body = Data("<html><body><div id=\"nb\">OK</div>".utf8)
+                body.append(0xFF)
+                body.append(Data("</body></html>".utf8))
+                return HTTPResponseData(statusCode: 200, url: request.url, headers: [:], body: body)
+            }
+        }
+        struct StubWebView: SourceWebViewService {
+            func open(sourceId: String, options: WebViewOpenOptions) async throws -> WebViewOpenResult {
+                WebViewOpenResult(
+                    url: "https://forums.e-hentai.org/index.php",
+                    cookies: [
+                        StoredCookie(name: "ipb_member_id", value: "12345", domain: ".e-hentai.org", path: "/", isSecure: true),
+                        StoredCookie(name: "ipb_pass_hash", value: "deadbeef", domain: "e-hentai.org", path: "/", isSecure: true),
+                        StoredCookie(name: "igneous", value: "abcd", domain: ".exhentai.org", path: "/", isSecure: true),
+                    ],
+                    userAgent: "TestUA"
+                )
+            }
+        }
+        let client = SourceHTTPClient(transport: StubTransport())
+        let host = SourceHost(sourceId: "ehentai", httpClient: client, webViewService: StubWebView())
+        await host.setLoading(false)
+
+        let httpRes = try await host.handle(
+            method: "http.request",
+            args: .json(.object(["url": .string("https://e-hentai.org/")]))
+        )
+        let bodyText = httpRes.jsonValue?["body"]?.stringValue ?? ""
+        #expect(bodyText.contains("id=\"nb\""))
+
+        let webRes = try await host.handle(
+            method: "webview.open",
+            args: .json(.object(["url": .string("https://forums.e-hentai.org/index.php?act=Login&CODE=00")]))
+        )
+        let cookies = webRes.jsonValue?["cookies"]?.arrayValue ?? []
+        let urlByName = Dictionary(uniqueKeysWithValues: cookies.compactMap { item -> (String, String)? in
+            guard let name = item["name"]?.stringValue, let url = item["url"]?.stringValue else { return nil }
+            return (name, url)
+        })
+        #expect(urlByName["ipb_member_id"] == "https://forums.e-hentai.org/index.php")
+        #expect(urlByName["ipb_pass_hash"] == "https://e-hentai.org/")
+        #expect(urlByName["igneous"] == "https://exhentai.org/")
+    }
+
     @Test("Dispatches store operations for state and secret namespaces")
     func storeNamespaces() async throws {
         let secrets = InMemorySourceSecretsStore()

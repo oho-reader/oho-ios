@@ -251,6 +251,21 @@ struct SourceHTTPClientTests {
             try await client.send(HTTPRequestOptions(url: ftpURL))
         }
     }
+
+    @Test("CookieJar splits comma-joined Set-Cookie headers with Expires dates")
+    func combinedSetCookieHeader() async throws {
+        let jar = CookieJar()
+        let url = try #require(URL(string: "https://exhentai.org/"))
+        let combined =
+            "igneous=abc123; expires=Wed, 21 Dec 2033 00:00:00 GMT; path=/; domain=.exhentai.org, sk=xyz789; expires=Thu, 22 Dec 2033 00:00:00 GMT; path=/; domain=.exhentai.org"
+        await jar.storeResponseHeaders([combined], for: url)
+        let stored = await jar.cookies(for: url)
+        let byName = Dictionary(uniqueKeysWithValues: stored.map { ($0.name, $0) })
+        #expect(byName["igneous"]?.value == "abc123")
+        #expect(byName["igneous"]?.domain == "exhentai.org")
+        #expect(byName["sk"]?.value == "xyz789")
+        #expect(byName["sk"]?.domain == "exhentai.org")
+    }
 }
 
 @Suite("HTMLQueryService")

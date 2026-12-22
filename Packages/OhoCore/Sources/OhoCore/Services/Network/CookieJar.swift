@@ -154,19 +154,21 @@ public actor CookieJar {
         let defaultPath = Self.defaultPath(for: url)
         var changed = false
 
-        for header in setCookieHeaders {
-            guard let parsed = Self.parseSetCookie(header, host: host, defaultPath: defaultPath, now: now) else {
-                continue
+        for rawHeader in setCookieHeaders {
+            for header in Self.splitCombinedSetCookieHeader(rawHeader) {
+                guard let parsed = Self.parseSetCookie(header, host: host, defaultPath: defaultPath, now: now) else {
+                    continue
+                }
+                guard Self.domainMatches(requestHost: host, cookieDomain: parsed.domain) else {
+                    continue
+                }
+                if let expiresAt = parsed.expiresAt, expiresAt <= now {
+                    removeCookie(name: parsed.name, domain: parsed.domain, path: parsed.path)
+                } else {
+                    upsert(parsed)
+                }
+                changed = true
             }
-            guard Self.domainMatches(requestHost: host, cookieDomain: parsed.domain) else {
-                continue
-            }
-            if let expiresAt = parsed.expiresAt, expiresAt <= now {
-                removeCookie(name: parsed.name, domain: parsed.domain, path: parsed.path)
-            } else {
-                upsert(parsed)
-            }
-            changed = true
         }
 
         if changed {
@@ -311,6 +313,43 @@ public actor CookieJar {
             guard let num = Int(part), num >= 0 && num <= 255 else { return false }
             return !part.isEmpty
         }
+    }
+
+    /// Splits a comma-joined `Set-Cookie` header (as produced by `HTTPURLResponse.allHeaderFields`)
+    /// into individual `Set-Cookie` strings without splitting commas inside `Expires=Day, DD ...`.
+    static func splitCombinedSetCookieHeader(_ header: String) -> [String] {
+        let chunks = header.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard chunks.count > 1 else { return [header] }
+
+        var results: [String] = []
+        var current = chunks[0]
+
+        for chunk in chunks.dropFirst() {
+            let endsWithExpiresWeekday: Bool = {
+                let lastSegment = current.split(separator: ";").last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let lower = lastSegment.lowercased()
+                guard lower.hasPrefix("expires=") else { return false }
+                let value = lower.dropFirst("expires=".count).trimmingCharacters(in: .whitespacesAndNewlines)
+                return !value.isEmpty && !value.contains(" ")
+            }()
+
+            let startsNewCookie: Bool = {
+                guard !endsWithExpiresWeekday else { return false }
+                let firstPart = chunk.split(separator: ";", maxSplits: 1).first ?? ""
+                guard let eqIdx = firstPart.firstIndex(of: "=") else { return false }
+                let name = firstPart[..<eqIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+                return !name.isEmpty && !name.contains(" ")
+            }()
+
+            if startsNewCookie {
+                results.append(current.trimmingCharacters(in: .whitespacesAndNewlines))
+                current = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                current += "," + chunk
+            }
+        }
+        results.append(current.trimmingCharacters(in: .whitespacesAndNewlines))
+        return results
     }
 
     private static func parseSetCookie(
