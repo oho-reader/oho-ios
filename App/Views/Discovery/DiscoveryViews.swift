@@ -1529,7 +1529,7 @@ public struct SearchResultsView: View {
         .task {
             await bootstrap()
             let stream = await container.preferencesStore.changes(for: [
-                .searchSettings, .searchOrder, .searchDisabled,
+                .searchSettings, .searchPreferences,
             ])
             for await _ in stream {
                 guard let vm = viewModel else { continue }
