@@ -32,14 +32,18 @@ struct FavoritesView: View {
     @State private var searchQuery = ""
     @State private var isSearchBarVisible = false
     @State private var sourceNames: [String: String] = [:]
-    @State private var networkSources: [InstalledSource] = []
-    @State private var networkOptions: NetworkFavoriteOptions?
-    @State private var networkFolders: [NetworkFavoriteFolder] = []
-    @State private var isLoadingNetworkFolders = false
-    @State private var hasLoadedNetworkFolders = false
-    @State private var networkFoldersError: String?
-    @State private var networkItems: [NetworkFavoriteComic] = []
-    @State private var networkPagination = PaginationCursorState()
+    @State private var networkVM: NetworkFavoritesViewModel?
+    @State private var networkState = NetworkFavoritesViewModel.State()
+
+    private var networkSources: [InstalledSource] { networkState.sources }
+    private var networkOptions: NetworkFavoriteOptions? { networkState.options }
+    private var networkFolders: [NetworkFavoriteFolder] { networkState.folders }
+    private var isLoadingNetworkFolders: Bool { networkState.isLoadingFolders }
+    private var hasLoadedNetworkFolders: Bool { networkState.hasLoadedFolders }
+    private var networkFoldersError: String? { networkState.foldersError }
+    private var networkItems: [NetworkFavoriteComic] { networkState.items }
+    private var networkPagination: PaginationCursorState { networkState.pagination }
+    private var hasLoadedNetwork: Bool { networkState.hasLoadedItems }
 
     @State private var isSelecting = false
     @State private var selectedKeys: Set<String> = []
@@ -57,12 +61,9 @@ struct FavoritesView: View {
     @State private var showListOrderSheet = false
     @State private var showComicOrderSheet = false
     @State private var exportURL: URL?
-    @State private var statusMessage: String?
-    @State private var statusToastTask: Task<Void, Never>?
     @State private var errorMessage: String?
     @State private var isLoading = true
     @State private var hasLoadedLocal = false
-    @State private var hasLoadedNetwork = false
     @State private var isInlineNetworkPaginationVisible = false
 
     @State private var localVM: FavoritesViewModel?
@@ -115,32 +116,7 @@ struct FavoritesView: View {
         }
         .navigationTitle("收藏")
         .navigationBarTitleDisplayMode(.large)
-        .overlay(alignment: .bottom) {
-            if let statusMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.tint)
-                    Text(statusMessage)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .shadow(color: Color.black.opacity(0.16), radius: 8, y: 4)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .onTapGesture {
-                    dismissStatusToast()
-                }
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: statusMessage)
         .onDisappear {
-            statusToastTask?.cancel()
-            statusToastTask = nil
             drawerController?.dismiss()
         }
         .onChange(of: searchQuery) { _, newValue in
@@ -162,7 +138,27 @@ struct FavoritesView: View {
                     snapshotRepository: container.snapshotRepository
                 )
             }
+            let netVM: NetworkFavoritesViewModel
+            if let existing = networkVM {
+                netVM = existing
+            } else {
+                let created = NetworkFavoritesViewModel(
+                    sourceRepository: container.sourceRepository,
+                    sourceFavoritesRepository: container.sourceFavoritesRepository,
+                    favoritesRepository: container.favoritesRepository
+                )
+                networkVM = created
+                netVM = created
+            }
+            let stream = await netVM.stateStream()
+            let observer = Task {
+                for await snapshot in stream {
+                    networkState = snapshot
+                }
+            }
+            defer { observer.cancel() }
             await reloadCurrent(forceNetworkRefresh: false)
+            await observer.value
         }
         .onAppear {
             Task {
@@ -234,10 +230,7 @@ struct FavoritesView: View {
                 guard !name.isEmpty, case .network(let sourceId, _) = mode else { return }
                 Task {
                     do {
-                        _ = try await container.sourceFavoritesRepository.create(
-                            sourceId: sourceId,
-                            name: name
-                        )
+                        _ = try await networkVM?.createFolder(name: name)
                         await refreshNetworkFolders(for: sourceId)
                     } catch {
                         showStatus("创建失败：\(error)")
@@ -263,11 +256,7 @@ struct FavoritesView: View {
                     case .network(let sourceId, let currentFolder):
                         guard let targetFolder = pendingFolder ?? currentFolder else { return }
                         do {
-                            try await container.sourceFavoritesRepository.rename(
-                                sourceId: sourceId,
-                                folderId: targetFolder.id,
-                                name: name
-                            )
+                            try await networkVM?.renameFolder(folderId: targetFolder.id, name: name)
                             await refreshNetworkFolders(for: sourceId)
                             if case .network(let activeSourceId, let activeFolder) = mode,
                                 activeSourceId == sourceId,
@@ -305,10 +294,7 @@ struct FavoritesView: View {
                     case .network(let sourceId, let currentFolder):
                         guard let targetFolder = pendingFolder ?? currentFolder else { return }
                         do {
-                            try await container.sourceFavoritesRepository.delete(
-                                sourceId: sourceId,
-                                folderId: targetFolder.id
-                            )
+                            try await networkVM?.deleteFolder(folderId: targetFolder.id)
                             if case .network(let activeSourceId, let activeFolder) = mode,
                                 activeSourceId == sourceId,
                                 activeFolder?.id == targetFolder.id
@@ -1099,15 +1085,9 @@ struct FavoritesView: View {
         selectedKeys.removeAll()
         isSearchBarVisible = false
         searchQuery = ""
-        networkOptions = nil
-        networkFolders = []
-        networkFoldersError = nil
-        hasLoadedNetworkFolders = false
-        networkItems = []
         errorMessage = nil
-        hasLoadedNetwork = false
-        networkPagination = PaginationCursorState()
         Task {
+            await networkVM?.selectSource(sourceId)
             await loadNetworkSource(sourceId: sourceId)
         }
     }
@@ -1116,11 +1096,9 @@ struct FavoritesView: View {
         mode = .network(sourceId: sourceId, folder: folder)
         isSelecting = false
         selectedKeys.removeAll()
-        networkItems = []
         errorMessage = nil
-        hasLoadedNetwork = false
-        networkPagination = PaginationCursorState()
         Task {
+            await networkVM?.selectFolder(folder.id)
             await loadNetworkPage(direction: .reset)
         }
     }
@@ -1129,10 +1107,10 @@ struct FavoritesView: View {
         mode = .network(sourceId: sourceId, folder: nil)
         isSelecting = false
         selectedKeys.removeAll()
-        networkItems = []
         errorMessage = nil
-        hasLoadedNetwork = false
-        networkPagination = PaginationCursorState()
+        Task {
+            await networkVM?.selectFolder(nil)
+        }
     }
 
     private func reloadCurrent(forceNetworkRefresh: Bool) async {
@@ -1165,19 +1143,10 @@ struct FavoritesView: View {
     }
 
     private func refreshNetworkSources() async {
-        guard let installed = try? await container.sourceRepository.listInstalled() else { return }
-        sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
-        var capable: [InstalledSource] = []
-        for source in installed where source.enabled {
-            if let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id) {
-                let hasFolders = await instance.supports(.getFavoriteFolders)
-                let hasComics = await instance.supports(.getFavoriteComics)
-                if hasFolders || hasComics {
-                    capable.append(source)
-                }
-            }
+        if let installed = try? await container.sourceRepository.listInstalled() {
+            sourceNames = Dictionary(uniqueKeysWithValues: installed.map { ($0.manifest.id, $0.manifest.name) })
         }
-        networkSources = capable
+        await networkVM?.loadSources()
     }
 
     private func refreshLocalState() async {
@@ -1192,40 +1161,23 @@ struct FavoritesView: View {
     }
 
     private func loadNetworkSource(sourceId: String) async {
-        isLoadingNetworkFolders = true
-        networkFoldersError = nil
-        defer { isLoadingNetworkFolders = false }
-
-        do {
-            let data = try await container.sourceFavoritesRepository.folderData(sourceId: sourceId)
-            guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
-            networkOptions = data.options
-            networkFolders = data.folders
-            hasLoadedNetworkFolders = true
-
-            if !data.options.hasFolders {
-                mode = .network(sourceId: sourceId, folder: data.folders.first)
-                await loadNetworkPage(direction: .reset)
-            }
-        } catch {
-            guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
-            networkFoldersError = "\(error)"
-            hasLoadedNetworkFolders = true
+        guard let networkVM else { return }
+        await networkVM.selectSource(sourceId)
+        await networkVM.loadFolders()
+        let latest = await networkVM.state
+        guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
+        if latest.options?.hasFolders == false {
+            mode = .network(sourceId: sourceId, folder: latest.folders.first)
+            await loadNetworkPage(direction: .reset)
         }
     }
 
     private func refreshNetworkFolders(for sourceId: String) async {
-        do {
-            let data = try await container.sourceFavoritesRepository.folderData(sourceId: sourceId)
-            guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
-            networkOptions = data.options
-            networkFolders = data.folders
-            networkFoldersError = nil
-            hasLoadedNetworkFolders = true
-        } catch {
-            guard case .network(let activeSourceId, _) = mode, activeSourceId == sourceId else { return }
-            networkFoldersError = "\(error)"
+        guard let networkVM else { return }
+        if await networkVM.state.selectedSourceId != sourceId {
+            await networkVM.selectSource(sourceId)
         }
+        await networkVM.loadFolders()
     }
 
     private enum PageDirection {
@@ -1234,80 +1186,35 @@ struct FavoritesView: View {
     }
 
     private func loadNetworkPage(direction: PageDirection) async {
-        guard case .network(let sourceId, let folder) = mode else { return }
-        let navigation: ListNavigation
-        let targetPage: Int
+        guard let networkVM, case .network(let sourceId, let folder) = mode else { return }
+        if await networkVM.state.selectedSourceId != sourceId {
+            await networkVM.selectSource(sourceId)
+        }
+        if await networkVM.state.selectedFolderId != folder?.id {
+            await networkVM.selectFolder(folder?.id)
+        }
+        errorMessage = nil
         switch direction {
         case .reset:
-            navigation = ListNavigation(page: 1)
-            targetPage = 1
+            await networkVM.loadPage(navigation: ListNavigation(page: 1))
         case .previous:
-            if networkPagination.pagination == "cursor", let cursor = networkPagination.prevCursor {
-                navigation = .cursor(cursor)
-                targetPage = max(1, networkPagination.page - 1)
-            } else {
-                targetPage = max(1, networkPagination.page - 1)
-                navigation = ListNavigation(page: targetPage)
-            }
+            await networkVM.previousPage()
         case .next:
-            if networkPagination.pagination == "cursor", let cursor = networkPagination.nextCursor {
-                navigation = .cursor(cursor)
-                targetPage = networkPagination.page + 1
-            } else {
-                targetPage = networkPagination.page + 1
-                navigation = ListNavigation(page: targetPage)
-            }
+            await networkVM.nextPage()
         case .jump(let page):
-            targetPage = max(1, page)
-            navigation = ListNavigation(page: targetPage)
+            await networkVM.jumpToPage(page)
         }
-
-        networkPagination.beginLoad(reset: true)
-        errorMessage = nil
-        do {
-            let result = try await container.sourceFavoritesRepository.page(
-                sourceId: sourceId,
-                folderId: folder?.id,
-                navigation: navigation
-            )
-            guard case .network(let activeSourceId, let activeFolder) = mode,
-                activeSourceId == sourceId,
-                activeFolder?.id == folder?.id
-            else {
-                return
-            }
-            networkItems = result.items
-            hasLoadedNetwork = true
-            networkPagination.finishLoad(
-                page: targetPage,
-                nextCursor: result.nextCursor,
-                prevCursor: result.prevCursor,
-                totalPages: result.totalPages,
-                hasMore: result.pagination == "cursor"
-                    ? result.nextCursor != nil
-                    : (result.totalPages.map { targetPage < $0 } ?? !result.items.isEmpty),
-                pagination: result.pagination,
-                position: result.position,
-                seek: result.seek
-            )
-        } catch {
-            guard case .network(let activeSourceId, let activeFolder) = mode,
-                activeSourceId == sourceId,
-                activeFolder?.id == folder?.id
-            else {
-                return
-            }
-            hasLoadedNetwork = true
-            networkPagination.fail("\(error)")
-            errorMessage = "\(error)"
-        }
+        errorMessage = await networkVM.state.error
     }
 
     private func convertNetworkFolderToLocal(sourceId: String, folderId: String?, name: String) async {
+        guard let networkVM else { return }
         do {
-            let all = try await container.sourceFavoritesRepository.allComics(sourceId: sourceId, folderId: folderId)
-            _ = try await localVM?.copyToLocal(comics: all.map(\.summary), newListName: name)
-            showStatus("已将 \(all.count) 本漫画复制到本地收藏夹“\(name)”")
+            if await networkVM.state.selectedSourceId != sourceId {
+                await networkVM.selectSource(sourceId)
+            }
+            let result = try await networkVM.copyFolderToLocal(folderId: folderId, newListName: name)
+            showStatus("已将 \(result.count) 本漫画复制到本地收藏夹“\(name)”")
             await refreshLocalState()
         } catch {
             errorMessage = "\(error)"
@@ -1361,13 +1268,9 @@ struct FavoritesView: View {
     }
 
     private func removeNetworkItems(_ items: [NetworkFavoriteComic]) async {
-        guard case .network(let sourceId, let folder) = mode else { return }
+        guard let networkVM, case .network(_, let folder) = mode else { return }
         let favoriteIds = items.map(\.favoriteId)
-        try? await container.sourceFavoritesRepository.removeEntries(
-            sourceId: sourceId,
-            favoriteIds: favoriteIds,
-            folderId: folder?.id
-        )
+        try? await networkVM.removeEntries(favoriteIds: favoriteIds, folderId: folder?.id)
         await loadNetworkPage(direction: .reset)
     }
 
@@ -1437,19 +1340,7 @@ struct FavoritesView: View {
     }
 
     private func showStatus(_ message: String) {
-        statusToastTask?.cancel()
-        statusMessage = message
-        statusToastTask = Task {
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
-            guard !Task.isCancelled else { return }
-            statusMessage = nil
-        }
-    }
-
-    private func dismissStatusToast() {
-        statusToastTask?.cancel()
-        statusToastTask = nil
-        statusMessage = nil
+        container.notifications.success(message)
     }
 
     private static func formatAddedDate(_ timestamp: Int64) -> String? {
@@ -1468,305 +1359,5 @@ struct FavoritesView: View {
             return nil
         }
         return String(format: "%04d-%02d-%02d", year, month, day)
-    }
-}
-
-// MARK: - Favorite Selection View
-
-/// Sheet for adding/removing a comic across Local favorite folders and (when supported) Network folders.
-struct FavoriteSelectionView: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var container: OhoAppContainer
-
-    let comic: ComicSummary
-    var onSaved: () -> Void = {}
-
-    @State private var selectedTab = 0
-    @State private var localLists: [FavoriteList] = []
-    @State private var selectedLocalIds: Set<Int> = []
-    @State private var supportsNetwork = false
-    @State private var supportsSetFavorite = false
-    @State private var supportsAddRemoveFavorite = false
-    @State private var networkFolders: [NetworkFavoriteFolder] = []
-    @State private var initialNetworkIds: Set<String> = []
-    @State private var selectedNetworkIds: Set<String> = []
-    @State private var showCreateLocalAlert = false
-    @State private var showCreateNetworkAlert = false
-    @State private var newFolderName = ""
-    @State private var isSaving = false
-    @State private var errorMessage: String?
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if supportsNetwork {
-                    Picker("收藏位置", selection: $selectedTab) {
-                        Text("本地").tag(0)
-                        Text("网络").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding()
-                }
-
-                List {
-                    if selectedTab == 0 {
-                        localSection
-                    } else {
-                        networkSection
-                    }
-
-                    if let errorMessage {
-                        Section {
-                            Text(errorMessage)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("收藏到")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        Task { await save() }
-                    }
-                    .disabled(isSaving)
-                }
-            }
-            .task {
-                await load()
-            }
-            .alert("新建本地文件夹", isPresented: $showCreateLocalAlert) {
-                TextField("文件夹名称", text: $newFolderName)
-                Button("取消", role: .cancel) {}
-                Button("创建") {
-                    let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty else { return }
-                    Task {
-                        if let id = try? await container.favoritesRepository.createList(name: name) {
-                            selectedLocalIds.insert(id)
-                            let snapshot = try? await container.favoritesRepository.load()
-                            localLists = snapshot?.lists ?? []
-                        }
-                        newFolderName = ""
-                    }
-                }
-            }
-            .alert("新建网络文件夹", isPresented: $showCreateNetworkAlert) {
-                TextField("文件夹名称", text: $newFolderName)
-                Button("取消", role: .cancel) {}
-                Button("创建") {
-                    let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty else { return }
-                    Task {
-                        if let folder = try? await container.sourceFavoritesRepository.create(
-                            sourceId: comic.sourceId,
-                            name: name
-                        ) {
-                            selectedNetworkIds.insert(folder.id)
-                            networkFolders =
-                                (try? await container.sourceFavoritesRepository.folders(
-                                    sourceId: comic.sourceId
-                                )) ?? networkFolders
-                        }
-                        newFolderName = ""
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var localSection: some View {
-        Section {
-            ForEach(localLists) { list in
-                Button {
-                    if selectedLocalIds.contains(list.id) {
-                        selectedLocalIds.remove(list.id)
-                    } else {
-                        selectedLocalIds.insert(list.id)
-                    }
-                } label: {
-                    HStack {
-                        Text(list.name)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if selectedLocalIds.contains(list.id) {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(.tint)
-                        }
-                    }
-                }
-            }
-
-            Button {
-                newFolderName = ""
-                showCreateLocalAlert = true
-            } label: {
-                Label("新建文件夹", systemImage: "plus")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var networkSection: some View {
-        Section {
-            ForEach(networkFolders) { folder in
-                Button {
-                    if selectedNetworkIds.contains(folder.id) {
-                        selectedNetworkIds.remove(folder.id)
-                    } else {
-                        selectedNetworkIds.insert(folder.id)
-                    }
-                } label: {
-                    HStack {
-                        Text(folder.name)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if selectedNetworkIds.contains(folder.id) {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(.tint)
-                        }
-                    }
-                }
-            }
-
-            Button {
-                newFolderName = ""
-                showCreateNetworkAlert = true
-            } label: {
-                Label("新建网络文件夹", systemImage: "plus")
-            }
-        }
-    }
-
-    private func load() async {
-        do {
-            let snapshot = try await container.favoritesRepository.load()
-            localLists = snapshot.lists
-            let existingMemberships = snapshot.memberships.filter { $0.identity == comic.identity }
-            selectedLocalIds = Set(existingMemberships.map(\.listId))
-
-            let installed = try await container.sourceRepository.listInstalled()
-            if let source = installed.first(where: { $0.manifest.id == comic.sourceId }),
-                let instance = try? await container.sourceRepository.load(sourceId: source.manifest.id)
-            {
-                let canSet = await instance.supports(.setFavorite)
-                let canAdd = await instance.supports(.addFavorite)
-                let canRemove = await instance.supports(.removeFavorite)
-                supportsSetFavorite = canSet
-                supportsAddRemoveFavorite = canAdd || canRemove
-                if canSet || canAdd || canRemove {
-                    supportsNetwork = true
-                    networkFolders =
-                        (try? await container.sourceFavoritesRepository.folders(sourceId: comic.sourceId)) ?? []
-                    if await instance.supports(.getFavoriteStates) {
-                        let states =
-                            (try? await container.sourceFavoritesRepository.states(
-                                sourceId: comic.sourceId,
-                                comicIds: [comic.id]
-                            )) ?? []
-                        if let ids = states.first?.folderIds {
-                            initialNetworkIds = Set(ids)
-                            selectedNetworkIds = Set(ids)
-                        }
-                    }
-                }
-            }
-        } catch {
-            errorMessage = "\(error)"
-        }
-    }
-
-    private func save() async {
-        isSaving = true
-        defer { isSaving = false }
-        do {
-            // Persist local selection; only call network favorite APIs when the user actually changed network folders.
-            let item = FavoriteItem(identity: comic.identity, title: comic.title, summary: comic)
-            try await container.favoritesRepository.setLists(item, listIds: selectedLocalIds)
-            if supportsNetwork && selectedNetworkIds != initialNetworkIds {
-                if supportsSetFavorite {
-                    _ = try await container.sourceFavoritesRepository.set(
-                        sourceId: comic.sourceId,
-                        comicId: comic.id,
-                        isFavorited: !selectedNetworkIds.isEmpty,
-                        folderIds: Array(selectedNetworkIds)
-                    )
-                } else if supportsAddRemoveFavorite {
-                    for addedId in selectedNetworkIds.subtracting(initialNetworkIds) {
-                        try await container.sourceFavoritesRepository.add(
-                            sourceId: comic.sourceId,
-                            comicId: comic.id,
-                            folderId: addedId
-                        )
-                    }
-                    for removedId in initialNetworkIds.subtracting(selectedNetworkIds) {
-                        try await container.sourceFavoritesRepository.remove(
-                            sourceId: comic.sourceId,
-                            comicId: comic.id,
-                            folderId: removedId
-                        )
-                    }
-                }
-                initialNetworkIds = selectedNetworkIds
-            }
-            onSaved()
-            dismiss()
-        } catch {
-            errorMessage = "\(error)"
-        }
-    }
-}
-
-// MARK: - Favorite Order View
-
-/// Drag-and-drop reorder list for favorite folders or comics inside a folder.
-struct FavoriteOrderView: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let title: String
-    @State private var items: [(id: String, title: String)]
-    let onSave: ([String]) -> Void
-
-    init(title: String, items: [(id: String, title: String)], onSave: @escaping ([String]) -> Void) {
-        self.title = title
-        self._items = State(initialValue: items)
-        self.onSave = onSave
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(items, id: \.id) { item in
-                    HStack {
-                        Image(systemName: "line.3.horizontal")
-                            .foregroundStyle(.secondary)
-                        Text(item.title)
-                    }
-                }
-                .onMove { source, destination in
-                    items.move(fromOffsets: source, toOffset: destination)
-                }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        onSave(items.map(\.id))
-                        dismiss()
-                    }
-                }
-            }
-        }
     }
 }

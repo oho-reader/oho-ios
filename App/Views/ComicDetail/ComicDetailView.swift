@@ -2,10 +2,6 @@ import Foundation
 import OhoCore
 import SwiftUI
 
-#if canImport(UIKit)
-    import UIKit
-#endif
-
 // MARK: - ComicDetailView
 
 public struct ComicDetailView: View {
@@ -15,41 +11,10 @@ public struct ComicDetailView: View {
     @EnvironmentObject private var container: OhoAppContainer
 
     @State private var viewModel: ComicDetailViewModel?
-    @State private var details: ComicDetails?
-    @State private var summary: ComicSummary
-    @State private var directory: ChapterDirectory?
-    @State private var visibleChapters: [ChapterInfo] = []
-    @State private var filteredChapterCount: Int = 0
-    @State private var canExpandChapters = false
-    @State private var isChaptersExpanded = false
-    @State private var isChaptersAscending = true
-    @State private var chapterGroups: [ChapterGroupInfo] = []
-    @State private var selectedGroupId: String?
+    @State private var state: ComicDetailViewModel.State
 
-    @State private var isLiked = false
-    @State private var likesCount: Int?
-    @State private var isReadLater = false
-    @State private var isFollowing = false
-    @State private var isFavorited = false
-    @State private var historyEntry: HistoryEntry?
-
-    @State private var canLike = false
-    @State private var canComment = false
-    @State private var canThumbnails = false
-    @State private var canRecommendations = false
-    @State private var sourceName: String = ""
-    @State private var sourceDisplay: SourceDisplay?
-
-    @State private var thumbnails: [ComicThumbnailTarget] = []
-    @State private var hasMoreThumbnails = false
-    @State private var isLoadingThumbnails = false
-    @State private var recommendations: [ComicSummary] = []
-
-    @State private var isLoading = false
     @State private var isDescriptionExpanded = false
     @State private var isDescriptionTruncated = false
-    @State private var errorMessage: String?
-    @State private var toastMessage: String?
     @State private var showNavTitle = false
 
     @State private var showCover = false
@@ -64,9 +29,7 @@ public struct ComicDetailView: View {
     public init(identity: ComicIdentity, initialSummary: ComicSummary? = nil) {
         self.identity = identity
         self.initialSummary = initialSummary
-        _summary = State(
-            initialValue: initialSummary ?? ComicSummary(sourceId: identity.source, id: identity.id, title: "")
-        )
+        _state = State(initialValue: ComicDetailViewModel.State(identity: identity, initialSummary: initialSummary))
     }
 
     public var body: some View {
@@ -75,50 +38,50 @@ public struct ComicDetailView: View {
                 headerSection
                 actionButtonsRow
                 primaryButtonsRow
-                if let historyEntry {
+                if let historyEntry = state.historyEntry {
                     lastReadPill(historyEntry)
                 }
-                if let description = details?.description,
+                if let description = state.details?.description,
                     !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 {
                     descriptionSection(description)
                 }
                 metadataSection
                 chaptersSection
-                if canThumbnails && (!thumbnails.isEmpty || hasMoreThumbnails) {
+                if state.canThumbnails && (!state.thumbnails.isEmpty || state.hasMoreThumbnails) {
                     thumbnailsSection
                 }
-                if canRecommendations && !recommendations.isEmpty {
+                if state.canRecommendations && !state.recommendations.isEmpty {
                     recommendationsSection
                 }
             }
             .padding(16)
         }
         .background(Color(.systemBackground))
-        .navigationTitle(showNavTitle ? summary.title : "")
+        .navigationTitle(showNavTitle ? state.summary.title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        copyToPasteboard(summary.title)
-                        toastMessage = "已复制标题"
+                        copyToPasteboard(state.summary.title)
+                        container.notifications.success("已复制标题")
                     } label: {
                         Label("复制标题", systemImage: "doc.on.doc")
                     }
                     Button {
                         copyToPasteboard(identity.id)
-                        toastMessage = "已复制 ID"
+                        container.notifications.success("已复制 ID")
                     } label: {
                         Label("复制 ID", systemImage: "number")
                     }
                     if identity.source != "local" {
                         Button {
-                            Task { await refreshInfo() }
+                            Task { await viewModel?.refreshInformation() }
                         } label: {
                             Label("刷新信息", systemImage: "arrow.clockwise")
                         }
-                        .disabled(isLoading)
+                        .disabled(state.isLoading)
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -126,52 +89,32 @@ public struct ComicDetailView: View {
             }
         }
         .refreshable {
-            await refreshInfo()
-        }
-        .overlay(alignment: .bottom) {
-            if let toastMessage {
-                Text(toastMessage)
-                    .font(.subheadline)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onAppear {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                            withAnimation {
-                                if self.toastMessage == toastMessage {
-                                    self.toastMessage = nil
-                                }
-                            }
-                        }
-                    }
-            }
+            await viewModel?.refreshInformation()
         }
         .sheet(
             isPresented: $showFavoriteSheet,
             onDismiss: {
-                Task { await refreshMembership() }
+                Task { await viewModel?.refreshMembership() }
             }
         ) {
-            FavoriteSelectionView(comic: summary)
+            FavoriteSelectionView(comic: state.summary)
         }
         .sheet(isPresented: $showChapterDownloads) {
-            if details != nil || directory != nil {
+            if state.details != nil || state.hasDirectory {
                 NavigationStack {
                     ChapterDownloadView(
-                        comic: summary,
-                        chapters: details?.chapters ?? visibleChapters,
-                        groups: chapterGroups
+                        comic: state.summary,
+                        chapters: state.details?.chapters ?? state.visibleChapters,
+                        groups: state.chapterGroups
                     )
                 }
             }
         }
         .navigationDestination(isPresented: $showCover) {
-            ComicCoverView(comic: summary)
+            ComicCoverView(comic: state.summary)
         }
         .navigationDestination(isPresented: $showComments) {
-            ComicCommentsView(identity: identity, title: summary.title)
+            ComicCommentsView(identity: identity, title: state.summary.title)
         }
         .navigationDestination(item: $selectedRecommendation) { comic in
             ComicDetailView(identity: comic.identity, initialSummary: comic)
@@ -185,9 +128,7 @@ public struct ComicDetailView: View {
         .fullScreenCover(
             item: $activeSession,
             onDismiss: {
-                Task {
-                    historyEntry = try? await container.historyRepository.find(identity: identity)
-                }
+                Task { await viewModel?.refreshHistory() }
             }
         ) { target in
             ReaderView(
@@ -197,7 +138,7 @@ public struct ComicDetailView: View {
             .environmentObject(container)
         }
         .task {
-            await bootstrap()
+            await runViewModel()
         }
     }
 
@@ -208,31 +149,34 @@ public struct ComicDetailView: View {
             Button {
                 showCover = true
             } label: {
-                ComicCoverImageView(comic: summary, width: 104, height: 148, cornerRadius: 12)
+                ComicCoverImageView(comic: state.summary, width: 104, height: 148, cornerRadius: 12)
                     .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 3)
             }
             .buttonStyle(.plain)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text(summary.title.isEmpty ? "加载中..." : summary.title)
+                Text(state.summary.title.isEmpty ? "加载中..." : state.summary.title)
                     .font(.title3.weight(.semibold))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .onAppear { showNavTitle = false }
                     .onDisappear { showNavTitle = true }
 
-                if let subtitle = details?.detailSubtitle, !subtitle.isEmpty {
+                if let subtitle = state.details?.detailSubtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
 
-                Text(sourceName.isEmpty ? (identity.source == "local" ? "本地漫画" : identity.source) : sourceName)
+                Text(
+                    state.sourceName.isEmpty
+                        ? (identity.source == "local" ? "本地漫画" : identity.source) : state.sourceName
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                if let errorMessage {
+                if let errorMessage = state.error {
                     Text(errorMessage)
                         .font(.caption)
                         .foregroundStyle(.red)
@@ -247,7 +191,7 @@ public struct ComicDetailView: View {
 
     private var actionButtonsRow: some View {
         JustifiedFlowLayout(spacing: 8, justifyRows: false) {
-            if historyEntry != nil {
+            if state.historyEntry != nil {
                 actionCapsule(
                     title: "从头开始",
                     systemImage: "arrow.counterclockwise"
@@ -258,55 +202,43 @@ public struct ComicDetailView: View {
 
             actionCapsule(
                 title: "稍后再看",
-                systemImage: isReadLater ? "clock.fill" : "clock",
-                active: isReadLater
+                systemImage: state.isReadLater ? "clock.fill" : "clock",
+                active: state.isReadLater
             ) {
-                Task {
-                    guard let vm = viewModel else { return }
-                    isReadLater = (try? await vm.toggleReadLater()) ?? isReadLater
-                }
+                Task { _ = try? await viewModel?.toggleReadLater() }
             }
 
             actionCapsule(
-                title: isFavorited ? "已收藏" : "收藏",
-                systemImage: isFavorited ? "bookmark.fill" : "bookmark",
-                active: isFavorited
+                title: state.isFavorited ? "已收藏" : "收藏",
+                systemImage: state.isFavorited ? "bookmark.fill" : "bookmark",
+                active: state.isFavorited
             ) {
                 showFavoriteSheet = true
             }
 
             if identity.source != "local" {
                 actionCapsule(
-                    title: isFollowing ? "已追更" : "追更",
-                    systemImage: isFollowing ? "bell.fill" : "bell",
-                    active: isFollowing
+                    title: state.isFollowing ? "已追更" : "追更",
+                    systemImage: state.isFollowing ? "bell.fill" : "bell",
+                    active: state.isFollowing
                 ) {
-                    Task {
-                        guard let vm = viewModel else { return }
-                        isFollowing = (try? await vm.toggleFollowing()) ?? isFollowing
-                    }
+                    Task { _ = try? await viewModel?.toggleFollowing() }
                 }
             }
 
-            if canLike {
+            if state.canLike {
                 actionCapsule(
-                    title: likesCount.map { "\($0)" } ?? "点赞",
-                    systemImage: isLiked ? "heart.fill" : "heart",
-                    active: isLiked
+                    title: state.likesCount.map { "\($0)" } ?? "点赞",
+                    systemImage: state.isLiked ? "heart.fill" : "heart",
+                    active: state.isLiked
                 ) {
-                    Task {
-                        guard let vm = viewModel else { return }
-                        if let result = try? await vm.toggleLike() {
-                            isLiked = result.isLiked
-                            likesCount = result.likesCount
-                        }
-                    }
+                    Task { _ = try? await viewModel?.toggleLike() }
                 }
             }
 
-            if canComment {
+            if state.canComment {
                 actionCapsule(
-                    title: summary.commentCount.map { "\($0)" } ?? "评论",
+                    title: state.summary.commentCount.map { "\($0)" } ?? "评论",
                     systemImage: "bubble.right"
                 ) {
                     showComments = true
@@ -361,13 +293,13 @@ public struct ComicDetailView: View {
                         .foregroundStyle(.tint)
                 }
                 .buttonStyle(.plain)
-                .disabled(isLoading || errorMessage != nil)
+                .disabled(state.isLoading || state.error != nil)
             }
 
             Button {
                 Task { await openReader(fromStart: false) }
             } label: {
-                Label(historyEntry != nil ? "继续阅读" : "开始阅读", systemImage: "play.circle")
+                Label(state.historyEntry != nil ? "继续阅读" : "开始阅读", systemImage: "play.circle")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -375,7 +307,7 @@ public struct ComicDetailView: View {
                     .foregroundStyle(Color.white)
             }
             .buttonStyle(.plain)
-            .disabled(isLoading || errorMessage != nil)
+            .disabled(state.isLoading || state.error != nil)
         }
     }
 
@@ -385,7 +317,7 @@ public struct ComicDetailView: View {
                 .font(.subheadline)
                 .foregroundStyle(.tint)
             Text(
-                details?.readingMode == "gallery"
+                state.details?.readingMode == "gallery"
                     ? "上次阅读：第 \(entry.pageIndex + 1) 页"
                     : "上次阅读：\(entry.title) · 第 \(entry.pageIndex + 1) 页"
             )
@@ -470,10 +402,10 @@ public struct ComicDetailView: View {
 
     private var resolvedMetadataGroups: [ResolvedMetadataGroup] {
         var groups: [ResolvedMetadataGroup] = []
-        let activeDisplay = sourceDisplay ?? container.display(for: identity.source)
+        let activeDisplay = state.sourceDisplay ?? container.displayMetadata.display(for: identity.source)
         if let display = activeDisplay, !display.detail.isEmpty {
             for key in display.detail {
-                guard let field = summary.fields[key], field.state == "value", !field.items.isEmpty else {
+                guard let field = state.summary.fields[key], field.state == "value", !field.items.isEmpty else {
                     continue
                 }
                 let def = display.fields[key]
@@ -495,7 +427,7 @@ public struct ComicDetailView: View {
                 "categories": "分类",
                 "status": "状态",
             ]
-            for (key, field) in summary.fields.sorted(by: { $0.key < $1.key })
+            for (key, field) in state.summary.fields.sorted(by: { $0.key < $1.key })
             where field.state == "value" && !field.items.isEmpty {
                 let hasListItem = field.items.contains { $0.target != nil }
                 let hasSearchableItem = field.items.contains { $0.query != nil }
@@ -517,7 +449,7 @@ public struct ComicDetailView: View {
     @ViewBuilder
     private var metadataSection: some View {
         let groups = resolvedMetadataGroups
-        let statusText = details?.status?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let statusText = state.details?.status?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasStatus = statusText != nil && !(statusText?.isEmpty ?? true)
 
         if !groups.isEmpty || hasStatus {
@@ -526,7 +458,7 @@ public struct ComicDetailView: View {
 
                 ForEach(groups) { group in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(container.translateGroupLabel(group.label, fieldId: group.id))
+                        Text(container.displayMetadata.translateGroupLabel(group.label, fieldId: group.id))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
 
@@ -535,7 +467,7 @@ public struct ComicDetailView: View {
                         } else {
                             JustifiedFlowLayout(spacing: 8, runSpacing: 8, justifyRows: false) {
                                 ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
-                                    let displayText = container.displayLabel(for: item)
+                                    let displayText = container.displayMetadata.displayLabel(for: item)
                                     if !displayText.isEmpty {
                                         let canOpenList =
                                             group.action == "list" && identity.source != "local" && item.target != nil
@@ -570,7 +502,7 @@ public struct ComicDetailView: View {
                                             .contextMenu {
                                                 Button {
                                                     copyToPasteboard(item.text ?? displayText)
-                                                    toastMessage = "已复制"
+                                                    container.notifications.success("已复制")
                                                 } label: {
                                                     Label("复制原标签", systemImage: "doc.on.doc")
                                                 }
@@ -613,51 +545,43 @@ public struct ComicDetailView: View {
 
     @ViewBuilder
     private var chaptersSection: some View {
-        if details?.readingMode != "gallery" && !visibleChapters.isEmpty {
+        if state.details?.readingMode != "gallery" && !state.visibleChapters.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Divider()
                     .padding(.top, 4)
 
                 HStack {
-                    Text("章节 (\(filteredChapterCount))")
+                    Text("章节 (\(state.filteredChapterCount))")
                         .font(.title3.weight(.semibold))
                     Spacer()
-                    if chapterGroups.count > 1 {
+                    if state.chapterGroups.count > 1 {
                         Picker(
                             "分组",
                             selection: Binding(
-                                get: { selectedGroupId },
+                                get: { state.selectedGroupId },
                                 set: { newValue in
-                                    Task {
-                                        guard let vm = viewModel else { return }
-                                        await vm.selectGroup(newValue)
-                                        await syncChapters(from: vm)
-                                    }
+                                    Task { await viewModel?.selectGroup(newValue) }
                                 }
                             )
                         ) {
-                            ForEach(chapterGroups, id: \.id) { group in
+                            ForEach(state.chapterGroups, id: \.id) { group in
                                 Text(group.title).tag(group.id)
                             }
                         }
                         .pickerStyle(.menu)
                     }
                     Button {
-                        Task {
-                            guard let vm = viewModel else { return }
-                            await vm.toggleChapterOrder()
-                            await syncChapters(from: vm)
-                        }
+                        Task { await viewModel?.toggleChapterOrder() }
                     } label: {
-                        Image(systemName: isChaptersAscending ? "arrow.down" : "arrow.up")
+                        Image(systemName: state.isChaptersAscending ? "arrow.down" : "arrow.up")
                             .font(.subheadline.weight(.medium))
                     }
-                    .accessibilityLabel(isChaptersAscending ? "正序" : "倒序")
+                    .accessibilityLabel(state.isChaptersAscending ? "正序" : "倒序")
                 }
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    ForEach(visibleChapters, id: \.id) { chapter in
-                        let isCurrent = historyEntry?.chapterId == chapter.id
+                    ForEach(state.visibleChapters, id: \.id) { chapter in
+                        let isCurrent = state.historyEntry?.chapterId == chapter.id
                         Button {
                             Task { await openReader(chapterId: chapter.id) }
                         } label: {
@@ -677,17 +601,13 @@ public struct ComicDetailView: View {
                     }
                 }
 
-                if canExpandChapters {
+                if state.canExpandChapters {
                     Button {
-                        Task {
-                            guard let vm = viewModel else { return }
-                            await vm.toggleChaptersExpanded()
-                            await syncChapters(from: vm)
-                        }
+                        Task { await viewModel?.toggleChaptersExpanded() }
                     } label: {
                         Label(
-                            isChaptersExpanded ? "收起章节" : "显示全部 (\(filteredChapterCount))",
-                            systemImage: isChaptersExpanded ? "chevron.up" : "chevron.down"
+                            state.isChaptersExpanded ? "收起章节" : "显示全部 (\(state.filteredChapterCount))",
+                            systemImage: state.isChaptersExpanded ? "chevron.up" : "chevron.down"
                         )
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity)
@@ -705,14 +625,14 @@ public struct ComicDetailView: View {
             sectionHeading("预览")
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(thumbnails, id: \.id) { target in
+                ForEach(state.thumbnails, id: \.id) { target in
                     Button {
                         Task {
                             await openReader(chapterId: target.chapterId, pageIndexOverride: target.pageIndex)
                         }
                     } label: {
                         VStack(spacing: 4) {
-                            ThumbnailTileView(comic: summary, target: target)
+                            ThumbnailTileView(comic: state.summary, target: target)
                             Text("P\(target.pageIndex + 1)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -720,23 +640,26 @@ public struct ComicDetailView: View {
                     }
                     .buttonStyle(.plain)
                     .onAppear {
-                        if target.id == thumbnails.last?.id, hasMoreThumbnails, !isLoadingThumbnails {
-                            Task { await loadMoreThumbnails() }
+                        if target.id == state.thumbnails.last?.id,
+                            state.hasMoreThumbnails,
+                            !state.isLoadingThumbnails
+                        {
+                            Task { await viewModel?.loadMoreThumbnails() }
                         }
                     }
                 }
             }
 
-            if isLoadingThumbnails {
+            if state.isLoadingThumbnails {
                 HStack {
                     Spacer()
                     ProgressView()
                     Spacer()
                 }
                 .padding(.vertical, 8)
-            } else if hasMoreThumbnails {
+            } else if state.hasMoreThumbnails {
                 Button("加载更多预览") {
-                    Task { await loadMoreThumbnails() }
+                    Task { await viewModel?.loadMoreThumbnails() }
                 }
                 .font(.subheadline)
                 .frame(maxWidth: .infinity)
@@ -750,11 +673,14 @@ public struct ComicDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeading("相关推荐")
             LazyVStack(spacing: 8) {
-                ForEach(recommendations, id: \.identity.key) { item in
+                ForEach(state.recommendations, id: \.identity.key) { item in
                     Button {
                         selectedRecommendation = item
                     } label: {
-                        ComicRowView(comic: item, sourceBadge: sourceName.isEmpty ? item.sourceId : sourceName)
+                        ComicRowView(
+                            comic: item,
+                            sourceBadge: state.sourceName.isEmpty ? item.sourceId : state.sourceName
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -764,102 +690,58 @@ public struct ComicDetailView: View {
 
     // MARK: - Data Loading & Actions
 
-    private func bootstrap() async {
-        if viewModel == nil {
-            viewModel = ComicDetailViewModel(
+    private func runViewModel() async {
+        let vm: ComicDetailViewModel
+        if let existing = viewModel {
+            vm = existing
+        } else {
+            let created = ComicDetailViewModel(
                 identity: identity,
                 initialSummary: initialSummary,
                 comicRepository: container.comicRepository,
+                historyRepository: container.historyRepository,
                 favoritesRepository: container.favoritesRepository,
                 readLaterRepository: container.readLaterRepository,
                 followingRepository: container.followingRepository,
                 downloadRepository: container.downloadRepository
             )
+            viewModel = created
+            vm = created
         }
-        guard let vm = viewModel else { return }
-        isLoading = true
-        await vm.load(forceRefresh: false)
-        await syncAll(from: vm)
-        historyEntry = try? await container.historyRepository.find(identity: identity)
-        isLoading = false
 
-        if canThumbnails {
-            hasMoreThumbnails = true
-            Task { await loadMoreThumbnails() }
-        }
-        if canRecommendations {
-            Task {
-                await vm.loadRecommendations()
-                recommendations = await vm.recommendations
+        let stream = await vm.stateStream()
+        let observer = Task {
+            for await snapshot in stream {
+                state = snapshot
             }
         }
-    }
+        defer { observer.cancel() }
 
-    private func refreshInfo() async {
-        guard let vm = viewModel else { return }
-        await vm.refreshInformation()
-        await syncAll(from: vm)
-        historyEntry = try? await container.historyRepository.find(identity: identity)
-    }
-
-    private func refreshMembership() async {
-        if let snapshot = try? await container.favoritesRepository.load() {
-            isFavorited = snapshot.contains(identity)
+        await vm.load(forceRefresh: false)
+        let loaded = await vm.state
+        if loaded.canThumbnails {
+            Task { await vm.loadMoreThumbnails() }
         }
-    }
-
-    private func loadMoreThumbnails() async {
-        guard let vm = viewModel else { return }
-        isLoadingThumbnails = true
-        await vm.loadMoreThumbnails()
-        thumbnails = await vm.thumbnails
-        hasMoreThumbnails = await vm.hasMoreThumbnails
-        isLoadingThumbnails = await vm.isLoadingThumbnails
-    }
-
-    private func syncAll(from vm: ComicDetailViewModel) async {
-        details = await vm.details
-        summary = await vm.summary
-        directory = await vm.directory
-        isLiked = await vm.isLiked
-        likesCount = await vm.likesCount
-        isReadLater = await vm.isReadLater
-        isFollowing = await vm.isFollowing
-        isFavorited = await vm.isFavorited
-        canLike = await vm.canLike
-        canComment = await vm.canComment
-        canThumbnails = await vm.canThumbnails
-        canRecommendations = await vm.canRecommendations
-        sourceName = await vm.sourceName
-        sourceDisplay = await vm.sourceDisplay
-        errorMessage = await vm.error
-        await syncChapters(from: vm)
-    }
-
-    private func syncChapters(from vm: ComicDetailViewModel) async {
-        visibleChapters = await vm.visibleChapters
-        filteredChapterCount = await vm.filteredChapterCount
-        canExpandChapters = await vm.canExpandChapters
-        isChaptersExpanded = await vm.isChaptersExpanded
-        isChaptersAscending = await vm.isChaptersAscending
-        chapterGroups = await vm.chapterGroups
-        selectedGroupId = await vm.selectedGroupId
+        if loaded.canRecommendations {
+            Task { await vm.loadRecommendations() }
+        }
+        await observer.value
     }
 
     private func handleDownloadTap() async {
         guard let vm = viewModel else { return }
-        if details?.readingMode == "gallery" {
+        if state.details?.readingMode == "gallery" {
             do {
                 let result = try await vm.enqueueGalleryDownload()
                 if result.added > 0 {
-                    toastMessage = "已加入下载队列"
+                    container.notifications.success("已加入下载队列")
                 } else if result.alreadyDownloaded > 0 {
-                    toastMessage = "该画廊已下载"
+                    container.notifications.notify("该画廊已下载")
                 } else {
-                    toastMessage = "已在下载队列中"
+                    container.notifications.notify("已在下载队列中")
                 }
             } catch {
-                toastMessage = "下载失败: \(error)"
+                container.notifications.error("下载失败: \(error)")
             }
         } else {
             showChapterDownloads = true
@@ -867,51 +749,24 @@ public struct ComicDetailView: View {
     }
 
     private func openListTarget(title: String, target: [String: JSONValue]) async {
-        guard identity.source != "local" else { return }
+        guard let vm = viewModel else { return }
         do {
-            let installed = (try? await container.sourceRepository.listInstalled()) ?? []
-            let manifest = installed.first(where: { $0.manifest.id == identity.source })?.manifest
-            let instance = try await container.sourceRepository.load(sourceId: identity.source)
-            let descriptor = await instance.descriptor
-            let source = CategorySource(
-                id: identity.source,
-                name: manifest?.name ?? (sourceName.isEmpty ? identity.source : sourceName),
-                revision: manifest?.version ?? "",
-                filters: descriptor.listFilters,
-                pagination: descriptor.paginationMode(for: "getList")
-            )
-            tagListTarget = CategoryEntry(source: source, title: title, target: target)
+            tagListTarget = try await vm.resolveListTarget(title: title, target: target)
         } catch {
-            toastMessage = "漫画源不可用：\(error)"
+            container.notifications.error("漫画源不可用：\(error)")
         }
     }
 
     private func openReader(chapterId: String? = nil, fromStart: Bool = false, pageIndexOverride: Int? = nil) async {
+        guard let vm = viewModel else { return }
         do {
-            let requestedId: String?
-            if fromStart {
-                if let first = try? await directory?.first() {
-                    requestedId = first
-                } else {
-                    requestedId = nil
-                }
-            } else {
-                requestedId = chapterId
-            }
-            let session = try await ReadingSession.prepare(
-                comic: summary,
-                details: details,
-                requestedChapterId: requestedId,
-                policy: .firstAvailableChapter,
-                comicRepository: container.comicRepository,
-                historyRepository: container.historyRepository
-            )
+            let session = try await vm.prepareReadingSession(chapterId: chapterId, fromStart: fromStart)
             activeSession = ReaderLaunchTarget(
                 session: session,
                 pageIndexOverride: fromStart ? 0 : pageIndexOverride
             )
         } catch {
-            toastMessage = "无法打开阅读器: \(error)"
+            container.notifications.error("无法打开阅读器: \(error)")
         }
     }
 
@@ -1011,348 +866,5 @@ private struct ThumbnailTileView: View {
             image = decoded
             loadedKey = key
         }
-    }
-}
-
-// MARK: - ComicCoverView
-
-public struct ComicCoverView: View {
-    public let comic: ComicSummary
-
-    @EnvironmentObject private var container: OhoAppContainer
-    @State private var coverData: Data?
-    @State private var isLoading = true
-    @State private var isSaving = false
-    @State private var saveMessage: String?
-
-    public init(comic: ComicSummary) {
-        self.comic = comic
-    }
-
-    public var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-
-            if isLoading {
-                ProgressView()
-                    .tint(.white)
-            } else if let coverData, let image = UIImage(data: coverData) {
-                ZoomableImageView(image: image)
-            } else {
-                ContentUnavailableView {
-                    Label("无法加载封面", systemImage: "photo")
-                } actions: {
-                    Button("重试") {
-                        Task { await loadCover() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .foregroundStyle(.white)
-            }
-        }
-        .navigationTitle("封面")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await saveToPhotos() }
-                } label: {
-                    if isSaving {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "square.and.arrow.down")
-                    }
-                }
-                .disabled(coverData == nil || isSaving)
-                .accessibilityLabel("保存到相册")
-            }
-        }
-        .alert(
-            "提示",
-            isPresented: Binding(
-                get: { saveMessage != nil },
-                set: { if !$0 { saveMessage = nil } }
-            )
-        ) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(saveMessage ?? "")
-        }
-        .task {
-            await loadCover()
-        }
-    }
-
-    private func loadCover() async {
-        isLoading = true
-        coverData = try? await container.comicRepository.cover(for: comic)
-        isLoading = false
-    }
-
-    private func saveToPhotos() async {
-        guard let coverData, !isSaving else { return }
-        isSaving = true
-        defer { isSaving = false }
-        do {
-            try await PhotosGallerySaver.saveImage(data: coverData)
-            saveMessage = "已保存到相册"
-        } catch {
-            saveMessage = "保存失败: \(error)"
-        }
-    }
-}
-
-// MARK: - ComicCommentsView
-
-public struct ComicCommentsView: View {
-    public let identity: ComicIdentity
-    public let title: String
-    public let commentId: String?
-
-    @EnvironmentObject private var container: OhoAppContainer
-
-    @State private var viewModel: CommentsViewModel?
-    @State private var comments: [ComicComment] = []
-    @State private var filteredOutCount = 0
-    @State private var isFilterEnabled = true
-    @State private var canReadReplies = false
-    @State private var keywords: [String] = []
-    @State private var pagination = PaginationCursorState()
-    @State private var hasLoaded = false
-    @State private var errorMessage: String?
-
-    @State private var showFilterSheet = false
-    @State private var newKeyword = ""
-    @State private var selectedReplyComment: ComicComment?
-
-    public init(identity: ComicIdentity, title: String, commentId: String? = nil) {
-        self.identity = identity
-        self.title = title
-        self.commentId = commentId
-    }
-
-    public var body: some View {
-        List {
-            if filteredOutCount > 0 && isFilterEnabled {
-                Section {
-                    HStack {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                            .foregroundStyle(.secondary)
-                        Text("已过滤 \(filteredOutCount) 条评论")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("暂时显示") {
-                            Task {
-                                guard let vm = viewModel else { return }
-                                await vm.setFilterEnabled(false)
-                                await syncState(from: vm)
-                            }
-                        }
-                        .font(.caption)
-                    }
-                }
-            }
-
-            if (!hasLoaded || pagination.isLoading) && comments.isEmpty {
-                HStack {
-                    Spacer()
-                    ProgressView("加载评论...")
-                    Spacer()
-                }
-                .listRowSeparator(.hidden)
-            } else if let errorMessage, comments.isEmpty {
-                ContentUnavailableView(
-                    "加载失败",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(errorMessage)
-                )
-                .listRowSeparator(.hidden)
-            } else {
-                ForEach(comments, id: \.id) { comment in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(comment.author)
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            if let timeText = comment.timeText, !timeText.isEmpty {
-                                Text(timeText)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        Text(comment.content)
-                            .font(.body)
-                            .textSelection(.enabled)
-
-                        if commentId == nil && canReadReplies && comment.replyCount > 0 {
-                            Button {
-                                selectedReplyComment = comment
-                            } label: {
-                                Text("\(comment.replyCount) 条回复")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.tint)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .onAppear {
-                        if comment.id == comments.last?.id, pagination.hasMore, !pagination.isLoadingMore {
-                            Task {
-                                guard let vm = viewModel else { return }
-                                await vm.loadNext()
-                                await syncState(from: vm)
-                            }
-                        }
-                    }
-                }
-
-                if pagination.isLoadingMore {
-                    HStack {
-                        Spacer()
-                        ProgressView()
-                        Spacer()
-                    }
-                    .listRowSeparator(.hidden)
-                }
-            }
-        }
-        .listStyle(.plain)
-        .refreshable {
-            guard let vm = viewModel else { return }
-            await vm.refresh()
-            await syncState(from: vm)
-        }
-        .navigationTitle(commentId == nil ? "评论" : "回复")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    Task {
-                        guard let vm = viewModel else { return }
-                        await vm.toggleFilterEnabled()
-                        await syncState(from: vm)
-                    }
-                } label: {
-                    Image(
-                        systemName: isFilterEnabled
-                            ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                }
-                .accessibilityLabel(isFilterEnabled ? "关闭评论过滤" : "开启评论过滤")
-
-                Button {
-                    showFilterSheet = true
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("评论过滤设置")
-            }
-        }
-        .sheet(isPresented: $showFilterSheet) {
-            commentFilterSheet
-        }
-        .navigationDestination(item: $selectedReplyComment) { comment in
-            ComicCommentsView(identity: identity, title: title, commentId: comment.id)
-        }
-        .task {
-            await bootstrap()
-        }
-    }
-
-    private var commentFilterSheet: some View {
-        NavigationStack {
-            List {
-                Section("过滤开关") {
-                    Toggle(
-                        "启用关键词过滤",
-                        isOn: Binding(
-                            get: { isFilterEnabled },
-                            set: { value in
-                                Task {
-                                    guard let vm = viewModel else { return }
-                                    await vm.setFilterEnabled(value)
-                                    await syncState(from: vm)
-                                }
-                            }
-                        ))
-                }
-
-                Section("添加屏蔽关键词") {
-                    HStack {
-                        TextField("输入关键词", text: $newKeyword)
-                            .textInputAutocapitalization(.never)
-                        Button("添加") {
-                            let trimmed = newKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else { return }
-                            newKeyword = ""
-                            Task {
-                                guard let vm = viewModel else { return }
-                                _ = try? await vm.filterPreferences.add(trimmed)
-                                await vm.reloadKeywords()
-                                await syncState(from: vm)
-                            }
-                        }
-                        .disabled(newKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-
-                if !keywords.isEmpty {
-                    Section("已屏蔽关键词 (\(keywords.count))") {
-                        ForEach(keywords, id: \.self) { keyword in
-                            Text(keyword)
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) {
-                                        Task {
-                                            guard let vm = viewModel else { return }
-                                            let updated = keywords.filter { $0 != keyword }
-                                            try? await vm.filterPreferences.setKeywords(updated)
-                                            await vm.reloadKeywords()
-                                            await syncState(from: vm)
-                                        }
-                                    } label: {
-                                        Label("删除", systemImage: "trash")
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
-            .navigationTitle("评论过滤")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { showFilterSheet = false }
-                }
-            }
-        }
-    }
-
-    private func bootstrap() async {
-        if viewModel == nil {
-            viewModel = CommentsViewModel(
-                identity: identity,
-                commentId: commentId,
-                comicRepository: container.comicRepository,
-                filterPreferences: CommentFilterPreferences(store: container.preferencesStore)
-            )
-        }
-        guard let vm = viewModel else { return }
-        await vm.refresh()
-        await syncState(from: vm)
-        hasLoaded = true
-    }
-
-    private func syncState(from vm: CommentsViewModel) async {
-        comments = await vm.comments
-        filteredOutCount = await vm.filteredOutCount
-        isFilterEnabled = await vm.isFilterEnabled
-        canReadReplies = await vm.canReadReplies
-        keywords = await vm.keywords
-        pagination = await vm.pagination
-        errorMessage = await vm.error
     }
 }

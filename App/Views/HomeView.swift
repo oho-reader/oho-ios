@@ -33,7 +33,8 @@ struct HomeView: View {
         }
         .task {
             await load()
-            let stream = await container.preferencesStore.changes(for: [.homeSettings])
+            let homePrefs = HomePreferences(store: container.preferencesStore)
+            let stream = await homePrefs.watch()
             for await _ in stream {
                 await load()
             }
@@ -90,7 +91,7 @@ struct HomeView: View {
         localComicCount = await vm.localComicCount
         activeDownloadCount = await vm.activeDownloadCount
         if let err = await vm.error, err != errorMessage {
-            container.notifyError(err)
+            container.notifications.error(err)
         }
         errorMessage = await vm.error
     }

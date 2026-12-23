@@ -281,8 +281,7 @@ public struct BackupView: View {
         do {
             let data = try await viewModel.exportBackup(
                 kind: .app,
-                password: password,
-                codec: container.deflateCodec
+                password: password
             )
             let url = try DocumentPickerIO.writeTemporaryExport(
                 data: data,
@@ -290,9 +289,9 @@ public struct BackupView: View {
             )
             shareURL = url
             showShareSheet = true
-            container.notifySuccess("备份文件已生成")
+            container.notifications.success("备份文件已生成")
         } catch {
-            container.notifyError("\(error)")
+            container.notifications.error("\(error)")
         }
     }
 
@@ -304,8 +303,7 @@ public struct BackupView: View {
         do {
             let data = try await viewModel.exportBackup(
                 kind: .favorites,
-                password: nil,
-                codec: container.deflateCodec
+                password: nil
             )
             let url = try DocumentPickerIO.writeTemporaryExport(
                 data: data,
@@ -313,16 +311,16 @@ public struct BackupView: View {
             )
             shareURL = url
             showShareSheet = true
-            container.notifySuccess("收藏备份已生成")
+            container.notifications.success("收藏备份已生成")
         } catch {
-            container.notifyError("\(error)")
+            container.notifications.error("\(error)")
         }
     }
 
     private func handleImportFile(_ result: Result<URL, Error>) async {
         switch result {
         case .failure(let error):
-            container.notifyError("\(error)")
+            container.notifications.error("\(error)")
         case .success(let url):
             do {
                 let data = try DocumentPickerIO.readSecurityScopedData(from: url)
@@ -340,7 +338,7 @@ public struct BackupView: View {
                     await inspectImport(data: data, password: nil)
                 }
             } catch {
-                container.notifyError("\(error)")
+                container.notifications.error("\(error)")
             }
         }
     }
@@ -353,13 +351,12 @@ public struct BackupView: View {
         do {
             let summary = try await viewModel.inspectBackup(
                 data: data,
-                password: password,
-                codec: container.deflateCodec
+                password: password
             )
             inspectedSummary = summary
             showRestoreSummarySheet = true
         } catch {
-            container.notifyError("\(error)")
+            container.notifications.error("\(error)")
         }
     }
 
@@ -372,15 +369,14 @@ public struct BackupView: View {
             let summary = try await viewModel.restoreBackup(
                 data: data,
                 password: password,
-                mode: mode,
-                codec: container.deflateCodec
+                mode: mode
             )
-            await container.refreshComicAnnotations()
+            await container.annotations.refresh()
             pendingImportData = nil
             inspectedSummary = nil
-            container.notifySuccess("恢复完成：\(summary.comics) 本收藏漫画")
+            container.notifications.success("恢复完成：\(summary.comics) 本收藏漫画")
         } catch {
-            container.notifyError("\(error)")
+            container.notifications.error("\(error)")
         }
     }
 

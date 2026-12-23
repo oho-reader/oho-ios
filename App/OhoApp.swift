@@ -128,7 +128,8 @@ final class AppBootstrapController: ObservableObject {
     private func startThemeObserver(container: OhoAppContainer) {
         themeObserverTask?.cancel()
         themeObserverTask = Task { [weak self] in
-            let stream = await container.preferencesStore.changes(for: [PrefKey.themeSettings])
+            let themePrefs = ThemePreferences(store: container.preferencesStore)
+            let stream = await themePrefs.watch()
             for await _ in stream {
                 await self?.refreshTheme()
             }
@@ -173,7 +174,7 @@ struct AppBootstrapView: View {
                     AppShellView()
                         .environmentObject(container)
                         .overlay(alignment: .top) {
-                            AppNotificationHostView(container: container)
+                            AppNotificationHostView(notifications: container.notifications)
                         }
                 }
             } else if let error = bootstrap.initError ?? bootstrap.container?.startupError {

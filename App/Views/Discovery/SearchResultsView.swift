@@ -1,0 +1,431 @@
+import Foundation
+import OhoCore
+import SwiftUI
+
+// MARK: - SearchResultsView
+
+public struct SearchResultsView: View {
+    public let initialQuery: String
+    public let initialSourceId: String?
+
+    @EnvironmentObject private var container: OhoAppContainer
+
+    @State private var viewModel: SearchViewModel?
+    @State private var query: String
+    @State private var sources: [SearchSource] = []
+    @State private var selectedSourceId: String?
+    @State private var filterValues: [String: JSONValue] = [:]
+    @State private var savedFiltersBySource: [String: [String: JSONValue]] = [:]
+    @State private var applyLocalFilters = true
+    @State private var filteredCount = 0
+    @State private var results: [ComicSummary] = []
+    @State private var pagination = PaginationCursorState()
+    @State private var isSearching = true
+    @State private var hasLoaded = false
+    @State private var errorMessage: String?
+
+    @State private var showConditionsSheet = false
+    @State private var showSeekSheet = false
+    @State private var isInlinePaginationVisible = false
+    @State private var selectedComic: ComicSummary?
+
+    public init(initialQuery: String, initialSourceId: String? = nil) {
+        self.initialQuery = initialQuery
+        self.initialSourceId = initialSourceId
+        _query = State(initialValue: initialQuery)
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("搜索", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .onSubmit {
+                            Task { await runSearch() }
+                        }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemFill)))
+
+                Button {
+                    showConditionsSheet = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body)
+                }
+                .accessibilityLabel("搜索条件")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(.systemBackground))
+
+            Divider()
+
+            List {
+                if (!hasLoaded || isSearching || pagination.isLoading) && results.isEmpty {
+                    HStack {
+                        Spacer()
+                        ProgressView("搜索中...")
+                        Spacer()
+                    }
+                    .listRowSeparator(.hidden)
+                } else if let errorMessage, results.isEmpty {
+                    ContentUnavailableView {
+                        Label("搜索失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(errorMessage)
+                    } actions: {
+                        Button("重试") {
+                            Task { await runSearch() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(results, id: \.identity.key) { comic in
+                        Button {
+                            selectedComic = comic
+                        } label: {
+                            ComicRowView(comic: comic)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if pagination.shouldShowPaginationBar {
+                        ComicPaginationBarView(
+                            state: pagination,
+                            onPrevious: { Task { await previousPage() } },
+                            onNext: { Task { await nextPage() } },
+                            onJumpToPage: { page in Task { await jumpToPage(page) } },
+                            onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
+                        )
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear { isInlinePaginationVisible = true }
+                        .onDisappear { isInlinePaginationVisible = false }
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .refreshable {
+                await runSearch()
+            }
+            .smartFloatingPagination(
+                pagination: pagination,
+                isInlineBarVisible: isInlinePaginationVisible,
+                onPrevious: { Task { await previousPage() } },
+                onNext: { Task { await nextPage() } },
+                onJumpPage: { page in Task { await jumpToPage(page) } },
+                onSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
+            )
+        }
+        .navigationTitle("搜索结果")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showConditionsSheet) {
+            SearchConditionsSheet(
+                sources: sources,
+                initialSourceId: selectedSourceId,
+                savedFiltersBySource: savedFiltersBySource,
+                initialFilterValues: filterValues,
+                initialApplyLocalFilters: applyLocalFilters,
+                matchCount: filteredCount,
+                canSubmit: { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                onApply: { newSourceId, newFilters, newLocalEnabled in
+                    Task {
+                        guard let vm = viewModel else { return }
+                        let prevSourceId = await vm.selectedSourceId
+                        let prevFilters = await vm.filterValues
+                        let prevQuery = await vm.query
+                        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let onlyFilterChanged =
+                            newLocalEnabled != applyLocalFilters
+                            && trimmedQuery == prevQuery
+                            && newSourceId == prevSourceId
+                            && newFilters == prevFilters
+                        await vm.setApplyLocalFilters(newLocalEnabled)
+                        if onlyFilterChanged {
+                            await syncState(from: vm)
+                            return
+                        }
+                        if newSourceId != prevSourceId {
+                            await vm.selectSource(newSourceId)
+                        }
+                        await vm.setFilterValues(newFilters)
+                        selectedSourceId = await vm.selectedSourceId
+                        filterValues = await vm.filterValues
+                        savedFiltersBySource = await vm.savedFiltersBySource
+                        await runSearch()
+                    }
+                }
+            )
+        }
+        .sheet(isPresented: $showSeekSheet) {
+            if let seek = pagination.seek {
+                ComicSeekSheet(
+                    capabilities: seek,
+                    onSeek: { request in
+                        Task {
+                            guard let vm = viewModel else { return }
+                            await vm.seek(request)
+                            await syncState(from: vm)
+                        }
+                    }
+                )
+            }
+        }
+        .navigationDestination(item: $selectedComic) { comic in
+            ComicDetailView(identity: comic.identity, initialSummary: comic)
+        }
+        .task {
+            await bootstrap()
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    let stream = await container.searchPreferences.watch()
+                    for await _ in stream {
+                        guard let vm = viewModel else { continue }
+                        await vm.loadSources()
+                        sources = await vm.sources
+                        await syncState(from: vm)
+                    }
+                }
+                group.addTask {
+                    let stream = await container.searchFilterPreferences.watch()
+                    for await _ in stream {
+                        guard let vm = viewModel else { continue }
+                        await vm.reloadFilterRules()
+                        await syncState(from: vm)
+                    }
+                }
+            }
+        }
+    }
+
+    private func bootstrap() async {
+        isSearching = true
+        if viewModel == nil {
+            viewModel = SearchViewModel(
+                searchRepository: container.searchRepository,
+                comicRepository: container.comicRepository
+            )
+        }
+        guard let vm = viewModel else {
+            isSearching = false
+            return
+        }
+        await vm.loadSources()
+        if let initialSourceId {
+            await vm.selectSource(initialSourceId)
+        }
+        sources = await vm.sources
+        selectedSourceId = await vm.selectedSourceId
+        filterValues = await vm.filterValues
+        savedFiltersBySource = await vm.savedFiltersBySource
+        applyLocalFilters = await vm.applyLocalFilters
+        await runSearch()
+    }
+
+    private func runSearch() async {
+        guard let vm = viewModel else { return }
+        isSearching = true
+        errorMessage = nil
+        await vm.search(query, recordHistory: true)
+        await syncState(from: vm)
+        hasLoaded = true
+        isSearching = false
+    }
+
+    private func nextPage() async {
+        guard let vm = viewModel else { return }
+        await vm.nextPage()
+        await syncState(from: vm)
+    }
+
+    private func previousPage() async {
+        guard let vm = viewModel else { return }
+        await vm.previousPage()
+        await syncState(from: vm)
+    }
+
+    private func jumpToPage(_ page: Int) async {
+        guard let vm = viewModel else { return }
+        await vm.jumpToPage(page)
+        await syncState(from: vm)
+    }
+
+    private func syncState(from vm: SearchViewModel) async {
+        results = await vm.results
+        filteredCount = await vm.filteredCount
+        applyLocalFilters = await vm.applyLocalFilters
+        savedFiltersBySource = await vm.savedFiltersBySource
+        pagination = await vm.pagination
+        errorMessage = await vm.error
+    }
+}
+
+// MARK: - SearchConditionsSheet
+
+/// Sheet matching original `oho`'s `SearchConditionsDialog`: justified source chips,
+/// justified source filter groups, local filter toggle with filtered count, and search settings shortcut.
+public struct SearchConditionsSheet: View {
+    public let sources: [SearchSource]
+    public let initialSourceId: String?
+    public let savedFiltersBySource: [String: [String: JSONValue]]
+    public let initialFilterValues: [String: JSONValue]
+    public let initialApplyLocalFilters: Bool
+    public let matchCount: Int
+    public let canSubmit: () -> Bool
+    public let onApply: (String, [String: JSONValue], Bool) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var draftSourceId: String?
+    @State private var drafts: [String: [String: JSONValue]] = [:]
+    @State private var draftApplyLocalFilters: Bool = true
+    @State private var validationError: String?
+
+    public init(
+        sources: [SearchSource],
+        initialSourceId: String?,
+        savedFiltersBySource: [String: [String: JSONValue]] = [:],
+        initialFilterValues: [String: JSONValue] = [:],
+        initialApplyLocalFilters: Bool = true,
+        matchCount: Int = 0,
+        canSubmit: @escaping () -> Bool = { true },
+        onApply: @escaping (String, [String: JSONValue], Bool) -> Void
+    ) {
+        self.sources = sources
+        self.initialSourceId = initialSourceId
+        self.savedFiltersBySource = savedFiltersBySource
+        self.initialFilterValues = initialFilterValues
+        self.initialApplyLocalFilters = initialApplyLocalFilters
+        self.matchCount = matchCount
+        self.canSubmit = canSubmit
+        self.onApply = onApply
+        self._draftSourceId = State(initialValue: initialSourceId)
+        self._draftApplyLocalFilters = State(initialValue: initialApplyLocalFilters)
+        if let initialSourceId {
+            self._drafts = State(initialValue: [initialSourceId: initialFilterValues])
+        }
+    }
+
+    private var currentSource: SearchSource? {
+        guard let draftSourceId else { return nil }
+        return sources.first { $0.id == draftSourceId }
+    }
+
+    private func values(for sourceId: String) -> [String: JSONValue] {
+        if let existing = drafts[sourceId] {
+            return existing
+        }
+        if sourceId == initialSourceId {
+            return initialFilterValues
+        }
+        return savedFiltersBySource[sourceId] ?? [:]
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("搜索于")
+                            .font(.headline)
+                        JustifiedFlowLayout(spacing: 8) {
+                            ForEach(sources, id: \.id) { source in
+                                let isSelected = source.id == currentSource?.id
+                                Button {
+                                    draftSourceId = source.id
+                                    validationError = nil
+                                } label: {
+                                    Text(source.name)
+                                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .frame(minWidth: 0, maxWidth: .infinity)
+                                        .background(
+                                            Capsule()
+                                                .fill(
+                                                    isSelected
+                                                        ? AnyShapeStyle(TintShapeStyle.tint)
+                                                        : AnyShapeStyle(Color(.secondarySystemFill))
+                                                )
+                                        )
+                                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    if let source = currentSource, !source.filters.isEmpty {
+                        SourceFilterGroupsView(
+                            filters: source.filters,
+                            values: values(for: source.id),
+                            onChanged: { key, value in
+                                var updated = values(for: source.id)
+                                updated[key] = value
+                                drafts[source.id] = updated
+                            }
+                        )
+                    }
+
+                    ComicFilterOptionsView(
+                        enabled: $draftApplyLocalFilters,
+                        matchCount: draftApplyLocalFilters == initialApplyLocalFilters ? matchCount : nil
+                    )
+
+                    if let validationError {
+                        Text(validationError)
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Color(.systemBackground))
+            .navigationTitle("搜索选项")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink(destination: SearchSettingsView()) {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("搜索设置")
+
+                    Button("确定") {
+                        guard let source = currentSource else { return }
+                        if !canSubmit() {
+                            validationError = "请输入搜索关键词"
+                            return
+                        }
+                        onApply(source.id, values(for: source.id), draftApplyLocalFilters)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(currentSource == nil)
+                }
+            }
+        }
+    }
+}
