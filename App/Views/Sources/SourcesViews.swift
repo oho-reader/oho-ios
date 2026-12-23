@@ -3,32 +3,68 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
+// MARK: - SourceStatusToast
+
+private struct SourceStatusToast: Equatable {
+    enum Kind: Equatable {
+        case success
+        case info
+        case warning
+    }
+    let message: String
+    let kind: Kind
+}
+
+private struct SourceStatusToastOverlay: View {
+    let toast: SourceStatusToast?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        Group {
+            if let toast {
+                HStack(spacing: 8) {
+                    switch toast.kind {
+                    case .success:
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.tint)
+                    case .warning:
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    case .info:
+                        EmptyView()
+                    }
+                    Text(toast.message)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(color: Color.black.opacity(0.16), radius: 8, y: 4)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .onTapGesture(perform: onDismiss)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: toast)
+    }
+}
+
 // MARK: - SourcesView
 
-/// Manages installed JavaScript comic sources, install/replace via file importer, reorder, and inline settings.
+/// Manages installed JavaScript comic sources, install/replace via file importer, reorder,
+/// and navigation to each source's dedicated settings page.
 public struct SourcesView: View {
     @EnvironmentObject private var container: OhoAppContainer
 
     @State private var viewModel: SourcesViewModel?
     @State private var sources: [InstalledSource] = []
-    @State private var expandedSourceIds: Set<String> = []
-    @State private var sourceSettingDeclarations: [String: [[String: JSONValue]]] = [:]
-    @State private var sourceSettings: [String: [String: JSONValue]] = [:]
-    private struct StatusToast: Equatable {
-        enum Kind: Equatable {
-            case success
-            case info
-            case warning
-        }
-        let message: String
-        let kind: Kind
-    }
-
     @State private var errorMessage: String?
-    @State private var statusToast: StatusToast?
+    @State private var statusToast: SourceStatusToast?
     @State private var statusToastTask: Task<Void, Never>?
     @State private var isLoading: Bool = true
-    @State private var busySourceIds: Set<String> = []
 
     @State private var showFileImporter: Bool = false
     @State private var pendingInstallData: Data?
@@ -61,37 +97,18 @@ public struct SourcesView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .overlay(alignment: .bottom) {
-            if let toast = statusToast {
-                HStack(spacing: 8) {
-                    switch toast.kind {
-                    case .success:
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.tint)
-                    case .warning:
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                    case .info:
-                        EmptyView()
-                    }
-                    Text(toast.message)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .shadow(color: Color.black.opacity(0.16), radius: 8, y: 4)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .onTapGesture {
-                    dismissStatusToast()
-                }
+        .overlay {
+            if sources.isEmpty && !isLoading {
+                ContentUnavailableView(
+                    "暂无漫画源",
+                    systemImage: "puzzlepiece.extension",
+                    description: Text("点击右上角 + 安装漫画源脚本")
+                )
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: statusToast)
+        .overlay(alignment: .bottom) {
+            SourceStatusToastOverlay(toast: statusToast, onDismiss: dismissStatusToast)
+        }
         .onDisappear {
             statusToastTask?.cancel()
             statusToastTask = nil
@@ -162,86 +179,69 @@ public struct SourcesView: View {
 
     @ViewBuilder
     private func sourceRow(_ source: InstalledSource) -> some View {
-        let sourceId = source.manifest.id
-        let isExpanded = expandedSourceIds.contains(sourceId)
-
-        VStack(alignment: .leading, spacing: 8) {
+        NavigationLink {
+            SourceSettingsView(
+                source: source,
+                onSourceUpdated: {
+                    Task { await reload() }
+                },
+                onSourceRemoved: { removedName in
+                    Task {
+                        await reload()
+                        showStatus("已删除漫画源「\(removedName)」")
+                    }
+                }
+            )
+        } label: {
             HStack(spacing: 10) {
-                Button {
-                    guard source.enabled else { return }
-                    Task { await toggleExpanded(sourceId) }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(source.enabled ? .secondary : .quaternary)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(source.manifest.name)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                Text("v\(source.manifest.version)")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color(.tertiarySystemFill), in: Capsule())
-                                    .foregroundStyle(.secondary)
-                            }
-                            if let error = source.error, !error.isEmpty {
-                                Text(error)
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
-                                    .lineLimit(2)
-                            }
-                        }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(source.manifest.name)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(source.enabled ? .primary : .secondary)
+                        Text("v\(source.manifest.version)")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(.tertiarySystemFill), in: Capsule())
+                            .foregroundStyle(.secondary)
                     }
-                    .contentShape(Rectangle())
+                    if let error = source.error, !error.isEmpty {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                    }
                 }
-                .buttonStyle(.plain)
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Toggle(
-                    "",
-                    isOn: Binding(
-                        get: { source.enabled },
-                        set: { next in
-                            Task { await setEnabled(sourceId: sourceId, enabled: next) }
-                        }
-                    )
-                )
-                .labelsHidden()
-
-                Button(role: .destructive) {
-                    pendingDeleteSource = source
-                    showDeleteConfirm = true
-                } label: {
-                    Image(systemName: "trash")
+                if !source.enabled {
+                    Text("已禁用")
                         .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("删除 \(source.manifest.name)")
+            }
+            .padding(.vertical, 2)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                pendingDeleteSource = source
+                showDeleteConfirm = true
+            } label: {
+                Label("删除", systemImage: "trash")
             }
 
-            if isExpanded {
-                Divider()
-                    .padding(.top, 2)
-                SourceSettingsSection(
-                    source: source,
-                    declarations: sourceSettingDeclarations[sourceId] ?? [],
-                    values: sourceSettings[sourceId] ?? [:],
-                    isBusy: busySourceIds.contains(sourceId),
-                    onSaveSetting: { key, value in
-                        Task { await saveSetting(sourceId: sourceId, key: key, value: value) }
-                    },
-                    onRunAction: { key, values in
-                        Task { await runAction(sourceId: sourceId, key: key, values: values) }
-                    }
+            Button {
+                Task { await setEnabled(sourceId: source.manifest.id, enabled: !source.enabled) }
+            } label: {
+                Label(
+                    source.enabled ? "禁用" : "启用",
+                    systemImage: source.enabled ? "pause.circle" : "play.circle"
                 )
             }
+            .tint(source.enabled ? .orange : .accentColor)
         }
-        .padding(.vertical, 4)
     }
 
     private func initializeIfNeeded() async {
@@ -259,33 +259,12 @@ public struct SourcesView: View {
         errorMessage = await viewModel.error
     }
 
-    private func toggleExpanded(_ sourceId: String) async {
-        if expandedSourceIds.contains(sourceId) {
-            expandedSourceIds.remove(sourceId)
-            return
-        }
-        expandedSourceIds.insert(sourceId)
-        guard let viewModel else { return }
-        do {
-            try await viewModel.loadSettings(sourceId: sourceId)
-            sourceSettingDeclarations[sourceId] = await viewModel.selectedSettingDeclarations
-            sourceSettings[sourceId] = await viewModel.selectedSettings
-            errorMessage = nil
-        } catch {
-            errorMessage = "\(error)"
-        }
-    }
-
     private func setEnabled(sourceId: String, enabled: Bool) async {
         guard let viewModel else { return }
         do {
             try await viewModel.setEnabled(sourceId: sourceId, enabled: enabled)
             sources = await viewModel.sources
-            if expandedSourceIds.contains(sourceId) {
-                try? await viewModel.loadSettings(sourceId: sourceId)
-                sourceSettingDeclarations[sourceId] = await viewModel.selectedSettingDeclarations
-                sourceSettings[sourceId] = await viewModel.selectedSettings
-            }
+            errorMessage = nil
         } catch {
             errorMessage = "\(error)"
         }
@@ -305,52 +284,10 @@ public struct SourcesView: View {
         guard let viewModel else { return }
         do {
             try await viewModel.remove(sourceId: sourceId)
-            expandedSourceIds.remove(sourceId)
-            sourceSettingDeclarations.removeValue(forKey: sourceId)
-            sourceSettings.removeValue(forKey: sourceId)
             sources = await viewModel.sources
             showStatus("已删除漫画源")
         } catch {
             errorMessage = "\(error)"
-        }
-    }
-
-    private func saveSetting(sourceId: String, key: String, value: JSONValue?) async {
-        guard let viewModel else { return }
-        busySourceIds.insert(sourceId)
-        defer { busySourceIds.remove(sourceId) }
-        do {
-            try await viewModel.saveSetting(sourceId: sourceId, key: key, value: value)
-            try? await viewModel.loadSettings(sourceId: sourceId)
-            sourceSettingDeclarations[sourceId] = await viewModel.selectedSettingDeclarations
-            sourceSettings[sourceId] = await viewModel.selectedSettings
-            errorMessage = nil
-        } catch {
-            showStatus("\(error)", kind: .warning)
-        }
-    }
-
-    private func runAction(sourceId: String, key: String, values: [String: JSONValue]) async {
-        guard let viewModel else { return }
-        busySourceIds.insert(sourceId)
-        defer { busySourceIds.remove(sourceId) }
-        do {
-            let result = try await viewModel.runAction(sourceId: sourceId, key: key, values: values)
-            try await viewModel.loadSettings(sourceId: sourceId)
-            sourceSettingDeclarations[sourceId] = await viewModel.selectedSettingDeclarations
-            sourceSettings[sourceId] = await viewModel.selectedSettings
-            errorMessage = nil
-            if let message = result.objectValue?["message"]?.stringValue ?? result.stringValue,
-                !message.isEmpty
-            {
-                let isFailure = message.contains("失败") || message.contains("错误") || message.contains("异常")
-                showStatus(message, kind: isFailure ? .warning : .info)
-            }
-        } catch {
-            try? await viewModel.loadSettings(sourceId: sourceId)
-            sourceSettingDeclarations[sourceId] = await viewModel.selectedSettingDeclarations
-            sourceSettings[sourceId] = await viewModel.selectedSettings
-            showStatus("\(error)", kind: .warning)
         }
     }
 
@@ -393,9 +330,9 @@ public struct SourcesView: View {
         }
     }
 
-    private func showStatus(_ message: String, kind: StatusToast.Kind = .info) {
+    private func showStatus(_ message: String, kind: SourceStatusToast.Kind = .info) {
         statusToastTask?.cancel()
-        statusToast = StatusToast(message: message, kind: kind)
+        statusToast = SourceStatusToast(message: message, kind: kind)
         statusToastTask = Task {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard !Task.isCancelled else { return }
@@ -410,16 +347,16 @@ public struct SourcesView: View {
     }
 }
 
-// MARK: - SourceSettingsSection
+// MARK: - SourceSettingsView
 
-/// Renders inline runtime-declared settings matching `oho`'s `SourceSettings` & `SourceAction` layout.
-public struct SourceSettingsSection: View {
-    public let source: InstalledSource
-    public let declarations: [[String: JSONValue]]
-    public let values: [String: JSONValue]
-    public let isBusy: Bool
-    public let onSaveSetting: (String, JSONValue?) -> Void
-    public let onRunAction: (String, [String: JSONValue]) -> Void
+/// Dedicated settings page for a single installed comic source.
+public struct SourceSettingsView: View {
+    @EnvironmentObject private var container: OhoAppContainer
+    @Environment(\.dismiss) private var dismiss
+
+    public let sourceId: String
+    public let onSourceUpdated: (() -> Void)?
+    public let onSourceRemoved: ((String) -> Void)?
 
     private struct EditingTextField: Identifiable {
         let id: String
@@ -430,24 +367,29 @@ public struct SourceSettingsSection: View {
         let declaration: [String: JSONValue]
     }
 
+    @State private var viewModel: SourcesViewModel?
+    @State private var source: InstalledSource
+    @State private var declarations: [[String: JSONValue]] = []
+    @State private var values: [String: JSONValue] = [:]
+    @State private var isLoadingSettings: Bool = true
+    @State private var isBusy: Bool = false
+    @State private var errorMessage: String?
+    @State private var statusToast: SourceStatusToast?
+    @State private var statusToastTask: Task<Void, Never>?
+    @State private var showDeleteConfirm: Bool = false
+
     @State private var editingField: EditingTextField?
     @State private var editingDraft: String = ""
-    @State private var editingError: String?
 
     public init(
         source: InstalledSource,
-        declarations: [[String: JSONValue]] = [],
-        values: [String: JSONValue],
-        isBusy: Bool = false,
-        onSaveSetting: @escaping (String, JSONValue?) -> Void,
-        onRunAction: @escaping (String, [String: JSONValue]) -> Void
+        onSourceUpdated: (() -> Void)? = nil,
+        onSourceRemoved: ((String) -> Void)? = nil
     ) {
-        self.source = source
-        self.declarations = declarations
-        self.values = values
-        self.isBusy = isBusy
-        self.onSaveSetting = onSaveSetting
-        self.onRunAction = onRunAction
+        self.sourceId = source.manifest.id
+        self._source = State(initialValue: source)
+        self.onSourceUpdated = onSourceUpdated
+        self.onSourceRemoved = onSourceRemoved
     }
 
     private var entries: [[String: JSONValue]] {
@@ -480,32 +422,101 @@ public struct SourceSettingsSection: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !source.enabled && entries.isEmpty {
-                Text("启用漫画源后可查看和修改设置")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-            } else if visibleEntries.isEmpty {
-                Text("此漫画源没有设置项")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-            } else {
-                ForEach(Array(visibleEntries.enumerated()), id: \.offset) { index, entry in
-                    settingRow(entry)
-                        .padding(.vertical, 6)
-                    if index < visibleEntries.count - 1 {
-                        Divider()
+        List {
+            if let errorMessage {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            Section {
+                Toggle(
+                    "启用漫画源",
+                    isOn: Binding(
+                        get: { source.enabled },
+                        set: { next in
+                            Task { await setEnabled(next) }
+                        }
+                    )
+                )
+                .disabled(isBusy)
+
+                LabeledContent("版本", value: "v\(source.manifest.version)")
+
+                if let sourceError = source.error, !sourceError.isEmpty {
+                    Label(sourceError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            Section {
+                if !source.enabled {
+                    Text("启用漫画源后可查看和修改设置")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else if isLoadingSettings && entries.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在加载设置...")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if visibleEntries.isEmpty {
+                    Text("此漫画源没有设置项")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(visibleEntries.enumerated()), id: \.offset) { _, entry in
+                        settingRow(entry)
+                    }
+                }
+            } header: {
+                HStack(spacing: 6) {
+                    Text("设置")
+                    if isBusy {
+                        ProgressView()
+                            .controlSize(.mini)
                     }
                 }
             }
+
+            Section {
+                Button(role: .destructive) {
+                    showDeleteConfirm = true
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text("删除漫画源")
+                        Spacer()
+                    }
+                }
+                .disabled(isBusy)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .overlay(alignment: .bottom) {
+            SourceStatusToastOverlay(toast: statusToast, onDismiss: dismissStatusToast)
+        }
+        .onDisappear {
+            statusToastTask?.cancel()
+            statusToastTask = nil
+        }
+        .navigationTitle(source.manifest.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable {
+            await loadSettings()
+        }
+        .task(id: sourceId) {
+            await loadSettings()
         }
         .alert(
             editingField?.label ?? "",
             isPresented: Binding(
                 get: { editingField != nil },
-                set: { if !$0 { editingField = nil; editingError = nil } }
+                set: { if !$0 { editingField = nil } }
             )
         ) {
             if let field = editingField {
@@ -521,27 +532,21 @@ public struct SourceSettingsSection: View {
                 }
                 Button("取消", role: .cancel) {
                     editingField = nil
-                    editingError = nil
                 }
                 Button("确定") {
                     commitTextEdit(field)
                 }
             }
-        } message: {
-            if let editingError {
-                Text(editingError)
-            }
         }
-    }
-
-    private func commitTextEdit(_ field: EditingTextField) {
-        do {
-            let normalized = try SourceConstraints.normalizeSourceSetting(field.declaration, value: .string(editingDraft))
-            editingField = nil
-            editingError = nil
-            onSaveSetting(field.key, normalized ?? .string(editingDraft))
-        } catch {
-            editingError = "\(error)"
+        .confirmationDialog(
+            "确认删除漫画源「\(source.manifest.name)」？",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                Task { await removeSource() }
+            }
+            Button("取消", role: .cancel) {}
         }
     }
 
@@ -560,10 +565,11 @@ public struct SourceSettingsSection: View {
                 label,
                 isOn: Binding(
                     get: { values[key]?.boolValue ?? entry["default"]?.boolValue ?? false },
-                    set: { onSaveSetting(key, .bool($0)) }
+                    set: { next in
+                        Task { await saveSetting(key: key, value: .bool(next)) }
+                    }
                 )
             )
-            .font(.subheadline)
             .disabled(!isEnabled)
 
         case "dropdown", "select":
@@ -571,8 +577,15 @@ public struct SourceSettingsSection: View {
             Picker(
                 label,
                 selection: Binding(
-                    get: { values[key]?.stringValue ?? entry["default"]?.stringValue ?? options.first?["value"]?.stringValue ?? "" },
-                    set: { onSaveSetting(key, .string($0)) }
+                    get: {
+                        values[key]?.stringValue
+                            ?? entry["default"]?.stringValue
+                            ?? options.first?["value"]?.stringValue
+                            ?? ""
+                    },
+                    set: { next in
+                        Task { await saveSetting(key: key, value: .string(next)) }
+                    }
                 )
             ) {
                 ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
@@ -582,7 +595,6 @@ public struct SourceSettingsSection: View {
                 }
             }
             .pickerStyle(.menu)
-            .font(.subheadline)
             .disabled(!isEnabled)
 
         case "button", "action":
@@ -611,42 +623,40 @@ public struct SourceSettingsSection: View {
                 }
             }()
 
-            HStack(spacing: 12) {
-                Text(displayLabel)
-                    .font(.subheadline)
-                    .foregroundStyle(isEnabled ? .primary : .secondary)
-                Spacer()
-                if let actionLabel, !actionLabel.isEmpty {
+            if let actionLabel, !actionLabel.isEmpty {
+                HStack(spacing: 12) {
+                    Text(displayLabel)
+                        .foregroundStyle(isEnabled ? .primary : .secondary)
+                    Spacer()
                     Button(actionLabel) {
-                        onRunAction(key, values)
+                        Task { await runAction(key: key, values: values) }
                     }
                     .font(.subheadline.weight(.medium))
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(!isEnabled)
-                } else {
-                    Button {
-                        onRunAction(key, values)
-                    } label: {
+                }
+            } else {
+                Button {
+                    Task { await runAction(key: key, values: values) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(displayLabel)
+                            .foregroundStyle(isEnabled ? .primary : .secondary)
+                        Spacer()
                         Image(systemName: iconName)
                             .font(.subheadline)
-                            .foregroundStyle(isEnabled ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
+                            .foregroundStyle(
+                                isEnabled ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary)
+                            )
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(!isEnabled)
-                    .accessibilityLabel(displayLabel)
                 }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if isEnabled {
-                    onRunAction(key, values)
-                }
+                .disabled(!isEnabled)
+                .accessibilityLabel(displayLabel)
             }
 
         case "info", "readonly", "text_info":
             LabeledContent(label, value: entry["value"]?.stringValue ?? values[key]?.stringValue ?? "")
-                .font(.subheadline)
 
         default:
             let currentValue = values[key]?.stringValue ?? entry["default"]?.stringValue ?? ""
@@ -654,42 +664,8 @@ public struct SourceSettingsSection: View {
                 ? (currentValue.isEmpty ? "未设置" : "已设置")
                 : (currentValue.isEmpty ? "未设置" : currentValue)
 
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label)
-                        .font(.subheadline)
-                        .foregroundStyle(isEnabled ? .primary : .secondary)
-                    Text(displaySubtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer()
-                Button {
-                    editingDraft = isSecret ? "" : currentValue
-                    editingError = nil
-                    editingField = EditingTextField(
-                        id: key,
-                        key: key,
-                        label: label,
-                        isSecret: isSecret,
-                        isAddress: isAddress,
-                        declaration: entry
-                    )
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.subheadline)
-                        .foregroundStyle(isEnabled ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary))
-                }
-                .buttonStyle(.borderless)
-                .disabled(!isEnabled)
-                .accessibilityLabel("编辑 \(label)")
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard isEnabled else { return }
+            Button {
                 editingDraft = isSecret ? "" : currentValue
-                editingError = nil
                 editingField = EditingTextField(
                     id: key,
                     key: key,
@@ -698,8 +674,165 @@ public struct SourceSettingsSection: View {
                     isAddress: isAddress,
                     declaration: entry
                 )
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label)
+                            .foregroundStyle(isEnabled ? .primary : .secondary)
+                        Text(displaySubtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    Image(systemName: "pencil")
+                        .font(.subheadline)
+                        .foregroundStyle(
+                            isEnabled ? AnyShapeStyle(TintShapeStyle.tint) : AnyShapeStyle(Color.secondary)
+                        )
+                }
             }
+            .disabled(!isEnabled)
+            .accessibilityLabel("编辑 \(label)")
         }
+    }
+
+    private func initializeIfNeeded() async {
+        guard viewModel == nil else { return }
+        viewModel = SourcesViewModel(sourceRepository: container.sourceRepository)
+    }
+
+    private func loadSettings() async {
+        await initializeIfNeeded()
+        guard let viewModel else { return }
+        isLoadingSettings = true
+        defer { isLoadingSettings = false }
+        await viewModel.load()
+        if let updated = await viewModel.sources.first(where: { $0.manifest.id == sourceId }) {
+            source = updated
+        }
+        guard source.enabled else {
+            declarations = []
+            values = [:]
+            errorMessage = nil
+            return
+        }
+        do {
+            try await viewModel.loadSettings(sourceId: sourceId)
+            declarations = await viewModel.selectedSettingDeclarations
+            values = await viewModel.selectedSettings
+            errorMessage = nil
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func setEnabled(_ enabled: Bool) async {
+        await initializeIfNeeded()
+        guard let viewModel else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await viewModel.setEnabled(sourceId: sourceId, enabled: enabled)
+            if let updated = await viewModel.sources.first(where: { $0.manifest.id == sourceId }) {
+                source = updated
+            }
+            if source.enabled {
+                try await viewModel.loadSettings(sourceId: sourceId)
+                declarations = await viewModel.selectedSettingDeclarations
+                values = await viewModel.selectedSettings
+            } else {
+                declarations = []
+                values = [:]
+            }
+            errorMessage = nil
+            onSourceUpdated?()
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func saveSetting(key: String, value: JSONValue?) async {
+        await initializeIfNeeded()
+        guard let viewModel else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await viewModel.saveSetting(sourceId: sourceId, key: key, value: value)
+            try? await viewModel.loadSettings(sourceId: sourceId)
+            declarations = await viewModel.selectedSettingDeclarations
+            values = await viewModel.selectedSettings
+            errorMessage = nil
+        } catch {
+            showStatus("\(error)", kind: .warning)
+        }
+    }
+
+    private func runAction(key: String, values: [String: JSONValue]) async {
+        await initializeIfNeeded()
+        guard let viewModel else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let result = try await viewModel.runAction(sourceId: sourceId, key: key, values: values)
+            try await viewModel.loadSettings(sourceId: sourceId)
+            declarations = await viewModel.selectedSettingDeclarations
+            self.values = await viewModel.selectedSettings
+            errorMessage = nil
+            if let message = result.objectValue?["message"]?.stringValue ?? result.stringValue,
+                !message.isEmpty
+            {
+                let isFailure = message.contains("失败") || message.contains("错误") || message.contains("异常")
+                showStatus(message, kind: isFailure ? .warning : .info)
+            }
+        } catch {
+            try? await viewModel.loadSettings(sourceId: sourceId)
+            declarations = await viewModel.selectedSettingDeclarations
+            self.values = await viewModel.selectedSettings
+            showStatus("\(error)", kind: .warning)
+        }
+    }
+
+    private func removeSource() async {
+        await initializeIfNeeded()
+        guard let viewModel else { return }
+        isBusy = true
+        defer { isBusy = false }
+        let removedName = source.manifest.name
+        do {
+            try await viewModel.remove(sourceId: sourceId)
+            onSourceRemoved?(removedName)
+            dismiss()
+        } catch {
+            errorMessage = "\(error)"
+        }
+    }
+
+    private func commitTextEdit(_ field: EditingTextField) {
+        do {
+            let normalized = try SourceConstraints.normalizeSourceSetting(field.declaration, value: .string(editingDraft))
+            editingField = nil
+            Task { await saveSetting(key: field.key, value: normalized ?? .string(editingDraft)) }
+        } catch {
+            editingField = nil
+            showStatus("\(error)", kind: .warning)
+        }
+    }
+
+    private func showStatus(_ message: String, kind: SourceStatusToast.Kind = .info) {
+        statusToastTask?.cancel()
+        statusToast = SourceStatusToast(message: message, kind: kind)
+        statusToastTask = Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            statusToast = nil
+        }
+    }
+
+    private func dismissStatusToast() {
+        statusToastTask?.cancel()
+        statusToastTask = nil
+        statusToast = nil
     }
 }
 
