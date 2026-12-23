@@ -520,6 +520,31 @@ public actor DownloadFileStore {
         FileManager.default.fileExists(atPath: pageURL(downloadId: downloadId, pageIndex: pageIndex).path)
     }
 
+    public func existingPages(downloadId: String, pageCount: Int) -> Set<Int> {
+        guard pageCount > 0 else { return [] }
+        let dir = rootDirectory.appendingPathComponent(downloadId, isDirectory: true)
+        guard
+            let urls = try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.fileSizeKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
+            return []
+        }
+        var found: Set<Int> = []
+        found.reserveCapacity(min(urls.count, pageCount))
+        for url in urls where url.pathExtension == "page" {
+            let stem = url.deletingPathExtension().lastPathComponent
+            guard let index = Int(stem), index >= 0, index < pageCount else { continue }
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size > 0 {
+                found.insert(index)
+            }
+        }
+        return found
+    }
+
     public func deleteDownload(_ downloadId: String) {
         let dir = rootDirectory.appendingPathComponent(downloadId, isDirectory: true)
         try? FileManager.default.removeItem(at: dir)

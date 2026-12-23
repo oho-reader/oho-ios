@@ -29,6 +29,9 @@ public typealias DownloadChapterLoader =
         _ chapter: ChapterInfo
     ) async throws -> DownloadLoadedChapter
 
+public typealias DownloadRetryDelay = @Sendable (_ nanoseconds: UInt64) async throws -> Void
+public typealias DownloadPageValidator = @Sendable (_ data: Data) async throws -> Void
+
 // MARK: - Offline ChapterContent
 
 private struct DownloadedChapterContent: ChapterContent {
@@ -59,6 +62,17 @@ public actor DownloadRepository {
     public let preferences: DownloadPreferences
     public let sourceRepository: SourceRepository?
     private let chapterLoader: DownloadChapterLoader?
+    private let retryDelay: DownloadRetryDelay
+    private let validatePage: DownloadPageValidator?
+
+    private static let rateLimitBackoffMs: [UInt64] = [2_000, 4_000, 8_000, 16_000, 30_000]
+    private static let maxTransientAttempts = 3
+    private static let transientSourceErrorCodes: Set<String> = [
+        "timeout",
+        "networkError",
+        "busy",
+        "imageServerError",
+    ]
 
     private var cachedTasks: [DownloadTask] = []
     private var cachedDownloaded: [ChapterDownloadInfo] = []
@@ -76,7 +90,9 @@ public actor DownloadRepository {
         preferences: DownloadPreferences,
         sourceRepository: SourceRepository? = nil,
         chapterLoader: DownloadChapterLoader? = nil,
-        initialConnectivity: NetworkConnectivity = .wifi
+        initialConnectivity: NetworkConnectivity = .wifi,
+        retryDelay: @escaping DownloadRetryDelay = { try await Task.sleep(nanoseconds: $0) },
+        validatePage: DownloadPageValidator? = nil
     ) {
         self.store = store
         self.fileStore = fileStore
@@ -85,6 +101,8 @@ public actor DownloadRepository {
         self.sourceRepository = sourceRepository
         self.chapterLoader = chapterLoader
         self.connectivity = initialConnectivity
+        self.retryDelay = retryDelay
+        self.validatePage = validatePage
     }
 
     public func initialize() async throws {
@@ -459,20 +477,46 @@ public actor DownloadRepository {
                 chapter: task.content.chapter,
                 pageCount: pageCount
             )
+
+            // Resume from already-checkpointed pages on disk instead of restarting from page 0.
+            let existing = await fileStore.existingPages(downloadId: task.id, pageCount: pageCount)
+            var missing: [Int] = []
+            missing.reserveCapacity(pageCount)
+            for index in 0..<pageCount {
+                try Task.checkCancellation()
+                if !existing.contains(index) {
+                    missing.append(index)
+                    continue
+                }
+                if let validatePage {
+                    if let saved = await fileStore.readPage(downloadId: task.id, pageIndex: index) {
+                        do {
+                            try await validatePage(saved)
+                        } catch {
+                            missing.append(index)
+                        }
+                    } else {
+                        missing.append(index)
+                    }
+                }
+            }
+
+            var completedCount = pageCount - missing.count
             updateCachedTask(id: task.id) { current in
-                current.update(content: updatedInfo, state: .downloading, completed: 0, clearError: true)
+                current.update(content: updatedInfo, state: .downloading, completed: completedCount, clearError: true)
             }
             if let current = cachedTasks.first(where: { $0.id == task.id }) {
                 try await store.upsertTask(current)
             }
 
-            for index in 0..<pageCount {
+            for index in missing {
                 try Task.checkCancellation()
-                let data = try await loaded.fetchPage(index)
+                let data = try await fetchPageWithRetry(index: index, loaded: loaded)
                 try Task.checkCancellation()
                 try await fileStore.writePage(downloadId: task.id, pageIndex: index, data: data)
+                completedCount += 1
                 updateCachedTask(id: task.id) { current in
-                    current.update(completed: index + 1)
+                    current.update(completed: completedCount)
                 }
                 if let current = cachedTasks.first(where: { $0.id == task.id }) {
                     try? await store.upsertTask(current)
@@ -480,6 +524,10 @@ public actor DownloadRepository {
             }
 
             try Task.checkCancellation()
+            let finalExisting = await fileStore.existingPages(downloadId: task.id, pageCount: pageCount)
+            if finalExisting.count != pageCount {
+                throw LibraryValidationError("章节图片不完整")
+            }
             try await store.publishDownload(taskId: task.id, info: updatedInfo)
             cachedTasks.removeAll { $0.id == task.id }
             cachedDownloaded.removeAll { $0.id == updatedInfo.id }
@@ -499,6 +547,71 @@ public actor DownloadRepository {
                 try? await store.upsertTask(current)
             }
         }
+    }
+
+    private func fetchPageWithRetry(
+        index: Int,
+        loaded: DownloadLoadedChapter
+    ) async throws -> Data {
+        var transientAttempt = 1
+        var rateLimitRetries = 0
+
+        while true {
+            try Task.checkCancellation()
+            do {
+                let data = try await loaded.fetchPage(index)
+                if let validatePage {
+                    try await validatePage(data)
+                }
+                return data
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let rateLimited = isRateLimitedOrUnavailable(error)
+                let canRetry: Bool
+                let baseDelayMs: UInt64
+
+                if rateLimited, rateLimitRetries < Self.rateLimitBackoffMs.count {
+                    canRetry = true
+                    baseDelayMs = Self.rateLimitBackoffMs[rateLimitRetries]
+                    rateLimitRetries += 1
+                } else if !rateLimited, transientAttempt < Self.maxTransientAttempts, isTransientError(error) {
+                    canRetry = true
+                    baseDelayMs = UInt64(1_000 * (1 << (transientAttempt - 1)))
+                    transientAttempt += 1
+                } else {
+                    canRetry = false
+                    baseDelayMs = 0
+                }
+
+                guard canRetry else {
+                    throw error
+                }
+
+                let jitterMs = UInt64.random(in: 0...250)
+                try await retryDelay((baseDelayMs + jitterMs) * 1_000_000)
+            }
+        }
+    }
+
+    private func isRateLimitedOrUnavailable(_ error: Error) -> Bool {
+        if let sourceError = error as? SourceException, let status = sourceError.httpStatus {
+            return status == 503 || status == 429
+        }
+        return false
+    }
+
+    private func isTransientError(_ error: Error) -> Bool {
+        if let sourceError = error as? SourceException {
+            if let status = sourceError.httpStatus, (500...599).contains(status) {
+                return true
+            }
+            return Self.transientSourceErrorCodes.contains(sourceError.code)
+        }
+        if error is HTTPClientError || error is URLError {
+            return true
+        }
+        return false
     }
 
     private func updateCachedTask(id: String, mutate: (inout DownloadTask) -> Void) {

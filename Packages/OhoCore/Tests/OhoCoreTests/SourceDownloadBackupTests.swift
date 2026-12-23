@@ -376,6 +376,159 @@ struct DownloadRepositoryTests {
 
         await repo.close()
     }
+
+    @Test("automatically retries HTTP 503 imageServerError and transient errors with backoff")
+    func retriesImageServerErrorAndTransientFailures() async throws {
+        let root = try makeTempDir("downloads-retry")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = DownloadPreferences(store: InMemoryPreferencesStore())
+        let fileStore = DownloadFileStore(rootDirectory: root.appendingPathComponent("pages"))
+        let coverStore = DownloadCoverStore(rootDirectory: root.appendingPathComponent("covers"))
+
+        actor AttemptRecorder {
+            var callsByPage: [Int: Int] = [:]
+            var delaysNs: [UInt64] = []
+
+            func nextAttempt(for page: Int) -> Int {
+                let next = (callsByPage[page] ?? 0) + 1
+                callsByPage[page] = next
+                return next
+            }
+
+            func recordDelay(_ ns: UInt64) {
+                delaysNs.append(ns)
+            }
+        }
+
+        let recorder = AttemptRecorder()
+        let repo = DownloadRepository(
+            store: db.downloads,
+            fileStore: fileStore,
+            coverStore: coverStore,
+            preferences: prefs,
+            chapterLoader: { _, _ in
+                DownloadLoadedChapter(
+                    pages: [.object(["i": .int(0)]), .object(["i": .int(1)])],
+                    fetchPage: { index in
+                        let attempt = await recorder.nextAttempt(for: index)
+                        if index == 0 && attempt <= 3 {
+                            throw SourceException.imageHttp(503)
+                        }
+                        if index == 1 && attempt == 1 {
+                            throw SourceException.imageHttp(502)
+                        }
+                        return Data([UInt8(index + 1), 0xFF])
+                    }
+                )
+            },
+            initialConnectivity: .wifi,
+            retryDelay: { ns in
+                await recorder.recordDelay(ns)
+            }
+        )
+
+        let comic = ComicSummary(sourceId: "hitomi", id: "h1", title: "Hitomi Gallery")
+        let chapter = ChapterInfo(id: "gallery", title: "Gallery", order: 0)
+        _ = try await repo.enqueue(comic: comic, chapter: chapter, pageCount: 2)
+        await repo.waitForActiveTasks()
+
+        #expect(await repo.tasks().isEmpty)
+        #expect(await repo.contains(comic: comic.identity, chapterId: "gallery"))
+        #expect(await recorder.callsByPage[0] == 4)
+        #expect(await recorder.callsByPage[1] == 2)
+        let delays = await recorder.delaysNs
+        #expect(delays.count == 4)
+        // 503 backoff sequence: 2s, 4s, 8s (+ <=250ms jitter), then 502 backoff: 1s (+ <=250ms jitter).
+        #expect(delays[0] >= 2_000_000_000 && delays[0] <= 2_250_000_000)
+        #expect(delays[1] >= 4_000_000_000 && delays[1] <= 4_250_000_000)
+        #expect(delays[2] >= 8_000_000_000 && delays[2] <= 8_250_000_000)
+        #expect(delays[3] >= 1_000_000_000 && delays[3] <= 1_250_000_000)
+
+        await repo.close()
+    }
+
+    @Test("resuming a failed download skips already-downloaded pages on disk")
+    func resumeSkipsExistingCheckpointedPages() async throws {
+        let root = try makeTempDir("downloads-resume")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = DownloadPreferences(store: InMemoryPreferencesStore())
+        let fileStore = DownloadFileStore(rootDirectory: root.appendingPathComponent("pages"))
+        let coverStore = DownloadCoverStore(rootDirectory: root.appendingPathComponent("covers"))
+
+        actor FetchController {
+            var failPage2 = true
+            var fetchedIndices: [Int] = []
+
+            func fetch(_ index: Int) throws -> Data {
+                fetchedIndices.append(index)
+                if index == 2 && failPage2 {
+                    // Non-retryable 404 forces task failure after pages 0 and 1 are checkpointed.
+                    throw SourceException.imageHttp(404)
+                }
+                return Data([0x10, UInt8(index)])
+            }
+
+            func allowPage2() {
+                failPage2 = false
+            }
+        }
+
+        let controller = FetchController()
+        let repo = DownloadRepository(
+            store: db.downloads,
+            fileStore: fileStore,
+            coverStore: coverStore,
+            preferences: prefs,
+            chapterLoader: { _, _ in
+                DownloadLoadedChapter(
+                    pages: [
+                        .object(["i": .int(0)]),
+                        .object(["i": .int(1)]),
+                        .object(["i": .int(2)]),
+                        .object(["i": .int(3)]),
+                    ],
+                    fetchPage: { index in
+                        try await controller.fetch(index)
+                    }
+                )
+            },
+            initialConnectivity: .wifi,
+            retryDelay: { _ in }
+        )
+
+        let comic = ComicSummary(sourceId: "hitomi", id: "h2", title: "Resume Gallery")
+        let chapter = ChapterInfo(id: "gallery", title: "Gallery", order: 0)
+        _ = try await repo.enqueue(comic: comic, chapter: chapter, pageCount: 4)
+        await repo.waitForActiveTasks()
+
+        let failedTasks = await repo.tasks()
+        #expect(failedTasks.count == 1)
+        #expect(failedTasks[0].state == .failed)
+        #expect(failedTasks[0].completed == 2)
+        #expect(await controller.fetchedIndices == [0, 1, 2])
+
+        // Resume after fixing page 2 -> should only fetch pages 2 and 3, never re-downloading 0 and 1.
+        await controller.allowPage2()
+        try await repo.resume(taskId: failedTasks[0].id)
+        await repo.waitForActiveTasks()
+
+        #expect(await repo.tasks().isEmpty)
+        #expect(await repo.contains(comic: comic.identity, chapterId: "gallery"))
+        #expect(await controller.fetchedIndices == [0, 1, 2, 2, 3])
+
+        let downloaded = try #require(await repo.downloaded().first)
+        let content = try #require(await repo.chapterContent(downloadId: downloaded.id))
+        #expect(content.pageCount == 4)
+        for i in 0..<4 {
+            #expect(try await content.readPage(i) == Data([0x10, UInt8(i)]))
+        }
+
+        await repo.close()
+    }
 }
 
 // MARK: - BackupRepository Tests
