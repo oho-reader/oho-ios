@@ -26,68 +26,6 @@ private func makeScriptData(id: String, name: String, version: String = "1.0.0")
     return Data(script.utf8)
 }
 
-private final class StubHTTPTransport: HTTPTransport, @unchecked Sendable {
-    private let handler: @Sendable (HTTPRequestOptions) async throws -> HTTPResponseData
-
-    init(_ handler: @escaping @Sendable (HTTPRequestOptions) async throws -> HTTPResponseData) {
-        self.handler = handler
-    }
-
-    func send(_ request: HTTPRequestOptions) async throws -> HTTPResponseData {
-        try await handler(request)
-    }
-}
-
-private actor ScriptedJSRuntime: JSRuntime {
-    typealias InvokeHandler = @Sendable (String, JSONValue) async throws -> JSONValue
-
-    private let descriptor: JSONValue
-    private let invokeHandler: InvokeHandler
-
-    init(descriptor: JSONValue, invokeHandler: @escaping InvokeHandler) {
-        self.descriptor = descriptor
-        self.invokeHandler = invokeHandler
-    }
-
-    func load(script: String, host: @escaping SourceHostHandler) async throws -> JSONValue {
-        descriptor
-    }
-
-    func invoke(method: String, args: SourceHostBridgeValue) async throws -> SourceHostBridgeValue {
-        let payload = args.jsonValue ?? .null
-        let result = try await invokeHandler(method, payload)
-        return .json(result)
-    }
-
-    var isClosed = false
-
-    func close() async {
-        isClosed = true
-    }
-}
-
-private actor ScriptedJSRuntimeFactory: JSRuntimeFactory {
-    private var descriptors: [String: JSONValue]
-    private var handlers: [String: ScriptedJSRuntime.InvokeHandler]
-
-    init(
-        descriptors: [String: JSONValue],
-        handlers: [String: ScriptedJSRuntime.InvokeHandler]
-    ) {
-        self.descriptors = descriptors
-        self.handlers = handlers
-    }
-
-    func start(sourceId: String) async throws -> any JSRuntime {
-        guard let descriptor = descriptors[sourceId],
-            let handler = handlers[sourceId]
-        else {
-            throw SourceException(code: "notFound", message: "No mock runtime for \(sourceId)")
-        }
-        return ScriptedJSRuntime(descriptor: descriptor, invokeHandler: handler)
-    }
-}
-
 private actor CallCounter {
     private(set) var count = 0
     private(set) var batches: [[String]] = []

@@ -315,7 +315,7 @@ struct DirectoryAndProgressTests {
 
         async let a: Void = directory.loadNext()
         async let b: Void = directory.loadNext()
-        try await (a, b)
+        _ = try await (a, b)
         #expect(await fetchCount.value() == 1)
         #expect(await directory.items.map(\.id) == ["c1", "c2"])
 

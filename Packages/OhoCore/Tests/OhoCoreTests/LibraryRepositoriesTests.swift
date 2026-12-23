@@ -5,54 +5,6 @@ import Testing
 
 // MARK: - Test Doubles
 
-private actor MockAppPrivacyService: AppPrivacyService {
-    var enabled: Bool
-    var revealCount = 0
-
-    init(enabled: Bool = false) {
-        self.enabled = enabled
-    }
-
-    func isEnabled() async throws -> Bool {
-        enabled
-    }
-
-    func setEnabled(_ enabled: Bool) async throws {
-        self.enabled = enabled
-    }
-
-    func reveal() async {
-        revealCount += 1
-    }
-}
-
-private actor MockBiometricAuthService: BiometricAuthService {
-    var available = true
-    var nextResult = true
-    var shouldThrow = false
-    var reasons: [String] = []
-
-    func canAuthenticate() async -> Bool {
-        available
-    }
-
-    func authenticate(reason: String) async throws -> Bool {
-        reasons.append(reason)
-        if shouldThrow {
-            throw LibraryValidationError("Auth failed")
-        }
-        return nextResult
-    }
-
-    func setNextResult(_ value: Bool) {
-        nextResult = value
-    }
-
-    func setShouldThrow(_ value: Bool) {
-        shouldThrow = value
-    }
-}
-
 private actor ConcurrencyTracker {
     var current = 0
     var maxObserved = 0

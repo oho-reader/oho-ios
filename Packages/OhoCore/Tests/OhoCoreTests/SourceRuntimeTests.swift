@@ -5,30 +5,6 @@ import Testing
 
 // MARK: - Test Doubles
 
-private final class StubHTTPTransport: HTTPTransport, @unchecked Sendable {
-    private let lock = NSLock()
-    private var handler: @Sendable (HTTPRequestOptions) async throws -> HTTPResponseData
-    private var recordedRequests: [HTTPRequestOptions] = []
-
-    init(_ handler: @escaping @Sendable (HTTPRequestOptions) async throws -> HTTPResponseData) {
-        self.handler = handler
-    }
-
-    func send(_ request: HTTPRequestOptions) async throws -> HTTPResponseData {
-        let currentHandler = lock.withLock {
-            recordedRequests.append(request)
-            return handler
-        }
-        return try await currentHandler(request)
-    }
-
-    var requests: [HTTPRequestOptions] {
-        lock.lock()
-        defer { lock.unlock() }
-        return recordedRequests
-    }
-}
-
 private actor MockWebViewService: SourceWebViewService {
     private let budget: SourceCallBudget
     private(set) var wasPausedDuringOpen = false
