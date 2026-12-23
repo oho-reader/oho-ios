@@ -81,6 +81,7 @@ public final class ReaderViewportController: UIViewController {
     private static let zoomScaleTarget: CGFloat = 2.5
     private static let maxZoomScale: CGFloat = 4.0
     private static let chapterPullThreshold: CGFloat = 80.0
+    private static let temporaryZoomAnimationDuration: TimeInterval = 0.22
 
     fileprivate var tapToTurn = false
     fileprivate var doubleTapZoom = true
@@ -279,7 +280,7 @@ public final class ReaderViewportController: UIViewController {
         doubleTapGesture.isEnabled = doubleTapZoom
         longPressGesture.isEnabled = longPressZoom && pendingOffset <= 0
         if !longPressZoom && isTemporaryZoom {
-            endTemporaryZoom()
+            endTemporaryZoom(animated: false)
         }
         if doubleTapZoom {
             singleTapGesture.require(toFail: doubleTapGesture)
@@ -477,7 +478,13 @@ public final class ReaderViewportController: UIViewController {
             let w = zoomScrollView.bounds.width / scale
             let h = zoomScrollView.bounds.height / scale
             let rect = CGRect(x: point.x - w / 2, y: point.y - h / 2, width: w, height: h)
-            zoomScrollView.zoom(to: rect, animated: false)
+            UIView.animate(
+                withDuration: Self.temporaryZoomAnimationDuration,
+                delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+            ) {
+                self.zoomScrollView.zoom(to: rect, animated: false)
+            }
 
         case .changed:
             guard isTemporaryZoom else { return }
@@ -508,24 +515,50 @@ public final class ReaderViewportController: UIViewController {
             }
 
         case .ended, .cancelled, .failed:
-            endTemporaryZoom()
+            endTemporaryZoom(animated: true)
 
         default:
             break
         }
     }
 
-    private func endTemporaryZoom() {
+    private func endTemporaryZoom(animated: Bool = true) {
         guard isTemporaryZoom else { return }
         isTemporaryZoom = false
-        zoomScrollView.setZoomScale(beforeTemporaryZoomScale, animated: false)
-        zoomScrollView.contentOffset = beforeTemporaryZoomOffset
-        if mode == .continuous {
-            collectionView.contentOffset = beforeTemporaryListOffset
-        }
-        updateZoomLockState()
-        if mode == .continuous {
-            handleContinuousScroll()
+        let targetScale = beforeTemporaryZoomScale
+        let targetZoomOffset = beforeTemporaryZoomOffset
+        let targetListOffset = beforeTemporaryListOffset
+        let isContinuous = mode == .continuous
+
+        if animated {
+            UIView.animate(
+                withDuration: Self.temporaryZoomAnimationDuration,
+                delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+            ) {
+                self.zoomScrollView.setZoomScale(targetScale, animated: false)
+                self.zoomScrollView.contentOffset = targetZoomOffset
+                if isContinuous {
+                    self.collectionView.contentOffset = targetListOffset
+                }
+            } completion: { _ in
+                guard !self.isTemporaryZoom else { return }
+                self.updateZoomLockState()
+                if isContinuous {
+                    self.handleContinuousScroll()
+                }
+            }
+            updateZoomLockState()
+        } else {
+            zoomScrollView.setZoomScale(targetScale, animated: false)
+            zoomScrollView.contentOffset = targetZoomOffset
+            if isContinuous {
+                collectionView.contentOffset = targetListOffset
+            }
+            updateZoomLockState()
+            if isContinuous {
+                handleContinuousScroll()
+            }
         }
     }
 
