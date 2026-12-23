@@ -191,15 +191,15 @@ struct AppBootstrapView: View {
     }
 
     private var loadingView: some View {
-        VStack(spacing: 16) {
-            ProgressView()
-                .controlSize(.large)
-            Text("正在启动 Oho...")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+        ZStack {
+            Color("LaunchBackground")
+                .ignoresSafeArea()
+            Image("LaunchImage")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 144, height: 144)
+                .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemBackground))
     }
 
     private func startupErrorView(message: String) -> some View {
