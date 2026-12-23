@@ -8,13 +8,13 @@ Native iOS comic reader with 100% feature parity with `oho` (`d:\Projects\oho`) 
   - `Domain/` — Models, enums, validation (`SourceConstraints`), `ChapterDirectory`, `ReadingProgressWriter`, `ComicProjection`, `NaturalCompare`, `HTTPCookies`, `SourceManifest`.
   - `Preferences/` — `PreferencesStore` protocol + in-memory/JSON store + all 23 typed preference controllers.
   - `Persistence/` — Store protocols for all 17 tables + in-memory/file-backed reference stores (for cross-platform tests & previews).
-  - `Services/` — Pure Swift `CryptoService` (MD5, SHA256, HMAC-SHA256, PBKDF2-HMAC-SHA256, AES-ECB, AES-256-GCM), `BackupEncryption` (`OHOENC\x01`), `BackupArchive`, `ComicInfoXML`, `CookieJar`, `HTTPClient` protocol + rate-limited redirect-safe client, `JSRuntime` protocol + `SourceHost` + `SourceInstance` + `SourceContract`, `HTMLQueryService` protocol + basic engine, `ImageHostService` protocol, `Caches` (`ComicCache`, `CoverCache`, `DownloadFiles`, `FavoriteImages`, `ImportedComicFiles`), `AppLog` (JSONL rotating + redaction), `TagTranslation` (`TagDictionary`, `TagSuggestionEngine`).
+  - `Services/` — Pure Swift services: flat top-level single-file modules (`DiskCaches`, `AppLog`, `HTMLQueryService`, `ImageHostService`, `TagTranslationService`) plus grouped multi-file modules (`Archive/`, `Crypto/`, `Network/`, `Sources/`).
   - `Repositories/` — All 24 repositories matching `oho` responsibilities.
   - `ViewModels/` — Decoupled presentation state & actions for every screen (`Sendable` state + observable/async controllers).
 - `Packages/OhoCore/Tests/OhoCoreTests/` — Swift Testing (`import Testing`) test suites running on Windows (`swift test`).
 - `App/` — Native iOS SwiftUI app (Apple HIG style, same layout & full feature parity) + Apple SDK adapters:
   - `Adapters/` — `SQLiteDatabase` (`SQLite3`), `JavaScriptCoreRuntime` (`JavaScriptCore`), `SwiftSoupHTMLQueryService` (`SwiftSoup`), `CoreGraphicsImageHost` (`CoreGraphics`/`ImageIO`), `KeychainSourceSecrets` (`Security`), `BiometricAppPrivacy` (`LocalAuthentication`), `NetworkConnectivityMonitor` (`Network`), `WKWebViewSourceSession` (`WebKit`), `PhotosGallerySaver` (`Photos`), `DocumentPickerIO` (`UniformTypeIdentifiers`).
-  - `Views/` — All SwiftUI views & components.
+  - `Views/` — Flat top-level single-screen views (`AppShellView`, `HomeView`, `BackupView`, `DiagnosticsView`) plus cohesive multi-file feature directories (`ComicDetail/`, `Components/`, `Discovery/`, `Downloads/`, `Favorites/`, `Library/`, `Local/`, `Reader/`, `Settings/`, `Sources/`).
   - `Resources/` — `Info.plist`, `Assets.xcassets`.
 - `project.yml` — XcodeGen specification for macOS/iOS build (only 1 external SPM dependency: `SwiftSoup`).
 
