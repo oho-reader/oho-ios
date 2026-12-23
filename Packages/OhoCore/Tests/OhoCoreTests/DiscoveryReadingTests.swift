@@ -341,6 +341,91 @@ struct ComicAndReadingTests {
         #expect(d1.summary.title == d2.summary.title)
     }
 
+    @Test("cover resolves missing coverUrl via details, retries 503, and caches explicit no-cover")
+    func coverResolutionAndRetry() async throws {
+        let root = try makeTempDirectory("cover-resolve")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let detailCalls = CallCounter()
+        let coverAttempts = CallCounter()
+
+        let transport = StubHTTPTransport { req in
+            if req.url.absoluteString == "https://example.com/resolved-cover.jpg" {
+                let attempt = await coverAttempts.increment()
+                if attempt == 1 {
+                    return HTTPResponseData(statusCode: 503, url: req.url, body: Data())
+                }
+                return HTTPResponseData(statusCode: 200, url: req.url, body: Data("COVER_BYTES".utf8))
+            }
+            return HTTPResponseData(statusCode: 404, url: req.url, body: Data())
+        }
+
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeFullDescriptor()],
+            handlers: [
+                "alpha": { method, args in
+                    if method == "getComic" {
+                        _ = await detailCalls.increment()
+                        let comicId = args.objectValue?["comicId"]?.stringValue ?? ""
+                        if comicId == "c-with-cover" {
+                            return .object([
+                                "id": .string("c-with-cover"),
+                                "title": .string("Imported Comic"),
+                                "coverUrl": .string("https://example.com/resolved-cover.jpg"),
+                                "chapters": .array([]),
+                            ])
+                        }
+                        return .object([
+                            "id": .string(comicId),
+                            "title": .string("No Cover Comic"),
+                            "chapters": .array([]),
+                        ])
+                    }
+                    return .null
+                }
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources", isDirectory: true),
+            registry: registry,
+            runtimeFactory: factory,
+            httpTransport: transport
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let snapshotRepo = ComicSnapshotRepository(store: db.snapshots)
+        let comicRepo = ComicRepository(
+            sourceRepository: sourceRepo,
+            comicCache: ComicCache(),
+            coverCache: CoverCache(),
+            snapshotRepository: snapshotRepo,
+            coverRetryDelay: { _ in }
+        )
+
+        // 1. Imported favorite with nil coverUrl resolves via getComic and retries transient 503.
+        let importedWithoutCover = ComicSummary(sourceId: "alpha", id: "c-with-cover", title: "Imported Comic")
+        let bytes = try await comicRepo.cover(for: importedWithoutCover)
+        #expect(bytes == Data("COVER_BYTES".utf8))
+        #expect(await coverAttempts.count == 2)
+
+        // 2. Subsequent cover call hits CoverCache via persisted snapshot without extra network calls.
+        let cachedBytes = try await comicRepo.cover(for: importedWithoutCover)
+        #expect(cachedBytes == Data("COVER_BYTES".utf8))
+        #expect(await coverAttempts.count == 2)
+
+        // 3. Comic explicitly returning no coverUrl is recorded so it does not re-fetch details repeatedly.
+        let noCoverComic = ComicSummary(sourceId: "alpha", id: "c-no-cover", title: "No Cover Comic")
+        let firstNil = try await comicRepo.cover(for: noCoverComic)
+        #expect(firstNil == nil)
+        let callsAfterFirst = await detailCalls.count
+        let secondNil = try await comicRepo.cover(for: noCoverComic)
+        #expect(secondNil == nil)
+        #expect(await detailCalls.count == callsAfterFirst)
+    }
+
     @Test("ReadingSession.prepare resumes saved history or falls back per policy")
     func readingSessionResumePolicies() async throws {
         let db = try InMemoryOhoDatabase()

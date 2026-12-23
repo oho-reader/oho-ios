@@ -340,6 +340,7 @@ public actor SourceRepository {
     public let log: AppLog?
 
     private var instances: [String: SourceInstance] = [:]
+    private var loadingTasks: [String: Task<SourceInstance, Error>] = [:]
     private var cookieJars: [String: CookieJar] = [:]
     private var initialized = false
 
@@ -411,33 +412,43 @@ public actor SourceRepository {
             }
             instances.removeValue(forKey: sourceId)
         }
-        guard let record = try await registry.findSource(id: sourceId) else {
-            throw SourceException(code: "notFound", message: "Source not installed: \(sourceId)")
-        }
-        guard record.enabled else {
-            throw SourceException(code: "disabled", message: "Source is disabled: \(sourceId)")
-        }
-        guard let manifestObj = (try? JSONValue.parse(string: record.manifestJson))?.objectValue else {
-            throw SourceException(code: "invalidManifest", message: "Corrupted manifest for \(sourceId)")
-        }
-        let manifest = SourceManifest(manifestObj)
-        let scriptURL = try validatedScriptURL(name: record.scriptName)
-        guard let scriptData = try? Data(contentsOf: scriptURL),
-            let script = String(data: scriptData, encoding: .utf8)
-        else {
-            throw SourceException(code: "notFound", message: "Script missing for \(sourceId)")
+        if let inFlight = loadingTasks[sourceId] {
+            return try await inFlight.value
         }
 
-        let jar = cookieJar(for: sourceId)
-        let host = makeHost(sourceId: sourceId, cookieJar: jar)
-        let instance = try await SourceInstance.load(
-            manifest: manifest,
-            script: script,
-            runtimeFactory: runtimeFactory,
-            host: host,
-            budget: host.budget
-        )
-        try await registry.saveDisplay(sourceId: sourceId, display: instance.descriptor.display)
+        let task = Task<SourceInstance, Error> {
+            guard let record = try await registry.findSource(id: sourceId) else {
+                throw SourceException(code: "notFound", message: "Source not installed: \(sourceId)")
+            }
+            guard record.enabled else {
+                throw SourceException(code: "disabled", message: "Source is disabled: \(sourceId)")
+            }
+            guard let manifestObj = (try? JSONValue.parse(string: record.manifestJson))?.objectValue else {
+                throw SourceException(code: "invalidManifest", message: "Corrupted manifest for \(sourceId)")
+            }
+            let manifest = SourceManifest(manifestObj)
+            let scriptURL = try validatedScriptURL(name: record.scriptName)
+            guard let scriptData = try? Data(contentsOf: scriptURL),
+                let script = String(data: scriptData, encoding: .utf8)
+            else {
+                throw SourceException(code: "notFound", message: "Script missing for \(sourceId)")
+            }
+
+            let jar = cookieJar(for: sourceId)
+            let host = makeHost(sourceId: sourceId, cookieJar: jar)
+            let instance = try await SourceInstance.load(
+                manifest: manifest,
+                script: script,
+                runtimeFactory: runtimeFactory,
+                host: host,
+                budget: host.budget
+            )
+            try await registry.saveDisplay(sourceId: sourceId, display: instance.descriptor.display)
+            return instance
+        }
+        loadingTasks[sourceId] = task
+        defer { loadingTasks.removeValue(forKey: sourceId) }
+        let instance = try await task.value
         instances[sourceId] = instance
         return instance
     }

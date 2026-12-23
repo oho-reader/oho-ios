@@ -24,6 +24,45 @@ private struct RemoteChapterContent: ChapterContent {
     }
 }
 
+// MARK: - Cover Concurrency Limiter
+
+private actor CoverConcurrencyLimiter {
+    private let limit: Int
+    private var active = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int = 4) {
+        self.limit = max(1, limit)
+    }
+
+    func run<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
+        await acquire()
+        defer { release() }
+        return try await operation()
+    }
+
+    private func acquire() async {
+        if active < limit {
+            active += 1
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    private func release() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            active = max(0, active - 1)
+        }
+    }
+}
+
+public typealias CoverRetryDelay = @Sendable (_ nanoseconds: UInt64) async throws -> Void
+
 // MARK: - ComicRepository
 
 /// Unified comic read access across local imports, offline downloads, and remote sources.
@@ -38,7 +77,19 @@ public actor ComicRepository {
     public let httpTransport: (any HTTPTransport)?
     public let log: AppLog?
 
+    private static let maxCoverRetryAttempts = 3
+    private static let retryableCoverErrorCodes: Set<String> = [
+        "busy",
+        "networkError",
+        "timeout",
+        "imageServerError",
+    ]
+
+    private let coverLimiter = CoverConcurrencyLimiter(limit: 4)
+    private let coverRetryDelay: CoverRetryDelay
     private var inFlightDetails: [String: Task<ComicDetails, Error>] = [:]
+    private var inFlightCovers: [String: Task<Data?, Error>] = [:]
+    private var explicitNoCoverKeys: Set<String> = []
 
     public init(
         sourceRepository: SourceRepository? = nil,
@@ -49,7 +100,8 @@ public actor ComicRepository {
         snapshotRepository: ComicSnapshotRepository? = nil,
         followingRepository: FollowingRepository? = nil,
         httpTransport: (any HTTPTransport)? = nil,
-        log: AppLog? = nil
+        log: AppLog? = nil,
+        coverRetryDelay: @escaping CoverRetryDelay = { try await Task.sleep(nanoseconds: $0) }
     ) {
         self.sourceRepository = sourceRepository
         self.importedComicsRepository = importedComicsRepository
@@ -60,6 +112,7 @@ public actor ComicRepository {
         self.followingRepository = followingRepository
         self.httpTransport = httpTransport
         self.log = log
+        self.coverRetryDelay = coverRetryDelay
     }
 
     public func details(identity: ComicIdentity, forceRefresh: Bool = false) async throws -> ComicDetails {
@@ -188,33 +241,128 @@ public actor ComicRepository {
         if let cached = await cachedCover(for: comic) {
             return cached
         }
-        guard let coverUrl = comic.coverUrl, !coverUrl.isEmpty, let key = Self.coverKey(for: comic) else {
+
+        let identityKey = comic.identity.key
+        if (comic.coverUrl?.isEmpty ?? true) && explicitNoCoverKeys.contains(identityKey) {
             return nil
         }
 
-        let data: Data
-        if let sourceRepository, let instance = try? await sourceRepository.load(sourceId: comic.sourceId) {
-            let spec: ImageRequestSpec
-            if await instance.supports(.resolveCover) {
-                spec = try await instance.resolveCover(coverUrl: coverUrl, comicId: comic.id)
+        if let existing = inFlightCovers[identityKey] {
+            return try await existing.value
+        }
+
+        let task = Task<Data?, Error> {
+            try await self.loadOrFetchRemoteCover(for: comic)
+        }
+        inFlightCovers[identityKey] = task
+        defer { inFlightCovers.removeValue(forKey: identityKey) }
+        return try await task.value
+    }
+
+    private func loadOrFetchRemoteCover(for comic: ComicSummary) async throws -> Data? {
+        var resolvedComic = comic
+        if resolvedComic.coverUrl?.isEmpty ?? true {
+            if let cachedDetail = await comicCache.getDetail(for: comic.identity),
+                let url = cachedDetail.summary.coverUrl, !url.isEmpty
+            {
+                resolvedComic = cachedDetail.summary
+            } else if let snapshot = try? await snapshotRepository?.load(identity: comic.identity),
+                let url = snapshot.coverUrl, !url.isEmpty
+            {
+                resolvedComic = snapshot
+            } else if sourceRepository != nil {
+                let fetchedDetails = try await coverLimiter.run {
+                    try await self.details(identity: comic.identity)
+                }
+                if let url = fetchedDetails.summary.coverUrl, !url.isEmpty {
+                    resolvedComic = fetchedDetails.summary
+                    explicitNoCoverKeys.remove(comic.identity.key)
+                } else {
+                    explicitNoCoverKeys.insert(comic.identity.key)
+                    return nil
+                }
             } else {
-                spec = ImageRequestSpec(url: coverUrl)
+                return nil
             }
-            guard let url = URL(string: spec.url) else {
-                throw SourceException(code: "invalidData", message: "Invalid cover URL: \(spec.url)")
+        } else {
+            explicitNoCoverKeys.remove(comic.identity.key)
+        }
+
+        if let cached = await cachedCover(for: resolvedComic) {
+            return cached
+        }
+        guard let coverUrl = resolvedComic.coverUrl, !coverUrl.isEmpty, let key = Self.coverKey(for: resolvedComic)
+        else {
+            return nil
+        }
+
+        let data = try await fetchRemoteCoverBytes(comic: resolvedComic, coverUrl: coverUrl)
+        try? await coverCache.put(key: key, data: data)
+        return data
+    }
+
+    private func fetchRemoteCoverBytes(comic: ComicSummary, coverUrl: String) async throws -> Data {
+        for attempt in 0..<Self.maxCoverRetryAttempts {
+            try Task.checkCancellation()
+            do {
+                return try await coverLimiter.run {
+                    try await self.fetchRemoteCoverOnce(comic: comic, coverUrl: coverUrl)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let canRetry = (attempt + 1) < Self.maxCoverRetryAttempts && Self.isRetryableCoverError(error)
+                guard canRetry else {
+                    throw error
+                }
+                let delayNs = UInt64(300 * (attempt + 1)) * 1_000_000
+                try await coverRetryDelay(delayNs)
             }
-            let response = try await instance.host.httpClient.send(
-                HTTPRequestOptions(
-                    url: url,
-                    method: "GET",
-                    headers: spec.headers,
-                    maxResponseBytes: HTTPRequestOptions.maxBinaryResponseBytes
+        }
+        throw SourceException(code: "requestFailed", message: "Cover fetch failed")
+    }
+
+    private func fetchRemoteCoverOnce(comic: ComicSummary, coverUrl: String) async throws -> Data {
+        if let sourceRepository {
+            do {
+                let instance = try await sourceRepository.load(sourceId: comic.sourceId)
+                let spec: ImageRequestSpec
+                if await instance.supports(.resolveCover) {
+                    spec = try await instance.resolveCover(coverUrl: coverUrl, comicId: comic.id)
+                } else {
+                    spec = ImageRequestSpec(url: coverUrl)
+                }
+                guard let url = URL(string: spec.url) else {
+                    throw SourceException(code: "invalidData", message: "Invalid cover URL: \(spec.url)")
+                }
+                let response = try await instance.host.httpClient.send(
+                    HTTPRequestOptions(
+                        url: url,
+                        method: "GET",
+                        headers: spec.headers,
+                        maxResponseBytes: HTTPRequestOptions.maxBinaryResponseBytes
+                    )
                 )
-            )
-            guard (200...299).contains(response.statusCode) else {
-                throw SourceException.imageHttp(response.statusCode)
+                guard (200...299).contains(response.statusCode) else {
+                    throw SourceException.imageHttp(response.statusCode)
+                }
+                return response.body
+            } catch let error as SourceException where error.code == "notFound" || error.code == "disabled" {
+                if let httpTransport, let url = URL(string: coverUrl) {
+                    let response = try await httpTransport.send(
+                        HTTPRequestOptions(
+                            url: url,
+                            method: "GET",
+                            maxResponseBytes: HTTPRequestOptions.maxBinaryResponseBytes
+                        )
+                    )
+                    guard (200...299).contains(response.statusCode) else {
+                        throw SourceException.imageHttp(response.statusCode)
+                    }
+                    return response.body
+                }
+                throw error
             }
-            data = response.body
         } else if let httpTransport, let url = URL(string: coverUrl) {
             let response = try await httpTransport.send(
                 HTTPRequestOptions(
@@ -226,13 +374,20 @@ public actor ComicRepository {
             guard (200...299).contains(response.statusCode) else {
                 throw SourceException.imageHttp(response.statusCode)
             }
-            data = response.body
+            return response.body
         } else {
-            return nil
+            throw SourceException(code: "notFound", message: "No source or HTTP transport available for cover")
         }
+    }
 
-        try? await coverCache.put(key: key, data: data)
-        return data
+    private static func isRetryableCoverError(_ error: Error) -> Bool {
+        if let sourceError = error as? SourceException {
+            if let status = sourceError.httpStatus {
+                return status >= 500 || status == 429
+            }
+            return retryableCoverErrorCodes.contains(sourceError.code)
+        }
+        return error is HTTPClientError || error is URLError
     }
 
     /// Fetches a comic preview thumbnail using the source's HTTP client (preserving cookies and declared headers).

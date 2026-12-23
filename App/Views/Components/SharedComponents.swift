@@ -521,13 +521,13 @@ struct ComicCoverImageView: View {
         "\(comic.identity.key)::\(comic.coverUrl ?? "")"
     }
 
-    private var hasCoverSource: Bool {
-        comic.sourceId == "local" || !(comic.coverUrl?.isEmpty ?? true)
+    private var loadTaskId: String {
+        "\(cacheKey)::\(container.sourceDisplays.count)"
     }
 
     var body: some View {
         let resolvedImage = (loadedKey == cacheKey ? image : nil) ?? CoverMemoryCache.shared.image(forKey: cacheKey)
-        let pendingLoad = hasCoverSource && resolvedImage == nil && (isLoading || attemptedKey != cacheKey)
+        let pendingLoad = resolvedImage == nil && (isLoading || attemptedKey != loadTaskId)
 
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -552,27 +552,23 @@ struct ComicCoverImageView: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(Color(.separator).opacity(0.35), lineWidth: 0.5)
         }
-        .task(id: cacheKey) {
-            await loadCover(for: cacheKey)
+        .task(id: loadTaskId) {
+            await loadCover(for: cacheKey, taskId: loadTaskId)
         }
     }
 
-    private func loadCover(for key: String) async {
+    private func loadCover(for key: String, taskId: String) async {
         if let cached = CoverMemoryCache.shared.image(forKey: key) {
             image = cached
             loadedKey = key
-            attemptedKey = key
-            return
-        }
-        guard hasCoverSource else {
-            attemptedKey = key
+            attemptedKey = taskId
             return
         }
         isLoading = true
         defer {
             isLoading = false
             if !Task.isCancelled {
-                attemptedKey = key
+                attemptedKey = taskId
             }
         }
         let maxPointSide = max(width ?? 128, height ?? 160)
