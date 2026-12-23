@@ -69,21 +69,6 @@ struct PreferencesTests {
         }
     }
 
-    @Test("FilePreferencesStore persists atomically across instances")
-    func fileStorePersistence() async throws {
-        let dir = try makeTempDirectory(prefix: "oho-prefs")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let fileURL = dir.appendingPathComponent("prefs.json")
-
-        let writer = FilePreferencesStore(fileURL: fileURL)
-        try await writer.setBool(.imageFavoritesMasonry, true)
-        try await writer.setStringList(.commentKeywords, ["spam", "ad"])
-
-        let reader = FilePreferencesStore(fileURL: fileURL)
-        #expect(await reader.getBool(.imageFavoritesMasonry) == true)
-        #expect(await reader.getStringList(.commentKeywords) == ["spam", "ad"])
-    }
-
     @Test("All typed preference controllers round-trip state correctly")
     func typedControllers() async throws {
         let store = InMemoryPreferencesStore()

@@ -808,24 +808,21 @@ public actor SQLiteDatabase {
         let pageOffset = sqlite3_column_double(stmt, 11)
         let completed = sqlite3_column_int64(stmt, 12) != 0
         let micros = sqlite3_column_int64(stmt, 13)
-        let snapshot = summaryJson.flatMap { raw in
-            (try? JSONValue.parse(string: raw).objectValue).flatMap {
-                try? ComicSummary.fromJSON(sourceId: source, $0)
-            }
-        }
-        return HistoryEntry(
+        let snapshot = PersistenceHydration.decodeSnapshot(sourceId: source, json: summaryJson)
+        let raw = HistoryEntry(
             identity: ComicIdentity(source, comicId),
             chapterId: chapterId,
             chapterNumber: chapterNumber,
             hasMultipleChapters: hasMultiple,
             title: title,
-            comicTitle: comicTitle ?? snapshot?.title,
-            coverUrl: coverUrl ?? snapshot?.coverUrl,
-            snapshot: snapshot,
+            comicTitle: comicTitle,
+            coverUrl: coverUrl,
+            snapshot: nil,
             pageCount: pageCount,
             position: ReadingPosition(pageIndex: pageIndex, pageOffset: pageOffset, completed: completed),
             lastReadAt: Date(timeIntervalSince1970: Double(micros) / 1_000_000.0)
         )
+        return PersistenceHydration.hydrateHistory(raw, snapshot: snapshot)
     }
 
     private func notifyHistory() {
@@ -943,19 +940,15 @@ public actor SQLiteDatabase {
             let summaryJson = columnText(stmt, index: 3)
             let coverUrl = columnText(stmt, index: 4)
             let micros = sqlite3_column_int64(stmt, 5)
-            let snapshot = summaryJson.flatMap { raw in
-                (try? JSONValue.parse(string: raw).objectValue).flatMap {
-                    try? ComicSummary.fromJSON(sourceId: source, $0)
-                }
-            }
-            result.append(
-                ReadLaterEntry(
-                    identity: ComicIdentity(source, comicId),
-                    title: snapshot?.title ?? title,
-                    coverUrl: coverUrl ?? snapshot?.coverUrl,
-                    snapshot: snapshot,
-                    addedAt: Date(timeIntervalSince1970: Double(micros) / 1_000_000.0)
-                ))
+            let snapshot = PersistenceHydration.decodeSnapshot(sourceId: source, json: summaryJson)
+            let raw = ReadLaterEntry(
+                identity: ComicIdentity(source, comicId),
+                title: title,
+                coverUrl: coverUrl,
+                snapshot: nil,
+                addedAt: Date(timeIntervalSince1970: Double(micros) / 1_000_000.0)
+            )
+            result.append(PersistenceHydration.hydrateReadLater(raw, snapshot: snapshot))
         }
         return result
     }

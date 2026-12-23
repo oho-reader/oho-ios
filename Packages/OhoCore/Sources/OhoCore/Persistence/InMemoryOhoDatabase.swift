@@ -133,26 +133,10 @@ public actor InMemoryOhoDatabase {
 
     private func seedSnapshotIfMissing(_ summary: ComicSummary) {
         let key = summary.identity.key
-        guard let existing = state.snapshots[key] else {
-            state.snapshots[key] = summary
-            return
-        }
-        let needsCover =
-            (existing.coverUrl == nil || existing.coverUrl?.isEmpty == true)
-            && (summary.coverUrl?.isEmpty == false)
-        let needsTitle = existing.title == summary.id && !summary.title.isEmpty && summary.title != summary.id
-        if needsCover || needsTitle {
-            state.snapshots[key] = ComicSummary(
-                sourceId: existing.sourceId,
-                id: existing.id,
-                title: needsTitle ? summary.title : existing.title,
-                coverUrl: needsCover ? summary.coverUrl : existing.coverUrl,
-                commentCount: existing.commentCount,
-                readingMode: existing.readingMode,
-                fields: existing.fields,
-                observed: existing.observed
-            )
-        }
+        state.snapshots[key] = PersistenceHydration.mergeSeedSnapshot(
+            existing: state.snapshots[key],
+            incoming: summary
+        )
     }
 
     private func cleanOrphanFavoriteComics() {
@@ -446,20 +430,7 @@ public actor InMemoryOhoDatabase {
     // MARK: - History Operations
 
     private func hydrateHistory(_ entry: HistoryEntry) -> HistoryEntry {
-        guard let summary = state.snapshots[entry.identity.key] else { return entry }
-        return HistoryEntry(
-            identity: entry.identity,
-            chapterId: entry.chapterId,
-            chapterNumber: entry.chapterNumber,
-            hasMultipleChapters: entry.hasMultipleChapters,
-            title: entry.title,
-            comicTitle: summary.title,
-            coverUrl: summary.coverUrl ?? entry.coverUrl,
-            snapshot: summary,
-            pageCount: entry.pageCount,
-            position: entry.position,
-            lastReadAt: entry.lastReadAt
-        )
+        PersistenceHydration.hydrateHistory(entry, snapshot: state.snapshots[entry.identity.key])
     }
 
     fileprivate func listHistory() -> [HistoryEntry] {
@@ -523,16 +494,7 @@ public actor InMemoryOhoDatabase {
     fileprivate func listReadLater() -> [ReadLaterEntry] {
         state.readLater.values
             .sorted { $0.addedAt > $1.addedAt }
-            .map { entry in
-                guard let summary = state.snapshots[entry.identity.key] else { return entry }
-                return ReadLaterEntry(
-                    identity: entry.identity,
-                    title: summary.title,
-                    coverUrl: summary.coverUrl ?? entry.coverUrl,
-                    snapshot: summary,
-                    addedAt: entry.addedAt
-                )
-            }
+            .map { PersistenceHydration.hydrateReadLater($0, snapshot: state.snapshots[$0.identity.key]) }
     }
 
     fileprivate func registerReadLaterWatcher(id: UUID, continuation: AsyncStream<[ReadLaterEntry]>.Continuation) {
@@ -573,10 +535,7 @@ public actor InMemoryOhoDatabase {
 
     fileprivate func listFollowing() -> [FollowingEntry] {
         state.following.values
-            .map { entry in
-                guard let summary = state.snapshots[entry.comic.identity.key] else { return entry }
-                return entry.withComic(summary)
-            }
+            .map { PersistenceHydration.hydrateFollowing($0, snapshot: state.snapshots[$0.comic.identity.key]) }
             .sorted { lhs, rhs in
                 if lhs.hasUpdates != rhs.hasUpdates { return lhs.hasUpdates && !rhs.hasUpdates }
                 return lhs.addedAt > rhs.addedAt
