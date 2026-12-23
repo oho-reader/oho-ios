@@ -26,68 +26,6 @@ private func makeScriptData(id: String, name: String, version: String = "1.0.0")
     return Data(script.utf8)
 }
 
-private final class StubHTTPTransport: HTTPTransport, @unchecked Sendable {
-    private let handler: @Sendable (HTTPRequestOptions) async throws -> HTTPResponseData
-
-    init(_ handler: @escaping @Sendable (HTTPRequestOptions) async throws -> HTTPResponseData) {
-        self.handler = handler
-    }
-
-    func send(_ request: HTTPRequestOptions) async throws -> HTTPResponseData {
-        try await handler(request)
-    }
-}
-
-private actor ScriptedJSRuntime: JSRuntime {
-    typealias InvokeHandler = @Sendable (String, JSONValue) async throws -> JSONValue
-
-    private let descriptor: JSONValue
-    private let invokeHandler: InvokeHandler
-
-    init(descriptor: JSONValue, invokeHandler: @escaping InvokeHandler) {
-        self.descriptor = descriptor
-        self.invokeHandler = invokeHandler
-    }
-
-    func load(script: String, host: @escaping SourceHostHandler) async throws -> JSONValue {
-        descriptor
-    }
-
-    func invoke(method: String, args: SourceHostBridgeValue) async throws -> SourceHostBridgeValue {
-        let payload = args.jsonValue ?? .null
-        let result = try await invokeHandler(method, payload)
-        return .json(result)
-    }
-
-    var isClosed = false
-
-    func close() async {
-        isClosed = true
-    }
-}
-
-private actor ScriptedJSRuntimeFactory: JSRuntimeFactory {
-    private let descriptors: [String: JSONValue]
-    private let handlers: [String: ScriptedJSRuntime.InvokeHandler]
-
-    init(
-        descriptors: [String: JSONValue],
-        handlers: [String: ScriptedJSRuntime.InvokeHandler]
-    ) {
-        self.descriptors = descriptors
-        self.handlers = handlers
-    }
-
-    func start(sourceId: String) async throws -> any JSRuntime {
-        guard let descriptor = descriptors[sourceId],
-            let handler = handlers[sourceId]
-        else {
-            throw SourceException(code: "notFound", message: "No mock runtime for \(sourceId)")
-        }
-        return ScriptedJSRuntime(descriptor: descriptor, invokeHandler: handler)
-    }
-}
-
 private func makeDescriptor(explore: [JSONValue] = []) -> JSONValue {
     .object([
         "methods": .array(
@@ -597,20 +535,20 @@ struct DiscoveryReaderViewModelsTests {
         )
 
         await vm.loadSources()
-        #expect(await vm.selectedSourceId == "alpha")
+        #expect(await vm.state.selectedSourceId == "alpha")
 
         await vm.loadFolders()
-        #expect(await vm.folders.first?.name == "Remote One")
+        #expect(await vm.state.folders.first?.name == "Remote One")
 
         let created = try await vm.createFolder(name: "Remote Two")
         #expect(created.id == "f2")
         try await vm.renameFolder(folderId: "f2", name: "Renamed")
-        #expect(await vm.folders.first(where: { $0.id == "f2" })?.name == "Renamed")
+        #expect(await vm.state.folders.first(where: { $0.id == "f2" })?.name == "Renamed")
         try await vm.deleteFolder(folderId: "f2")
-        #expect(await vm.folders.count == 1)
+        #expect(await vm.state.folders.count == 1)
 
         await vm.loadPage()
-        #expect(await vm.items.count == 2)
+        #expect(await vm.state.items.count == 2)
 
         await vm.toggleSelection("fav-1")
         let localListId = try await vm.copySelectionToLocal(newListName: "Copied")
@@ -618,7 +556,7 @@ struct DiscoveryReaderViewModelsTests {
         #expect(snapshot.inList(localListId).count == 1)
 
         try await vm.removeEntries(favoriteIds: ["fav-2"])
-        #expect(await vm.items.count == 1)
+        #expect(await vm.state.items.count == 1)
 
         let comic = ComicSummary(sourceId: "alpha", id: "c1", title: "Fav Comic 1")
         let selector = FavoriteSelectionViewModel(
@@ -628,9 +566,9 @@ struct DiscoveryReaderViewModelsTests {
             sourceRepository: sourceRepo
         )
         await selector.load()
-        #expect(await selector.supportsNetworkFolders == true)
-        #expect(await selector.selectedLocalListIds == [localListId])
-        #expect(await selector.selectedNetworkFolderIds == ["f1"])
+        #expect(await selector.state.supportsNetworkFolders == true)
+        #expect(await selector.state.selectedLocalListIds == [localListId])
+        #expect(await selector.state.selectedNetworkFolderIds == ["f1"])
 
         let newLocal = try await selector.createLocalList(name: "Second")
         await selector.toggleLocalList(localListId)
@@ -701,24 +639,36 @@ struct DiscoveryReaderViewModelsTests {
             preferences: DownloadPreferences(store: prefs)
         )
 
+        let historyRepo = HistoryRepository(store: db.history)
         let vm = ComicDetailViewModel(
             identity: ComicIdentity("alpha", "c1"),
             comicRepository: comicRepo,
+            historyRepository: historyRepo,
             readLaterRepository: readLaterRepo,
             followingRepository: followingRepo,
             downloadRepository: downloadRepo
         )
 
+        let stream = await vm.stateStream()
+        var iterator = stream.makeAsyncIterator()
+        let initialSnapshot = await iterator.next()
+        #expect(initialSnapshot?.allChapters.isEmpty == true)
+
         await vm.load()
-        #expect(await vm.allChapters.count == 12)
-        #expect(await vm.visibleChapters.count == 10)
-        #expect(await vm.canExpandChapters == true)
+        let loadedState = await vm.state
+        #expect(loadedState.allChapters.count == 12)
+        #expect(loadedState.visibleChapters.count == 10)
+        #expect(loadedState.canExpandChapters == true)
+
+        let listEntry = try await vm.resolveListTarget(title: "Action", target: ["tag": .string("action")])
+        #expect(listEntry.source.id == "alpha")
+        #expect(listEntry.title == "Action")
 
         await vm.toggleChaptersExpanded()
-        #expect(await vm.visibleChapters.count == 12)
+        #expect(await vm.state.visibleChapters.count == 12)
 
         await vm.toggleChapterOrder()
-        #expect(await vm.visibleChapters.first?.id == "ch12")
+        #expect(await vm.state.visibleChapters.first?.id == "ch12")
 
         let like = try await vm.toggleLike()
         #expect(like.isLiked == true)
@@ -788,13 +738,19 @@ struct DiscoveryReaderViewModelsTests {
         )
 
         await vm.refresh()
-        #expect(await vm.allComments.count == 2)
-        #expect(await vm.comments.count == 1)
-        #expect(await vm.filteredOutCount == 1)
+        #expect(await vm.state.allComments.count == 2)
+        #expect(await vm.state.comments.count == 1)
+        #expect(await vm.state.filteredOutCount == 1)
 
         await vm.toggleFilterEnabled()
-        #expect(await vm.comments.count == 2)
-        #expect(await vm.filteredOutCount == 0)
+        #expect(await vm.state.comments.count == 2)
+        #expect(await vm.state.filteredOutCount == 0)
+
+        try await vm.addKeyword("great")
+        await vm.setFilterEnabled(true)
+        #expect(await vm.state.comments.isEmpty)
+        try await vm.removeKeyword("great")
+        #expect(await vm.state.comments.count == 1)
     }
 
     // MARK: - ChapterDownloadsViewModel
@@ -833,24 +789,25 @@ struct DiscoveryReaderViewModelsTests {
         let vm = ChapterDownloadsViewModel(comic: comic, directory: dir, downloadRepository: downloadRepo)
         await vm.load()
 
-        #expect(await vm.isComplete == true)
-        #expect(await vm.isDisabled("ch1") == true)
-        #expect(await vm.isDisabled("ch2") == true)
-        #expect(await vm.isDisabled("ch3") == false)
+        let loaded = await vm.state
+        #expect(loaded.isComplete == true)
+        #expect(loaded.isDisabled("ch1") == true)
+        #expect(loaded.isDisabled("ch2") == true)
+        #expect(loaded.isDisabled("ch3") == false)
 
         await vm.toggleSelection("ch1")
-        #expect(await vm.selection.isEmpty)
+        #expect(await vm.state.selection.isEmpty)
 
         await vm.selectAllInGroup()
-        #expect(await vm.selection.selected == ["ch3"])
+        #expect(await vm.state.selection.selected == ["ch3"])
 
         await vm.invertSelection()
-        #expect(await vm.selection.isEmpty)
+        #expect(await vm.state.selection.isEmpty)
 
         await vm.selectAllInGroup()
         let result = try await vm.enqueueSelected()
         #expect(result.added == 1)
-        #expect(await vm.isDisabled("ch3") == true)
+        #expect(await vm.state.isDisabled("ch3") == true)
     }
 
     @Test("ChapterDownloadsViewModel loads all pages upfront on load")
@@ -882,8 +839,8 @@ struct DiscoveryReaderViewModelsTests {
         }
         let vm = ChapterDownloadsViewModel(comic: comic, directory: dir, downloadRepository: downloadRepo)
         await vm.load()
-        #expect(await vm.isComplete == true)
-        #expect(await vm.chapters.map(\.id) == ["ch1", "ch2"])
+        #expect(await vm.state.isComplete == true)
+        #expect(await vm.state.chapters.map(\.id) == ["ch1", "ch2"])
     }
 
     // MARK: - ReaderViewModel

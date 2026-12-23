@@ -107,22 +107,24 @@ public actor BackupRepository {
     public let backupStore: any BackupStoreProtocol
     public let preferencesStore: any PreferencesStore
     public let sourceRepository: SourceRepository?
+    private let deflateCodec: (any DeflateCodec)?
 
     public init(
         backupStore: any BackupStoreProtocol,
         preferencesStore: any PreferencesStore,
-        sourceRepository: SourceRepository? = nil
+        sourceRepository: SourceRepository? = nil,
+        deflateCodec: (any DeflateCodec)? = nil
     ) {
         self.backupStore = backupStore
         self.preferencesStore = preferencesStore
         self.sourceRepository = sourceRepository
+        self.deflateCodec = deflateCodec
     }
 
     public func export(
         kind: BackupKind,
         password: String? = nil,
         iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil,
         now: Date = Date()
     ) async throws -> Data {
         let fullDatabase = try await backupStore.exportAll()
@@ -168,7 +170,10 @@ public actor BackupRepository {
             sources: sourceEntries
         )
         let jsonData = try payload.encodeData()
-        let zipData = try ZIPArchive.write(entries: [(path: Self.manifestEntryPath, data: jsonData)], codec: codec)
+        let zipData = try ZIPArchive.write(
+            entries: [(path: Self.manifestEntryPath, data: jsonData)],
+            codec: deflateCodec
+        )
 
         let output: Data
         if kind == .app {
@@ -189,10 +194,9 @@ public actor BackupRepository {
     public func inspect(
         data: Data,
         password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil
+        iterations: Int = BackupEncryption.defaultIterations
     ) async throws -> BackupSummary {
-        let envelope = try decodeEnvelope(data: data, password: password, iterations: iterations, codec: codec)
+        let envelope = try decodeEnvelope(data: data, password: password, iterations: iterations)
         return envelope.makeSummary()
     }
 
@@ -201,10 +205,9 @@ public actor BackupRepository {
         data: Data,
         password: String? = nil,
         mode: BackupRestoreMode,
-        iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil
+        iterations: Int = BackupEncryption.defaultIterations
     ) async throws -> BackupSummary {
-        let envelope = try decodeEnvelope(data: data, password: password, iterations: iterations, codec: codec)
+        let envelope = try decodeEnvelope(data: data, password: password, iterations: iterations)
 
         // Capture rollback snapshots before mutating any state.
         let previousDatabase = try await backupStore.exportAll()
@@ -247,8 +250,7 @@ public actor BackupRepository {
     private func decodeEnvelope(
         data: Data,
         password: String?,
-        iterations: Int,
-        codec: (any DeflateCodec)?
+        iterations: Int
     ) throws -> BackupEnvelope {
         if data.count > Self.maxArchiveBytes {
             throw BackupError.archiveTooLarge(limitBytes: Self.maxArchiveBytes, actualBytes: data.count)
@@ -264,7 +266,7 @@ public actor BackupRepository {
         }
         let entries = try ZIPArchive.read(
             zipData,
-            codec: codec,
+            codec: deflateCodec,
             maxTotalUncompressedBytes: Self.maxArchiveBytes,
             maxEntries: 64
         )
@@ -816,7 +818,6 @@ public actor BackupCoordinator {
         kind: BackupKind,
         password: String? = nil,
         iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil,
         now: Date = Date()
     ) async throws -> Data {
         if let onBeforeExport {
@@ -826,7 +827,6 @@ public actor BackupCoordinator {
             kind: kind,
             password: password,
             iterations: iterations,
-            codec: codec,
             now: now
         )
     }
@@ -834,14 +834,12 @@ public actor BackupCoordinator {
     public func inspectBackup(
         data: Data,
         password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil
+        iterations: Int = BackupEncryption.defaultIterations
     ) async throws -> BackupSummary {
         try await repository.inspect(
             data: data,
             password: password,
-            iterations: iterations,
-            codec: codec
+            iterations: iterations
         )
     }
 
@@ -850,8 +848,7 @@ public actor BackupCoordinator {
         data: Data,
         password: String? = nil,
         mode: BackupRestoreMode,
-        iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil
+        iterations: Int = BackupEncryption.defaultIterations
     ) async throws -> BackupSummary {
         if let onBeforeRestore {
             await onBeforeRestore()
@@ -860,8 +857,7 @@ public actor BackupCoordinator {
             data: data,
             password: password,
             mode: mode,
-            iterations: iterations,
-            codec: codec
+            iterations: iterations
         )
         if let onAfterRestore {
             await onAfterRestore(summary)

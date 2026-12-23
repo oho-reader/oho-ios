@@ -393,54 +393,124 @@ public actor FavoritesViewModel {
 
 /// Presentation state and actions for followed comics and chapter updates.
 public actor FollowingViewModel {
+    public struct State: Sendable, Equatable {
+        public var entries: [FollowingEntry]
+        public var updatedEntries: [FollowingEntry]
+        public var otherEntries: [FollowingEntry]
+        public var autoCheck: Bool
+        public var isChecking: Bool
+        public var hasLoaded: Bool
+        public var selection: SelectionState<String>
+        public var error: String?
+
+        public init(
+            entries: [FollowingEntry] = [],
+            updatedEntries: [FollowingEntry] = [],
+            otherEntries: [FollowingEntry] = [],
+            autoCheck: Bool = false,
+            isChecking: Bool = false,
+            hasLoaded: Bool = false,
+            selection: SelectionState<String> = SelectionState(),
+            error: String? = nil
+        ) {
+            self.entries = entries
+            self.updatedEntries = updatedEntries
+            self.otherEntries = otherEntries
+            self.autoCheck = autoCheck
+            self.isChecking = isChecking
+            self.hasLoaded = hasLoaded
+            self.selection = selection
+            self.error = error
+        }
+    }
+
     private let followingRepository: FollowingRepository
     private let followingPreferences: FollowingPreferences
+    private let checkCoordinator: FollowingCheckCoordinator?
 
-    public private(set) var entries: [FollowingEntry] = []
-    public private(set) var updatedEntries: [FollowingEntry] = []
-    public private(set) var otherEntries: [FollowingEntry] = []
-    public private(set) var autoCheck: Bool = false
-    public private(set) var selection: SelectionState<String> = SelectionState()
-    public private(set) var error: String?
+    public private(set) var state = State()
+    private var broadcaster = StateBroadcaster<State>()
 
-    public init(followingRepository: FollowingRepository, followingPreferences: FollowingPreferences) {
+    public init(
+        followingRepository: FollowingRepository,
+        followingPreferences: FollowingPreferences,
+        checkCoordinator: FollowingCheckCoordinator? = nil
+    ) {
         self.followingRepository = followingRepository
         self.followingPreferences = followingPreferences
+        self.checkCoordinator = checkCoordinator
+    }
+
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
+    }
+
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
     }
 
     public func load() async {
-        error = nil
-        autoCheck = await followingPreferences.isEnabled()
+        let autoCheck = await followingPreferences.isEnabled()
+        updateState {
+            $0.error = nil
+            $0.autoCheck = autoCheck
+        }
         do {
-            entries = try await followingRepository.list()
-            updatedEntries = entries.filter(\.hasUpdates)
-            otherEntries = entries.filter { !$0.hasUpdates }
+            let entries = try await followingRepository.list()
+            let updated = entries.filter(\.hasUpdates)
+            let other = entries.filter { !$0.hasUpdates }
+            updateState {
+                $0.entries = entries
+                $0.updatedEntries = updated
+                $0.otherEntries = other
+                $0.hasLoaded = true
+            }
         } catch {
-            self.error = String(describing: error)
+            updateState {
+                $0.error = String(describing: error)
+                $0.hasLoaded = true
+            }
         }
     }
 
     public func setAutoCheck(_ value: Bool) async throws {
         try await followingPreferences.setEnabled(value)
-        autoCheck = value
+        updateState { $0.autoCheck = value }
+    }
+
+    public func checkAll() async {
+        guard let checkCoordinator else { return }
+        updateState { $0.isChecking = true }
+        _ = try? await checkCoordinator.checkAll()
+        updateState { $0.isChecking = false }
+        await load()
+    }
+
+    public func check(identity: ComicIdentity) async {
+        guard let checkCoordinator else { return }
+        _ = try? await checkCoordinator.check(identity: identity)
+        await load()
     }
 
     public func remove(identities: [ComicIdentity]) async throws {
         try await followingRepository.delete(identities: identities)
-        for identity in identities {
-            selection.selected.remove(identity.key)
+        updateState {
+            for identity in identities {
+                $0.selection.selected.remove(identity.key)
+            }
         }
         await load()
     }
 
     public func removeSelected() async throws {
         let identities =
-            entries
-            .filter { selection.contains($0.comic.identity.key) }
+            state.entries
+            .filter { state.selection.contains($0.comic.identity.key) }
             .map(\.comic.identity)
         guard !identities.isEmpty else { return }
         try await followingRepository.delete(identities: identities)
-        selection.clear()
+        updateState { $0.selection.clear() }
         await load()
     }
 
@@ -449,20 +519,34 @@ public actor FollowingViewModel {
         await load()
     }
 
+    public func setSelecting(_ active: Bool) {
+        updateState {
+            if active {
+                $0.selection.isActive = true
+            } else {
+                $0.selection.clear()
+            }
+        }
+    }
+
     public func toggleSelection(_ key: String) {
-        selection.toggle(key)
+        updateState { $0.selection.toggle(key) }
     }
 
     public func selectAll() {
-        selection.selectAll(entries.map { $0.comic.identity.key })
+        updateState { $0.selection.selectAll($0.entries.map { $0.comic.identity.key }) }
     }
 
     public func clearSelection() {
-        selection.clear()
+        updateState { $0.selection.clear() }
+    }
+
+    public func clearSelectedItems() {
+        updateState { $0.selection.selected.removeAll() }
     }
 
     public func invertSelection() {
-        selection.invert(among: entries.map { $0.comic.identity.key })
+        updateState { $0.selection.invert(among: $0.entries.map { $0.comic.identity.key }) }
     }
 }
 
@@ -470,66 +554,152 @@ public actor FollowingViewModel {
 
 /// Presentation state and actions for reading history.
 public actor HistoryViewModel {
+    public struct State: Sendable, Equatable {
+        public var entries: [HistoryEntry]
+        public var hasLoaded: Bool
+        public var selection: SelectionState<String>
+        public var error: String?
+
+        public init(
+            entries: [HistoryEntry] = [],
+            hasLoaded: Bool = false,
+            selection: SelectionState<String> = SelectionState(),
+            error: String? = nil
+        ) {
+            self.entries = entries
+            self.hasLoaded = hasLoaded
+            self.selection = selection
+            self.error = error
+        }
+    }
+
     private let historyRepository: HistoryRepository
+    private let favoritesRepository: FavoritesRepository?
+    private let comicRepository: ComicRepository?
 
-    public private(set) var entries: [HistoryEntry] = []
-    public private(set) var selection: SelectionState<String> = SelectionState()
-    public private(set) var error: String?
+    public private(set) var state = State()
+    private var broadcaster = StateBroadcaster<State>()
 
-    public init(historyRepository: HistoryRepository) {
+    public init(
+        historyRepository: HistoryRepository,
+        favoritesRepository: FavoritesRepository? = nil,
+        comicRepository: ComicRepository? = nil
+    ) {
         self.historyRepository = historyRepository
+        self.favoritesRepository = favoritesRepository
+        self.comicRepository = comicRepository
+    }
+
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
+    }
+
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
     }
 
     public func load() async {
-        error = nil
+        updateState { $0.error = nil }
         do {
-            entries = try await historyRepository.list()
+            let entries = try await historyRepository.list()
+            updateState {
+                $0.entries = entries
+                $0.hasLoaded = true
+            }
         } catch {
-            self.error = String(describing: error)
+            updateState {
+                $0.error = String(describing: error)
+                $0.hasLoaded = true
+            }
         }
     }
 
     public func delete(identities: [ComicIdentity]) async throws {
         try await historyRepository.delete(identities: identities)
-        for identity in identities {
-            selection.selected.remove(identity.key)
+        updateState {
+            for identity in identities {
+                $0.selection.selected.remove(identity.key)
+            }
         }
         await load()
     }
 
     public func deleteSelected() async throws {
         let identities =
-            entries
-            .filter { selection.contains($0.identity.key) }
+            state.entries
+            .filter { state.selection.contains($0.identity.key) }
             .map(\.identity)
         guard !identities.isEmpty else { return }
         try await historyRepository.delete(identities: identities)
-        selection.clear()
+        updateState { $0.selection.clear() }
+        await load()
+    }
+
+    public func favoriteSelected(targetListId: Int? = nil) async throws {
+        guard let favoritesRepository else { return }
+        let comics =
+            state.entries
+            .filter { state.selection.contains($0.identity.key) }
+            .map(\.summary)
+        guard !comics.isEmpty else { return }
+        if let targetListId {
+            _ = try await favoritesRepository.copyToLocal(comics: comics, targetListId: targetListId)
+        } else if let defaultListId = try await favoritesRepository.load().lists.first?.id {
+            _ = try await favoritesRepository.copyToLocal(comics: comics, targetListId: defaultListId)
+        } else {
+            _ = try await favoritesRepository.copyToLocal(comics: comics, newListName: "默认收藏")
+        }
+    }
+
+    public func refreshSelected() async {
+        guard let comicRepository else { return }
+        let ids =
+            state.entries
+            .filter { state.selection.contains($0.identity.key) }
+            .map(\.identity)
+        for id in ids {
+            _ = try? await comicRepository.refreshInformation(identity: id)
+        }
         await load()
     }
 
     public func deleteAll() async throws {
-        let identities = entries.map(\.identity)
+        let identities = state.entries.map(\.identity)
         guard !identities.isEmpty else { return }
         try await historyRepository.delete(identities: identities)
-        selection.clear()
+        updateState { $0.selection.clear() }
         await load()
     }
 
+    public func setSelecting(_ active: Bool) {
+        updateState {
+            if active {
+                $0.selection.isActive = true
+            } else {
+                $0.selection.clear()
+            }
+        }
+    }
+
     public func toggleSelection(_ key: String) {
-        selection.toggle(key)
+        updateState { $0.selection.toggle(key) }
     }
 
     public func selectAll() {
-        selection.selectAll(entries.map { $0.identity.key })
+        updateState { $0.selection.selectAll($0.entries.map { $0.identity.key }) }
     }
 
     public func clearSelection() {
-        selection.clear()
+        updateState { $0.selection.clear() }
+    }
+
+    public func clearSelectedItems() {
+        updateState { $0.selection.selected.removeAll() }
     }
 
     public func invertSelection() {
-        selection.invert(among: entries.map { $0.identity.key })
+        updateState { $0.selection.invert(among: $0.entries.map { $0.identity.key }) }
     }
 }
 
@@ -537,22 +707,61 @@ public actor HistoryViewModel {
 
 /// Presentation state and actions for the read-later queue.
 public actor ReadLaterViewModel {
+    public struct State: Sendable, Equatable {
+        public var entries: [ReadLaterEntry]
+        public var hasLoaded: Bool
+        public var selection: SelectionState<String>
+        public var error: String?
+
+        public init(
+            entries: [ReadLaterEntry] = [],
+            hasLoaded: Bool = false,
+            selection: SelectionState<String> = SelectionState(),
+            error: String? = nil
+        ) {
+            self.entries = entries
+            self.hasLoaded = hasLoaded
+            self.selection = selection
+            self.error = error
+        }
+    }
+
     private let readLaterRepository: ReadLaterRepository
+    private let comicRepository: ComicRepository?
 
-    public private(set) var entries: [ReadLaterEntry] = []
-    public private(set) var selection: SelectionState<String> = SelectionState()
-    public private(set) var error: String?
+    public private(set) var state = State()
+    private var broadcaster = StateBroadcaster<State>()
 
-    public init(readLaterRepository: ReadLaterRepository) {
+    public init(
+        readLaterRepository: ReadLaterRepository,
+        comicRepository: ComicRepository? = nil
+    ) {
         self.readLaterRepository = readLaterRepository
+        self.comicRepository = comicRepository
+    }
+
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
+    }
+
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
     }
 
     public func load() async {
-        error = nil
+        updateState { $0.error = nil }
         do {
-            entries = try await readLaterRepository.list()
+            let entries = try await readLaterRepository.list()
+            updateState {
+                $0.entries = entries
+                $0.hasLoaded = true
+            }
         } catch {
-            self.error = String(describing: error)
+            updateState {
+                $0.error = String(describing: error)
+                $0.hasLoaded = true
+            }
         }
     }
 
@@ -563,37 +772,65 @@ public actor ReadLaterViewModel {
 
     public func remove(identities: [ComicIdentity]) async throws {
         try await readLaterRepository.delete(identities: identities)
-        for identity in identities {
-            selection.selected.remove(identity.key)
+        updateState {
+            for identity in identities {
+                $0.selection.selected.remove(identity.key)
+            }
         }
         await load()
     }
 
     public func removeSelected() async throws {
         let identities =
-            entries
-            .filter { selection.contains($0.identity.key) }
+            state.entries
+            .filter { state.selection.contains($0.identity.key) }
             .map(\.identity)
         guard !identities.isEmpty else { return }
         try await readLaterRepository.delete(identities: identities)
-        selection.clear()
+        updateState { $0.selection.clear() }
         await load()
     }
 
+    public func refreshSelected() async {
+        guard let comicRepository else { return }
+        let ids =
+            state.entries
+            .filter { state.selection.contains($0.identity.key) }
+            .map(\.identity)
+        for id in ids {
+            _ = try? await comicRepository.refreshInformation(identity: id)
+        }
+        await load()
+    }
+
+    public func setSelecting(_ active: Bool) {
+        updateState {
+            if active {
+                $0.selection.isActive = true
+            } else {
+                $0.selection.clear()
+            }
+        }
+    }
+
     public func toggleSelection(_ key: String) {
-        selection.toggle(key)
+        updateState { $0.selection.toggle(key) }
     }
 
     public func selectAll() {
-        selection.selectAll(entries.map { $0.identity.key })
+        updateState { $0.selection.selectAll($0.entries.map { $0.identity.key }) }
     }
 
     public func clearSelection() {
-        selection.clear()
+        updateState { $0.selection.clear() }
+    }
+
+    public func clearSelectedItems() {
+        updateState { $0.selection.selected.removeAll() }
     }
 
     public func invertSelection() {
-        selection.invert(among: entries.map { $0.identity.key })
+        updateState { $0.selection.invert(among: $0.entries.map { $0.identity.key }) }
     }
 }
 
@@ -611,19 +848,48 @@ public struct ImageFavoriteComicFilter: Sendable, Equatable, Identifiable {
 
 /// Presentation state and actions for favorited reader pages.
 public actor ImageFavoritesViewModel {
+    public struct State: Sendable, Equatable {
+        public var allItems: [ImageFavorite]
+        public var filteredItems: [ImageFavorite]
+        public var selectedSourceId: String?
+        public var selectedComicKey: String?
+        public var availableSources: [String]
+        public var availableComics: [ImageFavoriteComicFilter]
+        public var isMasonryLayout: Bool
+        public var selection: SelectionState<String>
+        public var viewerIndex: Int?
+        public var error: String?
+
+        public init(
+            allItems: [ImageFavorite] = [],
+            filteredItems: [ImageFavorite] = [],
+            selectedSourceId: String? = nil,
+            selectedComicKey: String? = nil,
+            availableSources: [String] = [],
+            availableComics: [ImageFavoriteComicFilter] = [],
+            isMasonryLayout: Bool = false,
+            selection: SelectionState<String> = SelectionState(),
+            viewerIndex: Int? = nil,
+            error: String? = nil
+        ) {
+            self.allItems = allItems
+            self.filteredItems = filteredItems
+            self.selectedSourceId = selectedSourceId
+            self.selectedComicKey = selectedComicKey
+            self.availableSources = availableSources
+            self.availableComics = availableComics
+            self.isMasonryLayout = isMasonryLayout
+            self.selection = selection
+            self.viewerIndex = viewerIndex
+            self.error = error
+        }
+    }
+
     private let imageFavoritesRepository: ImageFavoritesRepository
     private let preferences: ImageFavoritesPreferences
 
-    public private(set) var allItems: [ImageFavorite] = []
-    public private(set) var filteredItems: [ImageFavorite] = []
-    public private(set) var selectedSourceId: String?
-    public private(set) var selectedComicKey: String?
-    public private(set) var availableSources: [String] = []
-    public private(set) var availableComics: [ImageFavoriteComicFilter] = []
-    public private(set) var isMasonryLayout: Bool = false
-    public private(set) var selection: SelectionState<String> = SelectionState()
-    public private(set) var viewerIndex: Int?
-    public private(set) var error: String?
+    public private(set) var state = State()
+    private var broadcaster = StateBroadcaster<State>()
 
     public init(
         imageFavoritesRepository: ImageFavoritesRepository,
@@ -633,123 +899,166 @@ public actor ImageFavoritesViewModel {
         self.preferences = preferences
     }
 
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
+    }
+
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
+    }
+
     public func load() async {
-        error = nil
-        isMasonryLayout = await preferences.loadMasonry()
+        let masonry = await preferences.loadMasonry()
+        updateState {
+            $0.error = nil
+            $0.isMasonryLayout = masonry
+        }
         do {
-            allItems = try await imageFavoritesRepository.list()
-            recomputeFilters()
-            applyFilter()
+            let items = try await imageFavoritesRepository.list()
+            updateState {
+                $0.allItems = items
+                Self.recomputeFilters(in: &$0)
+                Self.applyFilter(in: &$0)
+            }
         } catch {
-            self.error = String(describing: error)
+            updateState { $0.error = String(describing: error) }
         }
     }
 
     public func setSourceFilter(_ sourceId: String?) {
-        selectedSourceId = sourceId
-        if let selectedComicKey,
-            !allItems.contains(where: {
-                (sourceId == nil || $0.comic.sourceId == sourceId) && $0.comic.identity.key == selectedComicKey
-            })
-        {
-            self.selectedComicKey = nil
+        updateState {
+            $0.selectedSourceId = sourceId
+            if let selectedComicKey = $0.selectedComicKey,
+                !$0.allItems.contains(where: {
+                    (sourceId == nil || $0.comic.sourceId == sourceId) && $0.comic.identity.key == selectedComicKey
+                })
+            {
+                $0.selectedComicKey = nil
+            }
+            Self.recomputeFilters(in: &$0)
+            Self.applyFilter(in: &$0)
         }
-        recomputeFilters()
-        applyFilter()
     }
 
     public func setComicFilter(_ comicKey: String?) {
-        selectedComicKey = comicKey
-        applyFilter()
+        updateState {
+            $0.selectedComicKey = comicKey
+            Self.applyFilter(in: &$0)
+        }
     }
 
     public func toggleLayout() async throws {
-        try await setMasonryLayout(!isMasonryLayout)
+        try await setMasonryLayout(!state.isMasonryLayout)
     }
 
     public func setMasonryLayout(_ value: Bool) async throws {
         try await preferences.setMasonry(value)
-        isMasonryLayout = value
+        updateState { $0.isMasonryLayout = value }
     }
 
     public func openViewer(at index: Int) {
-        guard filteredItems.indices.contains(index) else { return }
-        viewerIndex = index
+        updateState {
+            guard $0.filteredItems.indices.contains(index) else { return }
+            $0.viewerIndex = index
+        }
     }
 
     public func nextViewerItem() {
-        guard let current = viewerIndex, current + 1 < filteredItems.count else { return }
-        viewerIndex = current + 1
+        updateState {
+            guard let current = $0.viewerIndex, current + 1 < $0.filteredItems.count else { return }
+            $0.viewerIndex = current + 1
+        }
     }
 
     public func previousViewerItem() {
-        guard let current = viewerIndex, current > 0 else { return }
-        viewerIndex = current - 1
+        updateState {
+            guard let current = $0.viewerIndex, current > 0 else { return }
+            $0.viewerIndex = current - 1
+        }
     }
 
     public func closeViewer() {
-        viewerIndex = nil
+        updateState { $0.viewerIndex = nil }
     }
 
     public func remove(_ item: ImageFavorite) async throws {
         try await imageFavoritesRepository.remove(item)
-        selection.selected.remove(item.key)
+        updateState { $0.selection.selected.remove(item.key) }
         await load()
     }
 
     public func removeSelected() async throws {
-        let targets = filteredItems.filter { selection.contains($0.key) }
+        let targets = state.filteredItems.filter { state.selection.contains($0.key) }
         for item in targets {
             try await imageFavoritesRepository.remove(item)
         }
-        selection.clear()
+        updateState { $0.selection.clear() }
         await load()
     }
 
+    public func selectedItems() -> [ImageFavorite] {
+        state.filteredItems.filter { state.selection.contains($0.key) }
+    }
+
+    public func setSelecting(_ active: Bool) {
+        updateState {
+            if active {
+                $0.selection.isActive = true
+            } else {
+                $0.selection.clear()
+            }
+        }
+    }
+
     public func toggleSelection(_ key: String) {
-        selection.toggle(key)
+        updateState { $0.selection.toggle(key) }
     }
 
     public func selectAll() {
-        selection.selectAll(filteredItems.map(\.key))
+        updateState { $0.selection.selectAll($0.filteredItems.map(\.key)) }
     }
 
     public func clearSelection() {
-        selection.clear()
+        updateState { $0.selection.clear() }
+    }
+
+    public func clearSelectedItems() {
+        updateState { $0.selection.selected.removeAll() }
     }
 
     public func invertSelection() {
-        selection.invert(among: filteredItems.map(\.key))
+        updateState { $0.selection.invert(among: $0.filteredItems.map(\.key)) }
     }
 
-    private func recomputeFilters() {
+    private static func recomputeFilters(in state: inout State) {
         var sources: Set<String> = []
         var comicsByKey: [String: String] = [:]
-        for item in allItems {
+        for item in state.allItems {
             sources.insert(item.comic.sourceId)
-            if selectedSourceId == nil || item.comic.sourceId == selectedSourceId {
+            if state.selectedSourceId == nil || item.comic.sourceId == state.selectedSourceId {
                 comicsByKey[item.comic.identity.key] = item.comic.title
             }
         }
-        availableSources = sources.sorted()
-        availableComics =
+        state.availableSources = sources.sorted()
+        state.availableComics =
             comicsByKey
             .map { ImageFavoriteComicFilter(id: $0.key, title: $0.value) }
             .sorted { NaturalCompare.compare($0.title, $1.title) == .orderedAscending }
     }
 
-    private func applyFilter() {
-        filteredItems = allItems.filter { item in
-            if let selectedSourceId, item.comic.sourceId != selectedSourceId {
+    private static func applyFilter(in state: inout State) {
+        state.filteredItems = state.allItems.filter { item in
+            if let selectedSourceId = state.selectedSourceId, item.comic.sourceId != selectedSourceId {
                 return false
             }
-            if let selectedComicKey, item.comic.identity.key != selectedComicKey {
+            if let selectedComicKey = state.selectedComicKey, item.comic.identity.key != selectedComicKey {
                 return false
             }
             return true
         }
-        if let viewerIndex, !filteredItems.indices.contains(viewerIndex) {
-            self.viewerIndex = filteredItems.isEmpty ? nil : filteredItems.count - 1
+        if let viewerIndex = state.viewerIndex, !state.filteredItems.indices.contains(viewerIndex) {
+            state.viewerIndex = state.filteredItems.isEmpty ? nil : state.filteredItems.count - 1
         }
     }
 }

@@ -6,38 +6,116 @@ import Foundation
 public actor ComicDetailViewModel {
     public static let collapsedChapterLimit = 10
 
+    public struct State: Sendable, Equatable {
+        public var details: ComicDetails?
+        public var summary: ComicSummary
+        public var hasDirectory: Bool
+        public var allChapters: [ChapterInfo]
+        public var chapterGroups: [ChapterGroupInfo]
+        public var selectedGroupId: String?
+        public var isChaptersAscending: Bool
+        public var isChaptersExpanded: Bool
+        public var isLiked: Bool
+        public var likesCount: Int?
+        public var isReadLater: Bool
+        public var isFollowing: Bool
+        public var isFavorited: Bool
+        public var historyEntry: HistoryEntry?
+        public var thumbnails: [ComicThumbnailTarget]
+        public var hasMoreThumbnails: Bool
+        public var isLoadingThumbnails: Bool
+        public var recommendations: [ComicSummary]
+        public var canLike: Bool
+        public var canComment: Bool
+        public var canThumbnails: Bool
+        public var canRecommendations: Bool
+        public var sourceName: String
+        public var sourceDisplay: SourceDisplay?
+        public var isLoading: Bool
+        public var error: String?
+
+        public init(
+            identity: ComicIdentity,
+            initialSummary: ComicSummary? = nil
+        ) {
+            self.details = nil
+            self.summary = initialSummary ?? ComicSummary(sourceId: identity.source, id: identity.id, title: "")
+            self.hasDirectory = false
+            self.allChapters = []
+            self.chapterGroups = []
+            self.selectedGroupId = nil
+            self.isChaptersAscending = true
+            self.isChaptersExpanded = false
+            self.isLiked = false
+            self.likesCount = nil
+            self.isReadLater = false
+            self.isFollowing = false
+            self.isFavorited = false
+            self.historyEntry = nil
+            self.thumbnails = []
+            self.hasMoreThumbnails = true
+            self.isLoadingThumbnails = false
+            self.recommendations = []
+            self.canLike = false
+            self.canComment = false
+            self.canThumbnails = false
+            self.canRecommendations = false
+            self.sourceName = ""
+            self.sourceDisplay = nil
+            self.isLoading = false
+            self.error = nil
+        }
+
+        private var groupFilteredChapters: [ChapterInfo] {
+            let filtered: [ChapterInfo]
+            if chapterGroups.contains(where: { $0.id != nil }), let selectedGroupId {
+                filtered = allChapters.filter { $0.groupId == selectedGroupId }
+            } else if chapterGroups.count > 1 {
+                filtered = allChapters.filter { $0.groupId == selectedGroupId }
+            } else {
+                filtered = allChapters
+            }
+            return filtered.sorted { lhs, rhs in
+                isChaptersAscending ? lhs.order < rhs.order : lhs.order > rhs.order
+            }
+        }
+
+        public var filteredChapterCount: Int {
+            groupFilteredChapters.count
+        }
+
+        public var canExpandChapters: Bool {
+            groupFilteredChapters.count > ComicDetailViewModel.collapsedChapterLimit
+        }
+
+        public var visibleChapters: [ChapterInfo] {
+            let sorted = groupFilteredChapters
+            if isChaptersExpanded || sorted.count <= ComicDetailViewModel.collapsedChapterLimit {
+                return sorted
+            }
+            return Array(sorted.prefix(ComicDetailViewModel.collapsedChapterLimit))
+        }
+    }
+
     public let identity: ComicIdentity
     public let initialSummary: ComicSummary?
     public let comicRepository: ComicRepository
+    public let historyRepository: HistoryRepository?
     public let favoritesRepository: FavoritesRepository?
     public let readLaterRepository: ReadLaterRepository?
     public let followingRepository: FollowingRepository?
     public let downloadRepository: DownloadRepository?
 
-    public private(set) var details: ComicDetails?
+    public private(set) var state: State
     public private(set) var directory: ChapterDirectory?
-    public private(set) var allChapters: [ChapterInfo] = []
-    public private(set) var chapterGroups: [ChapterGroupInfo] = []
-    public private(set) var selectedGroupId: String?
-    public private(set) var isChaptersAscending: Bool = true
-    public private(set) var isChaptersExpanded: Bool = false
-    public private(set) var isLiked: Bool = false
-    public private(set) var likesCount: Int?
-    public private(set) var isReadLater: Bool = false
-    public private(set) var isFollowing: Bool = false
-    public private(set) var isFavorited: Bool = false
-    public private(set) var thumbnails: [ComicThumbnailTarget] = []
-    public private(set) var thumbnailsCursor: String?
-    public private(set) var hasMoreThumbnails: Bool = true
-    public private(set) var isLoadingThumbnails: Bool = false
-    public private(set) var recommendations: [ComicSummary] = []
-    public private(set) var isLoading: Bool = false
-    public private(set) var error: String?
+    private var thumbnailsCursor: String?
+    private var broadcaster = StateBroadcaster<State>()
 
     public init(
         identity: ComicIdentity,
         initialSummary: ComicSummary? = nil,
         comicRepository: ComicRepository,
+        historyRepository: HistoryRepository? = nil,
         favoritesRepository: FavoritesRepository? = nil,
         readLaterRepository: ReadLaterRepository? = nil,
         followingRepository: FollowingRepository? = nil,
@@ -46,168 +124,225 @@ public actor ComicDetailViewModel {
         self.identity = identity
         self.initialSummary = initialSummary
         self.comicRepository = comicRepository
+        self.historyRepository = historyRepository
         self.favoritesRepository = favoritesRepository
         self.readLaterRepository = readLaterRepository
         self.followingRepository = followingRepository
         self.downloadRepository = downloadRepository
+        self.state = State(identity: identity, initialSummary: initialSummary)
     }
 
-    public var summary: ComicSummary {
-        details?.summary ?? initialSummary ?? ComicSummary(sourceId: identity.source, id: identity.id, title: "")
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
     }
 
-    private var groupFilteredChapters: [ChapterInfo] {
-        let filtered: [ChapterInfo]
-        if chapterGroups.contains(where: { $0.id != nil }), let selectedGroupId {
-            filtered = allChapters.filter { $0.groupId == selectedGroupId }
-        } else if chapterGroups.count > 1 {
-            filtered = allChapters.filter { $0.groupId == selectedGroupId }
-        } else {
-            filtered = allChapters
-        }
-        return filtered.sorted { lhs, rhs in
-            isChaptersAscending ? lhs.order < rhs.order : lhs.order > rhs.order
-        }
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
     }
-
-    public var filteredChapterCount: Int {
-        groupFilteredChapters.count
-    }
-
-    public var canExpandChapters: Bool {
-        groupFilteredChapters.count > Self.collapsedChapterLimit
-    }
-
-    public var visibleChapters: [ChapterInfo] {
-        let sorted = groupFilteredChapters
-        if isChaptersExpanded || sorted.count <= Self.collapsedChapterLimit {
-            return sorted
-        }
-        return Array(sorted.prefix(Self.collapsedChapterLimit))
-    }
-
-    public private(set) var canLike: Bool = false
-    public private(set) var canComment: Bool = false
-    public private(set) var canThumbnails: Bool = false
-    public private(set) var canRecommendations: Bool = false
-    public private(set) var sourceName: String = ""
-    public private(set) var sourceDisplay: SourceDisplay?
 
     public func load(forceRefresh: Bool = true) async {
-        isLoading = true
-        error = nil
+        updateState {
+            $0.isLoading = true
+            $0.error = nil
+        }
         await refreshSourceCapabilities()
         do {
             let loaded = try await comicRepository.details(identity: identity, forceRefresh: forceRefresh)
             try await applyDetails(loaded)
             await refreshMembershipFlags()
-            isLoading = false
+            await refreshHistory()
+            updateState { $0.isLoading = false }
         } catch {
-            self.error = "\(error)"
-            isLoading = false
+            updateState {
+                $0.error = "\(error)"
+                $0.isLoading = false
+            }
         }
     }
 
     public func refreshInformation() async {
-        isLoading = true
-        error = nil
+        updateState {
+            $0.isLoading = true
+            $0.error = nil
+        }
         await refreshSourceCapabilities()
         do {
             let loaded = try await comicRepository.refreshInformation(identity: identity)
             try await applyDetails(loaded)
             await refreshMembershipFlags()
-            isLoading = false
+            await refreshHistory()
+            updateState { $0.isLoading = false }
         } catch {
-            self.error = "\(error)"
-            isLoading = false
+            updateState {
+                $0.error = "\(error)"
+                $0.isLoading = false
+            }
         }
+    }
+
+    public func refreshMembership() async {
+        await refreshMembershipFlags()
+    }
+
+    public func refreshHistory() async {
+        guard let historyRepository else { return }
+        let entry = try? await historyRepository.find(identity: identity)
+        updateState { $0.historyEntry = entry }
+    }
+
+    public func resolveListTarget(title: String, target: [String: JSONValue]) async throws -> CategoryEntry {
+        guard identity.source != "local" else {
+            throw LibraryValidationError("本地漫画不支持源列表跳转")
+        }
+        guard let sourceRepository = comicRepository.sourceRepository else {
+            throw LibraryValidationError("未配置漫画源仓库")
+        }
+        let installed = (try? await sourceRepository.listInstalled()) ?? []
+        let manifest = installed.first(where: { $0.manifest.id == identity.source })?.manifest
+        let instance = try await sourceRepository.load(sourceId: identity.source)
+        let descriptor = instance.descriptor
+        let fallbackName = state.sourceName.isEmpty ? identity.source : state.sourceName
+        let source = CategorySource(
+            id: identity.source,
+            name: manifest?.name ?? fallbackName,
+            revision: manifest?.version ?? "",
+            filters: descriptor.listFilters,
+            pagination: descriptor.paginationMode(for: "getList")
+        )
+        return CategoryEntry(source: source, title: title, target: target)
+    }
+
+    public func prepareReadingSession(
+        chapterId: String? = nil,
+        fromStart: Bool = false
+    ) async throws -> PreparedReadingSession {
+        guard let historyRepository else {
+            throw LibraryValidationError("未配置阅读历史仓库")
+        }
+        let requestedId: String?
+        if fromStart {
+            requestedId = try? await directory?.first()
+        } else {
+            requestedId = chapterId
+        }
+        return try await ReadingSession.prepare(
+            comic: state.summary,
+            details: state.details,
+            requestedChapterId: requestedId,
+            policy: .firstAvailableChapter,
+            comicRepository: comicRepository,
+            historyRepository: historyRepository
+        )
     }
 
     private func refreshSourceCapabilities() async {
         guard identity.source != "local" else {
-            canLike = false
-            canComment = false
-            canThumbnails = false
-            canRecommendations = false
-            sourceName = "本地漫画"
-            sourceDisplay = nil
+            updateState {
+                $0.canLike = false
+                $0.canComment = false
+                $0.canThumbnails = false
+                $0.canRecommendations = false
+                $0.sourceName = "本地漫画"
+                $0.sourceDisplay = nil
+            }
             return
         }
-        sourceName = identity.source
         guard let sourceRepository = comicRepository.sourceRepository,
             let instance = try? await sourceRepository.load(sourceId: identity.source)
         else {
-            canLike = false
-            canComment = false
-            canThumbnails = false
-            canRecommendations = false
-            sourceDisplay = nil
+            updateState {
+                $0.sourceName = identity.source
+                $0.canLike = false
+                $0.canComment = false
+                $0.canThumbnails = false
+                $0.canRecommendations = false
+                $0.sourceDisplay = nil
+            }
             return
         }
-        sourceName = instance.manifest.name
-        sourceDisplay = instance.descriptor.display
-        canLike = await instance.supports(.setLike)
-        canComment = await instance.supports(.getComments)
-        canThumbnails = await instance.supports(.getThumbnails)
-        canRecommendations = await instance.supports(.getRecommendations)
+        let name = instance.manifest.name
+        let display = instance.descriptor.display
+        let canLike = await instance.supports(.setLike)
+        let canComment = await instance.supports(.getComments)
+        let canThumbnails = await instance.supports(.getThumbnails)
+        let canRecommendations = await instance.supports(.getRecommendations)
+        updateState {
+            $0.sourceName = name
+            $0.sourceDisplay = display
+            $0.canLike = canLike
+            $0.canComment = canComment
+            $0.canThumbnails = canThumbnails
+            $0.canRecommendations = canRecommendations
+        }
     }
 
     public func selectGroup(_ groupId: String?) {
-        selectedGroupId = groupId
+        updateState { $0.selectedGroupId = groupId }
     }
 
     public func toggleChapterOrder() {
-        isChaptersAscending.toggle()
+        updateState { $0.isChaptersAscending.toggle() }
     }
 
     public func setChaptersExpanded(_ expanded: Bool) {
-        isChaptersExpanded = expanded
+        updateState { $0.isChaptersExpanded = expanded }
     }
 
     public func toggleChaptersExpanded() {
-        isChaptersExpanded.toggle()
+        updateState { $0.isChaptersExpanded.toggle() }
     }
 
     @discardableResult
     public func toggleLike() async throws -> ComicLike {
-        let target = !isLiked
+        let target = !state.isLiked
         let like = try await comicRepository.setLike(identity: identity, isLiked: target)
-        isLiked = like.isLiked
-        likesCount = like.likesCount
-        if let current = details {
-            details = current.withLike(like)
+        updateState {
+            $0.isLiked = like.isLiked
+            $0.likesCount = like.likesCount
+            if let current = $0.details {
+                $0.details = current.withLike(like)
+            }
         }
         return like
     }
 
     public func loadMoreThumbnails() async {
-        guard !isLoadingThumbnails, hasMoreThumbnails else { return }
-        isLoadingThumbnails = true
+        guard !state.isLoadingThumbnails, state.hasMoreThumbnails else { return }
+        updateState { $0.isLoadingThumbnails = true }
         do {
             let batch = try await comicRepository.thumbnails(identity: identity, cursor: thumbnailsCursor)
             if batch.isEmpty {
-                hasMoreThumbnails = false
+                updateState {
+                    $0.hasMoreThumbnails = false
+                    $0.isLoadingThumbnails = false
+                }
             } else {
-                let existingIds = Set(thumbnails.map(\.id))
+                let existingIds = Set(state.thumbnails.map(\.id))
                 let unique = batch.filter { !existingIds.contains($0.id) }
-                thumbnails.append(contentsOf: unique)
                 thumbnailsCursor = batch.last?.id
-                if unique.isEmpty {
-                    hasMoreThumbnails = false
+                updateState {
+                    $0.thumbnails.append(contentsOf: unique)
+                    if unique.isEmpty {
+                        $0.hasMoreThumbnails = false
+                    }
+                    $0.isLoadingThumbnails = false
                 }
             }
-            isLoadingThumbnails = false
         } catch {
-            self.error = "\(error)"
-            isLoadingThumbnails = false
+            updateState {
+                $0.error = "\(error)"
+                $0.isLoadingThumbnails = false
+            }
         }
     }
 
     public func loadRecommendations() async {
         do {
-            recommendations = try await comicRepository.recommendations(identity: identity)
+            let loaded = try await comicRepository.recommendations(identity: identity)
+            updateState { $0.recommendations = loaded }
         } catch {
-            self.error = "\(error)"
+            updateState { $0.error = "\(error)" }
         }
     }
 
@@ -216,11 +351,11 @@ public actor ComicDetailViewModel {
         guard let readLaterRepository else {
             throw LibraryValidationError("未配置稍后再看仓库")
         }
-        if isReadLater {
+        if state.isReadLater {
             try await readLaterRepository.delete(identities: [identity])
-            isReadLater = false
+            updateState { $0.isReadLater = false }
         } else {
-            let currentSummary = summary
+            let currentSummary = state.summary
             let entry = ReadLaterEntry(
                 identity: identity,
                 title: currentSummary.title,
@@ -229,9 +364,9 @@ public actor ComicDetailViewModel {
                 addedAt: Date()
             )
             try await readLaterRepository.add(entry)
-            isReadLater = true
+            updateState { $0.isReadLater = true }
         }
-        return isReadLater
+        return state.isReadLater
     }
 
     @discardableResult
@@ -239,14 +374,14 @@ public actor ComicDetailViewModel {
         guard let followingRepository else {
             throw LibraryValidationError("未配置追更仓库")
         }
-        if isFollowing {
+        if state.isFollowing {
             try await followingRepository.delete(identities: [identity])
-            isFollowing = false
+            updateState { $0.isFollowing = false }
         } else {
-            try await followingRepository.add(summary: summary, chapters: allChapters)
-            isFollowing = true
+            try await followingRepository.add(summary: state.summary, chapters: state.allChapters)
+            updateState { $0.isFollowing = true }
         }
-        return isFollowing
+        return state.isFollowing
     }
 
     @discardableResult
@@ -254,7 +389,7 @@ public actor ComicDetailViewModel {
         guard let downloadRepository else {
             throw LibraryValidationError("未配置下载仓库")
         }
-        return try await downloadRepository.enqueue(comic: summary, chapter: chapter)
+        return try await downloadRepository.enqueue(comic: state.summary, chapter: chapter)
     }
 
     @discardableResult
@@ -262,34 +397,51 @@ public actor ComicDetailViewModel {
         guard let downloadRepository else {
             throw LibraryValidationError("未配置下载仓库")
         }
-        let galleryChapter = ChapterInfo(id: galleryChapterId, title: summary.title, order: 1)
-        return try await downloadRepository.enqueue(comic: summary, chapter: galleryChapter)
+        let galleryChapter = ChapterInfo(id: galleryChapterId, title: state.summary.title, order: 1)
+        return try await downloadRepository.enqueue(comic: state.summary, chapter: galleryChapter)
     }
 
     private func applyDetails(_ loaded: ComicDetails) async throws {
-        details = loaded
-        isLiked = loaded.isLiked
-        likesCount = loaded.likesCount
         let dir = try await comicRepository.directory(for: loaded.summary, details: loaded)
         directory = dir
-        allChapters = await dir.items
-        chapterGroups = await dir.groups
-        if let current = selectedGroupId, chapterGroups.contains(where: { $0.id == current }) {
-            selectedGroupId = current
-        } else {
-            selectedGroupId = chapterGroups.first?.id
+        let items = await dir.items
+        let groups = await dir.groups
+        updateState {
+            $0.details = loaded
+            $0.summary = loaded.summary
+            $0.hasDirectory = true
+            $0.isLiked = loaded.isLiked
+            $0.likesCount = loaded.likesCount
+            $0.allChapters = items
+            $0.chapterGroups = groups
+            if let current = $0.selectedGroupId, groups.contains(where: { $0.id == current }) {
+                $0.selectedGroupId = current
+            } else {
+                $0.selectedGroupId = groups.first?.id
+            }
         }
     }
 
     private func refreshMembershipFlags() async {
+        var nextFavorited = state.isFavorited
+        var nextReadLater = state.isReadLater
+        var nextFollowing = state.isFollowing
         if let favoritesRepository, let snapshot = try? await favoritesRepository.load() {
-            isFavorited = snapshot.contains(identity)
+            nextFavorited = snapshot.contains(identity)
         }
         if let readLaterRepository, let entries = try? await readLaterRepository.list() {
-            isReadLater = entries.contains { $0.identity == identity }
+            nextReadLater = entries.contains { $0.identity == identity }
         }
         if let followingRepository, let entries = try? await followingRepository.list() {
-            isFollowing = entries.contains { $0.comic.identity == identity }
+            nextFollowing = entries.contains { $0.comic.identity == identity }
+        }
+        let favorited = nextFavorited
+        let readLater = nextReadLater
+        let following = nextFollowing
+        updateState {
+            $0.isFavorited = favorited
+            $0.isReadLater = readLater
+            $0.isFollowing = following
         }
     }
 }
@@ -298,19 +450,47 @@ public actor ComicDetailViewModel {
 
 /// Presentation state and actions for paginated comic comments or nested comment replies.
 public actor CommentsViewModel {
+    public struct State: Sendable, Equatable {
+        public var allComments: [ComicComment]
+        public var comments: [ComicComment]
+        public var filteredOutCount: Int
+        public var isFilterEnabled: Bool
+        public var canReadReplies: Bool
+        public var keywords: [String]
+        public var pagination: PaginationCursorState
+        public var hasLoaded: Bool
+        public var error: String?
+
+        public init(
+            allComments: [ComicComment] = [],
+            comments: [ComicComment] = [],
+            filteredOutCount: Int = 0,
+            isFilterEnabled: Bool = true,
+            canReadReplies: Bool = false,
+            keywords: [String] = [],
+            pagination: PaginationCursorState = PaginationCursorState(),
+            hasLoaded: Bool = false,
+            error: String? = nil
+        ) {
+            self.allComments = allComments
+            self.comments = comments
+            self.filteredOutCount = filteredOutCount
+            self.isFilterEnabled = isFilterEnabled
+            self.canReadReplies = canReadReplies
+            self.keywords = keywords
+            self.pagination = pagination
+            self.hasLoaded = hasLoaded
+            self.error = error
+        }
+    }
+
     public let identity: ComicIdentity
     public let commentId: String?
     public let comicRepository: ComicRepository
     public let filterPreferences: CommentFilterPreferences
 
-    public private(set) var allComments: [ComicComment] = []
-    public private(set) var comments: [ComicComment] = []
-    public private(set) var filteredOutCount: Int = 0
-    public private(set) var isFilterEnabled: Bool = true
-    public private(set) var canReadReplies: Bool = false
-    public private(set) var keywords: [String] = []
-    public private(set) var pagination: PaginationCursorState = PaginationCursorState()
-    public private(set) var error: String?
+    public private(set) var state = State()
+    private var broadcaster = StateBroadcaster<State>()
 
     public init(
         identity: ComicIdentity,
@@ -324,62 +504,106 @@ public actor CommentsViewModel {
         self.filterPreferences = filterPreferences
     }
 
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
+    }
+
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
+    }
+
     public func refresh() async {
-        keywords = await filterPreferences.loadKeywords()
-        pagination.beginLoad(reset: true)
-        error = nil
+        let keywords = await filterPreferences.loadKeywords()
+        updateState {
+            $0.keywords = keywords
+            $0.pagination.beginLoad(reset: true)
+            $0.error = nil
+        }
         do {
             let page = try await fetchPage(page: 1)
-            allComments = page.items
-            canReadReplies = page.canReadReplies
-            recomputeFiltered()
-            pagination.finishLoad(
-                page: 1,
-                totalPages: page.totalPages,
-                hasMore: 1 < page.totalPages
-            )
+            updateState {
+                $0.allComments = page.items
+                $0.canReadReplies = page.canReadReplies
+                Self.recomputeFiltered(in: &$0)
+                $0.pagination.finishLoad(
+                    page: 1,
+                    totalPages: page.totalPages,
+                    hasMore: 1 < page.totalPages
+                )
+                $0.hasLoaded = true
+            }
         } catch {
             let message = "\(error)"
-            pagination.fail(message)
-            self.error = message
+            updateState {
+                $0.pagination.fail(message)
+                $0.error = message
+                $0.hasLoaded = true
+            }
         }
     }
 
     public func loadNext() async {
-        guard pagination.hasMore, !pagination.isLoading, !pagination.isLoadingMore else { return }
-        let nextPage = pagination.page + 1
-        pagination.beginLoad(reset: false)
-        error = nil
+        guard state.pagination.hasMore, !state.pagination.isLoading, !state.pagination.isLoadingMore else { return }
+        let nextPage = state.pagination.page + 1
+        updateState {
+            $0.pagination.beginLoad(reset: false)
+            $0.error = nil
+        }
         do {
             let page = try await fetchPage(page: nextPage)
-            allComments.append(contentsOf: page.items)
-            canReadReplies = page.canReadReplies
-            recomputeFiltered()
-            pagination.finishLoad(
-                page: nextPage,
-                totalPages: page.totalPages,
-                hasMore: nextPage < page.totalPages
-            )
+            updateState {
+                $0.allComments.append(contentsOf: page.items)
+                $0.canReadReplies = page.canReadReplies
+                Self.recomputeFiltered(in: &$0)
+                $0.pagination.finishLoad(
+                    page: nextPage,
+                    totalPages: page.totalPages,
+                    hasMore: nextPage < page.totalPages
+                )
+            }
         } catch {
             let message = "\(error)"
-            pagination.fail(message)
-            self.error = message
+            updateState {
+                $0.pagination.fail(message)
+                $0.error = message
+            }
         }
     }
 
     public func setFilterEnabled(_ enabled: Bool) {
-        isFilterEnabled = enabled
-        recomputeFiltered()
+        updateState {
+            $0.isFilterEnabled = enabled
+            Self.recomputeFiltered(in: &$0)
+        }
     }
 
     public func toggleFilterEnabled() {
-        isFilterEnabled.toggle()
-        recomputeFiltered()
+        updateState {
+            $0.isFilterEnabled.toggle()
+            Self.recomputeFiltered(in: &$0)
+        }
+    }
+
+    public func addKeyword(_ raw: String) async throws {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = try await filterPreferences.add(trimmed)
+        await reloadKeywords()
+    }
+
+    public func removeKeyword(_ keyword: String) async throws {
+        let updated = state.keywords.filter { $0 != keyword }
+        try await filterPreferences.setKeywords(updated)
+        await reloadKeywords()
     }
 
     public func reloadKeywords() async {
-        keywords = await filterPreferences.loadKeywords()
-        recomputeFiltered()
+        let keywords = await filterPreferences.loadKeywords()
+        updateState {
+            $0.keywords = keywords
+            Self.recomputeFiltered(in: &$0)
+        }
     }
 
     private func fetchPage(page: Int) async throws -> ComicCommentPage {
@@ -389,19 +613,19 @@ public actor CommentsViewModel {
         return try await comicRepository.comments(identity: identity, page: page)
     }
 
-    private func recomputeFiltered() {
-        guard isFilterEnabled, !keywords.isEmpty else {
-            comments = allComments
-            filteredOutCount = 0
+    private static func recomputeFiltered(in state: inout State) {
+        guard state.isFilterEnabled, !state.keywords.isEmpty else {
+            state.comments = state.allComments
+            state.filteredOutCount = 0
             return
         }
-        let loweredKeywords = keywords.map { $0.lowercased() }
-        let visible = allComments.filter { comment in
+        let loweredKeywords = state.keywords.map { $0.lowercased() }
+        let visible = state.allComments.filter { comment in
             let text = comment.content.lowercased()
             return !loweredKeywords.contains { text.contains($0) }
         }
-        comments = visible
-        filteredOutCount = allComments.count - visible.count
+        state.comments = visible
+        state.filteredOutCount = state.allComments.count - visible.count
     }
 }
 
@@ -409,20 +633,69 @@ public actor CommentsViewModel {
 
 /// Presentation state and actions for batch-selecting and enqueueing chapter downloads.
 public actor ChapterDownloadsViewModel {
+    public struct State: Sendable, Equatable {
+        public var chapters: [ChapterInfo]
+        public var groups: [ChapterGroupInfo]
+        public var selectedGroupId: String?
+        public var downloadedIds: Set<String>
+        public var queuedIds: Set<String>
+        public var selection: SelectionState<String>
+        public var isComplete: Bool
+        public var isLoading: Bool
+        public var isEnqueuing: Bool
+        public var error: String?
+
+        public init(
+            chapters: [ChapterInfo] = [],
+            groups: [ChapterGroupInfo] = [],
+            selectedGroupId: String? = nil,
+            downloadedIds: Set<String> = [],
+            queuedIds: Set<String> = [],
+            selection: SelectionState<String> = SelectionState(),
+            isComplete: Bool = false,
+            isLoading: Bool = false,
+            isEnqueuing: Bool = false,
+            error: String? = nil
+        ) {
+            self.chapters = chapters
+            self.groups = groups
+            self.selectedGroupId = selectedGroupId ?? groups.first?.id
+            self.downloadedIds = downloadedIds
+            self.queuedIds = queuedIds
+            self.selection = selection
+            self.isComplete = isComplete
+            self.isLoading = isLoading
+            self.isEnqueuing = isEnqueuing
+            self.error = error
+        }
+
+        public var disabledIds: Set<String> {
+            downloadedIds.union(queuedIds)
+        }
+
+        public var groupChapters: [ChapterInfo] {
+            if groups.count > 1, let selectedGroupId {
+                return chapters.filter { $0.groupId == selectedGroupId }
+            }
+            return chapters
+        }
+
+        public var selectableGroupChapters: [ChapterInfo] {
+            let disabled = disabledIds
+            return groupChapters.filter { !disabled.contains($0.id) }
+        }
+
+        public func isDisabled(_ chapterId: String) -> Bool {
+            disabledIds.contains(chapterId)
+        }
+    }
+
     public let comic: ComicSummary
-    public let directory: ChapterDirectory
+    public let directory: ChapterDirectory?
     public let downloadRepository: DownloadRepository
 
-    public private(set) var chapters: [ChapterInfo] = []
-    public private(set) var groups: [ChapterGroupInfo] = []
-    public private(set) var selectedGroupId: String?
-    public private(set) var downloadedIds: Set<String> = []
-    public private(set) var queuedIds: Set<String> = []
-    public private(set) var selection: SelectionState<String> = SelectionState()
-    public private(set) var isComplete: Bool = false
-    public private(set) var isLoading: Bool = false
-    public private(set) var isEnqueuing: Bool = false
-    public private(set) var error: String?
+    public private(set) var state: State
+    private var broadcaster = StateBroadcaster<State>()
 
     public init(
         comic: ComicSummary,
@@ -432,99 +705,137 @@ public actor ChapterDownloadsViewModel {
         self.comic = comic
         self.directory = directory
         self.downloadRepository = downloadRepository
+        self.state = State()
     }
 
-    public var disabledIds: Set<String> {
-        downloadedIds.union(queuedIds)
+    public init(
+        comic: ComicSummary,
+        chapters: [ChapterInfo],
+        groups: [ChapterGroupInfo] = [],
+        downloadRepository: DownloadRepository
+    ) {
+        self.comic = comic
+        self.directory = nil
+        self.downloadRepository = downloadRepository
+        self.state = State(
+            chapters: chapters,
+            groups: groups,
+            selectedGroupId: groups.first?.id,
+            isComplete: true
+        )
     }
 
-    public var groupChapters: [ChapterInfo] {
-        if groups.count > 1 {
-            return chapters.filter { $0.groupId == selectedGroupId }
-        }
-        return chapters
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
     }
 
-    public var selectableGroupChapters: [ChapterInfo] {
-        let disabled = disabledIds
-        return groupChapters.filter { !disabled.contains($0.id) }
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
     }
 
     public func load() async {
-        isLoading = true
-        error = nil
+        updateState {
+            $0.isLoading = true
+            $0.error = nil
+        }
         do {
-            if !(await directory.complete) {
-                try await directory.loadAll()
-            }
-            chapters = await directory.items
-            isComplete = await directory.complete
-            groups = await directory.groups
-            if let current = selectedGroupId, groups.contains(where: { $0.id == current }) {
-                selectedGroupId = current
-            } else {
-                selectedGroupId = groups.first?.id
+            if let directory {
+                if !(await directory.complete) {
+                    try await directory.loadAll()
+                }
+                let loadedChapters = await directory.items
+                let loadedComplete = await directory.complete
+                let loadedGroups = await directory.groups
+                updateState {
+                    $0.chapters = loadedChapters
+                    $0.isComplete = loadedComplete
+                    $0.groups = loadedGroups
+                    if let current = $0.selectedGroupId, loadedGroups.contains(where: { $0.id == current }) {
+                        $0.selectedGroupId = current
+                    } else {
+                        $0.selectedGroupId = loadedGroups.first?.id
+                    }
+                }
             }
             await refreshDisabledStates()
-            isLoading = false
+            updateState { $0.isLoading = false }
         } catch {
-            self.error = "\(error)"
-            isLoading = false
+            updateState {
+                $0.error = "\(error)"
+                $0.isLoading = false
+            }
         }
     }
 
     public func loadMoreChapters() async {
-        guard !isComplete else { return }
-        isLoading = true
-        error = nil
+        guard let directory, !state.isComplete else { return }
+        updateState {
+            $0.isLoading = true
+            $0.error = nil
+        }
         do {
             try await directory.loadNext()
-            chapters = await directory.items
-            isComplete = await directory.complete
-            groups = await directory.groups
-            if selectedGroupId == nil {
-                selectedGroupId = groups.first?.id
+            let loadedChapters = await directory.items
+            let loadedComplete = await directory.complete
+            let loadedGroups = await directory.groups
+            updateState {
+                $0.chapters = loadedChapters
+                $0.isComplete = loadedComplete
+                $0.groups = loadedGroups
+                if $0.selectedGroupId == nil {
+                    $0.selectedGroupId = loadedGroups.first?.id
+                }
+                $0.isLoading = false
             }
-            isLoading = false
         } catch {
-            self.error = "\(error)"
-            isLoading = false
+            updateState {
+                $0.error = "\(error)"
+                $0.isLoading = false
+            }
         }
     }
 
     public func selectGroup(_ groupId: String?) {
-        selectedGroupId = groupId
-    }
-
-    public func isDisabled(_ chapterId: String) -> Bool {
-        disabledIds.contains(chapterId)
+        updateState { $0.selectedGroupId = groupId }
     }
 
     public func toggleSelection(_ chapterId: String) {
-        guard !disabledIds.contains(chapterId) else { return }
-        selection.toggle(chapterId)
+        updateState {
+            guard !$0.disabledIds.contains(chapterId) else { return }
+            $0.selection.toggle(chapterId)
+        }
     }
 
     public func selectAllInGroup() {
-        selection.selectAll(selectableGroupChapters.map(\.id))
+        updateState { $0.selection.selectAll($0.selectableGroupChapters.map(\.id)) }
+    }
+
+    public func clearGroupSelection() {
+        updateState {
+            let groupIds = Set($0.selectableGroupChapters.map(\.id))
+            $0.selection.selected.subtract(groupIds)
+        }
     }
 
     public func clearSelection() {
-        selection.clear()
+        updateState { $0.selection.clear() }
     }
 
     public func invertSelection() {
-        selection.invert(among: selectableGroupChapters.map(\.id))
+        updateState { $0.selection.invert(among: $0.selectableGroupChapters.map(\.id)) }
     }
 
     @discardableResult
     public func enqueueSelected() async throws -> DownloadEnqueueResult {
-        isEnqueuing = true
-        error = nil
-        defer { isEnqueuing = false }
+        updateState {
+            $0.isEnqueuing = true
+            $0.error = nil
+        }
+        defer { updateState { $0.isEnqueuing = false } }
 
-        let targetIds = selection.selected.subtracting(disabledIds)
-        let targets = chapters.filter { targetIds.contains($0.id) }
+        let targetIds = state.selection.selected.subtracting(state.disabledIds)
+        let targets = state.chapters.filter { targetIds.contains($0.id) }
         var added = 0
         var alreadyQueued = 0
         var alreadyDownloaded = 0
@@ -535,7 +846,7 @@ public actor ChapterDownloadsViewModel {
             alreadyQueued += result.alreadyQueued
             alreadyDownloaded += result.alreadyDownloaded
         }
-        selection.clear()
+        updateState { $0.selection.clear() }
         await refreshDisabledStates()
         return DownloadEnqueueResult(
             added: added,
@@ -547,11 +858,15 @@ public actor ChapterDownloadsViewModel {
     private func refreshDisabledStates() async {
         let identity = comic.identity
         let downloaded = await downloadRepository.forComic(identity)
-        downloadedIds = Set(downloaded.map(\.chapter.id))
+        let downloadedIds = Set(downloaded.map(\.chapter.id))
 
         let tasks = await downloadRepository.tasks()
         let key = identity.key
-        queuedIds = Set(tasks.filter { $0.content.comic.identity.key == key }.map(\.content.chapter.id))
+        let queuedIds = Set(tasks.filter { $0.content.comic.identity.key == key }.map(\.content.chapter.id))
+        updateState {
+            $0.downloadedIds = downloadedIds
+            $0.queuedIds = queuedIds
+        }
     }
 }
 

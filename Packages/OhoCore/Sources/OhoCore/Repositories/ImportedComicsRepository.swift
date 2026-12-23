@@ -68,15 +68,18 @@ public actor ImportedComicsRepository {
     private let store: any ImportedComicsStoreProtocol
     private let files: ImportedComicFileStore
     private let historyStore: any HistoryStoreProtocol
+    public let deflateCodec: (any DeflateCodec)?
 
     public init(
         store: any ImportedComicsStoreProtocol,
         files: ImportedComicFileStore,
-        historyStore: any HistoryStoreProtocol
+        historyStore: any HistoryStoreProtocol,
+        deflateCodec: (any DeflateCodec)? = nil
     ) {
         self.store = store
         self.files = files
         self.historyStore = historyStore
+        self.deflateCodec = deflateCodec
     }
 
     public func list() async throws -> [ImportedComic] {
@@ -118,10 +121,9 @@ public actor ImportedComicsRepository {
 
     public func prepareZIPImport(
         archiveData: Data,
-        filename: String,
-        codec: (any DeflateCodec)? = nil
+        filename: String
     ) async throws -> ImportCandidate {
-        let entries = try ZIPArchive.read(archiveData, codec: codec)
+        let entries = try ZIPArchive.read(archiveData, codec: deflateCodec)
         let filtered = entries.filter { !Self.isIgnoredEntry($0.path) }
         let fallbackTitle = Self.stripExtension(filename)
         let existing = try await store.list()
@@ -134,10 +136,9 @@ public actor ImportedComicsRepository {
 
     public func prepareMultiZIPImport(
         archiveData: Data,
-        filename: String,
-        codec: (any DeflateCodec)? = nil
+        filename: String
     ) async throws -> [ImportCandidate] {
-        let entries = try ZIPArchive.read(archiveData, codec: codec)
+        let entries = try ZIPArchive.read(archiveData, codec: deflateCodec)
         let filtered = entries.filter { !Self.isIgnoredEntry($0.path) }
         let unwrapped = Self.unwrapSingleWrapperIfMulti(filtered)
 
@@ -191,8 +192,7 @@ public actor ImportedComicsRepository {
             case .archive(let entry):
                 let candidate = try await prepareZIPImport(
                     archiveData: entry.data,
-                    filename: entry.path,
-                    codec: codec
+                    filename: entry.path
                 )
                 candidates.append(candidate)
             }
@@ -206,8 +206,7 @@ public actor ImportedComicsRepository {
 
     public func prepareDirectoryImport(
         directoryURL: URL,
-        multiple: Bool,
-        codec: (any DeflateCodec)? = nil
+        multiple: Bool
     ) async throws -> [ImportCandidate] {
         let existing = try await store.list()
 
@@ -246,8 +245,7 @@ public actor ImportedComicsRepository {
                 let archiveData = try Data(contentsOf: child)
                 let candidate = try await prepareZIPImport(
                     archiveData: archiveData,
-                    filename: child.lastPathComponent,
-                    codec: codec
+                    filename: child.lastPathComponent
                 )
                 candidates.append(candidate)
             }
@@ -624,13 +622,16 @@ public actor ImportedComicsRepository {
 
 /// Exports comic chapters and metadata to a `.zip` archive containing `ComicInfo.xml`.
 public actor ComicExportCoordinator {
-    public init() {}
+    private let deflateCodec: (any DeflateCodec)?
+
+    public init(deflateCodec: (any DeflateCodec)? = nil) {
+        self.deflateCodec = deflateCodec
+    }
 
     public func exportComic(
         title: String,
         metadata: ComicMetadata = ComicMetadata(),
-        chapters: [(title: String, pages: [Data])],
-        codec: (any DeflateCodec)? = nil
+        chapters: [(title: String, pages: [Data])]
     ) async throws -> Data {
         var entries: [(path: String, data: Data)] = []
 
@@ -657,7 +658,7 @@ public actor ComicExportCoordinator {
             }
         }
 
-        return try ZIPArchive.write(entries: entries, codec: codec)
+        return try ZIPArchive.write(entries: entries, codec: deflateCodec)
     }
 
     private static func sanitizePathComponent(_ raw: String, fallback: String) -> String {

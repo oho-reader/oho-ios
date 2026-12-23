@@ -3,22 +3,6 @@ import Testing
 
 @testable import OhoCore
 
-private struct StubBiometricAuth: BiometricAuthService {
-    var available: Bool = true
-    var succeed: Bool = true
-
-    func canAuthenticate() async -> Bool { available }
-    func authenticate(reason: String) async throws -> Bool { succeed }
-}
-
-private actor StubAppPrivacy: AppPrivacyService {
-    var enabled: Bool = false
-
-    func isEnabled() async throws -> Bool { enabled }
-    func setEnabled(_ enabled: Bool) async throws { self.enabled = enabled }
-    func reveal() async {}
-}
-
 private func makeTempDir(_ prefix: String) throws -> URL {
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
@@ -190,17 +174,17 @@ struct ManagementViewModelsTests {
         try await repo.add(summary: quietComic, chapters: [ch1])
 
         await vm.load()
-        let updatedIds = await vm.updatedEntries.map(\.comic.id)
-        let otherIds = await vm.otherEntries.map(\.comic.id)
+        let updatedIds = await vm.state.updatedEntries.map(\.comic.id)
+        let otherIds = await vm.state.otherEntries.map(\.comic.id)
         #expect(updatedIds == ["1"])
         #expect(otherIds == ["2"])
 
         try await vm.setAutoCheck(true)
-        #expect(await vm.autoCheck == true)
+        #expect(await vm.state.autoCheck == true)
 
         try await vm.markOpened(identity: updatedComic.identity, chapterId: "c2")
-        #expect(await vm.updatedEntries.isEmpty)
-        #expect(await vm.otherEntries.count == 2)
+        #expect(await vm.state.updatedEntries.isEmpty)
+        #expect(await vm.state.otherEntries.count == 2)
     }
 
     @Test("ImageFavoritesViewModel filters by source/comic and toggles masonry layout")
@@ -230,20 +214,72 @@ struct ManagementViewModelsTests {
         try await repo.add(fav2, data: Data([4, 5, 6]))
 
         await vm.load()
-        #expect(await vm.filteredItems.count == 2)
-        #expect(await vm.isMasonryLayout == false)
+        #expect(await vm.state.filteredItems.count == 2)
+        #expect(await vm.state.isMasonryLayout == false)
 
         await vm.setSourceFilter("s1")
-        #expect(await vm.filteredItems.count == 1)
-        #expect(await vm.filteredItems.first?.comic.id == "c1")
+        #expect(await vm.state.filteredItems.count == 1)
+        #expect(await vm.state.filteredItems.first?.comic.id == "c1")
 
         await vm.setSourceFilter(nil)
         await vm.setComicFilter(comic2.identity.key)
-        #expect(await vm.filteredItems.count == 1)
-        #expect(await vm.filteredItems.first?.comic.id == "c2")
+        #expect(await vm.state.filteredItems.count == 1)
+        #expect(await vm.state.filteredItems.first?.comic.id == "c2")
 
         try await vm.toggleLayout()
-        #expect(await vm.isMasonryLayout == true)
+        #expect(await vm.state.isMasonryLayout == true)
+    }
+
+    @Test("HistoryViewModel and ReadLaterViewModel stream state and handle batch actions")
+    func historyAndReadLaterWorkflows() async throws {
+        let db = try InMemoryOhoDatabase()
+        let historyRepo = HistoryRepository(store: db.history)
+        let favoritesRepo = FavoritesRepository(store: db.favorites)
+        let readLaterRepo = ReadLaterRepository(store: db.readLater)
+
+        let comic = ComicSummary(sourceId: "s1", id: "c1", title: "Alpha")
+        try await historyRepo.save(
+            HistoryEntry(
+                identity: comic.identity,
+                chapterId: "ch1",
+                chapterNumber: 1,
+                hasMultipleChapters: true,
+                title: "Ch 1",
+                comicTitle: comic.title,
+                coverUrl: nil,
+                snapshot: comic,
+                pageCount: 10,
+                position: ReadingPosition(pageIndex: 3),
+                lastReadAt: Date()
+            )
+        )
+
+        let historyVM = HistoryViewModel(
+            historyRepository: historyRepo,
+            favoritesRepository: favoritesRepo
+        )
+        await historyVM.load()
+        #expect(await historyVM.state.entries.count == 1)
+        await historyVM.toggleSelection(comic.identity.key)
+        try await historyVM.favoriteSelected()
+        #expect(try await favoritesRepo.load().contains(comic.identity))
+        try await historyVM.deleteSelected()
+        #expect(await historyVM.state.entries.isEmpty)
+
+        let readLaterVM = ReadLaterViewModel(readLaterRepository: readLaterRepo)
+        try await readLaterVM.add(
+            ReadLaterEntry(
+                identity: comic.identity,
+                title: comic.title,
+                coverUrl: nil,
+                snapshot: comic,
+                addedAt: Date()
+            )
+        )
+        #expect(await readLaterVM.state.entries.count == 1)
+        await readLaterVM.toggleSelection(comic.identity.key)
+        try await readLaterVM.removeSelected()
+        #expect(await readLaterVM.state.entries.isEmpty)
     }
 
     @Test("LocalComicsViewModel combines downloaded and imported comics with search")
@@ -322,27 +358,27 @@ struct ManagementViewModelsTests {
 
         let vm = DownloadsViewModel(downloadRepository: downloadRepo, initialConnectivity: .wifi)
         await vm.load()
-        #expect(await vm.networkBanner == nil)
-        #expect(await vm.groups.count == 1)
-        #expect(await vm.tasks.first?.state == .downloading)
+        #expect(await vm.state.networkBanner == nil)
+        #expect(await vm.state.groups.count == 1)
+        #expect(await vm.state.tasks.first?.state == .downloading)
 
         try await vm.setWifiOnly(true)
         await vm.updateNetwork(.cellular)
-        #expect(await vm.networkBanner == "等待 Wi-Fi...")
-        #expect(await vm.tasks.first?.state == .queued)
+        #expect(await vm.state.networkBanner == "等待 Wi-Fi...")
+        #expect(await vm.state.tasks.first?.state == .queued)
 
         await vm.updateNetwork(.none)
-        #expect(await vm.networkBanner == "等待网络连接")
+        #expect(await vm.state.networkBanner == "等待网络连接")
 
         await vm.updateNetwork(.wifi)
-        #expect(await vm.networkBanner == nil)
-        #expect(await vm.tasks.first?.state == .downloading)
+        #expect(await vm.state.networkBanner == nil)
+        #expect(await vm.state.tasks.first?.state == .downloading)
 
         try await vm.pauseAll()
-        #expect(await vm.tasks.first?.state == .paused)
+        #expect(await vm.state.tasks.first?.state == .paused)
 
         try await vm.resumeAll()
-        #expect(await vm.tasks.first?.state == .downloading)
+        #expect(await vm.state.tasks.first?.state == .downloading)
 
         await downloadRepo.close()
     }
@@ -399,7 +435,7 @@ struct ManagementViewModelsTests {
             readerPreferences: ReaderPreferences(store: prefs),
             downloadPreferences: DownloadPreferences(store: prefs),
             coverCache: coverCache,
-            appLockRepository: AppLockRepository(authentication: StubBiometricAuth(), privacy: StubAppPrivacy())
+            appLockRepository: AppLockRepository(authentication: MockBiometricAuthService(), privacy: MockAppPrivacyService())
         )
 
         await vm.load()

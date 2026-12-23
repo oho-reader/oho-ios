@@ -744,19 +744,61 @@ public actor SearchViewModel {
 
 /// Presentation state and actions for managing remote source-owned favorites.
 public actor NetworkFavoritesViewModel {
+    public struct State: Sendable, Equatable {
+        public var sources: [InstalledSource]
+        public var selectedSourceId: String?
+        public var options: NetworkFavoriteOptions?
+        public var folders: [NetworkFavoriteFolder]
+        public var selectedFolderId: String?
+        public var isLoadingFolders: Bool
+        public var hasLoadedFolders: Bool
+        public var foldersError: String?
+        public var items: [NetworkFavoriteComic]
+        public var hasLoadedItems: Bool
+        public var pagination: PaginationCursorState
+        public var selection: SelectionState<String>
+        public var isLoading: Bool
+        public var error: String?
+
+        public init(
+            sources: [InstalledSource] = [],
+            selectedSourceId: String? = nil,
+            options: NetworkFavoriteOptions? = nil,
+            folders: [NetworkFavoriteFolder] = [],
+            selectedFolderId: String? = nil,
+            isLoadingFolders: Bool = false,
+            hasLoadedFolders: Bool = false,
+            foldersError: String? = nil,
+            items: [NetworkFavoriteComic] = [],
+            hasLoadedItems: Bool = false,
+            pagination: PaginationCursorState = PaginationCursorState(),
+            selection: SelectionState<String> = SelectionState(),
+            isLoading: Bool = false,
+            error: String? = nil
+        ) {
+            self.sources = sources
+            self.selectedSourceId = selectedSourceId
+            self.options = options
+            self.folders = folders
+            self.selectedFolderId = selectedFolderId
+            self.isLoadingFolders = isLoadingFolders
+            self.hasLoadedFolders = hasLoadedFolders
+            self.foldersError = foldersError
+            self.items = items
+            self.hasLoadedItems = hasLoadedItems
+            self.pagination = pagination
+            self.selection = selection
+            self.isLoading = isLoading
+            self.error = error
+        }
+    }
+
     public let sourceRepository: SourceRepository
     public let sourceFavoritesRepository: SourceFavoritesRepository
     public let favoritesRepository: FavoritesRepository
 
-    public private(set) var sources: [InstalledSource] = []
-    public private(set) var selectedSourceId: String?
-    public private(set) var folders: [NetworkFavoriteFolder] = []
-    public private(set) var selectedFolderId: String?
-    public private(set) var items: [NetworkFavoriteComic] = []
-    public private(set) var pagination: PaginationCursorState = PaginationCursorState()
-    public private(set) var selection: SelectionState<String> = SelectionState()
-    public private(set) var isLoading: Bool = false
-    public private(set) var error: String?
+    public private(set) var state = State()
+    private var broadcaster = StateBroadcaster<State>()
 
     public init(
         sourceRepository: SourceRepository,
@@ -768,237 +810,309 @@ public actor NetworkFavoritesViewModel {
         self.favoritesRepository = favoritesRepository
     }
 
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
+    }
+
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
+    }
+
     public func loadSources() async {
-        isLoading = true
-        error = nil
+        updateState {
+            $0.isLoading = true
+            $0.error = nil
+        }
         do {
             let installed = try await sourceRepository.listInstalled()
             var supported: [InstalledSource] = []
             for source in installed where source.enabled && source.error == nil {
-                guard let instance = try? await sourceRepository.load(sourceId: source.manifest.id),
-                    await instance.supports(.getFavoriteFolders)
-                else {
+                guard let instance = try? await sourceRepository.load(sourceId: source.manifest.id) else {
                     continue
                 }
-                supported.append(source)
+                let hasFolders = await instance.supports(.getFavoriteFolders)
+                let hasComics = await instance.supports(.getFavoriteComics)
+                if hasFolders || hasComics {
+                    supported.append(source)
+                }
             }
-            sources = supported
-            if let current = selectedSourceId, supported.contains(where: { $0.manifest.id == current }) {
-                selectedSourceId = current
-            } else {
-                selectedSourceId = supported.first?.manifest.id
+            let finalSupported = supported
+            updateState {
+                $0.sources = finalSupported
+                if let current = $0.selectedSourceId,
+                    finalSupported.contains(where: { $0.manifest.id == current })
+                {
+                    $0.selectedSourceId = current
+                } else {
+                    $0.selectedSourceId = finalSupported.first?.manifest.id
+                }
+                $0.isLoading = false
             }
-            isLoading = false
         } catch {
-            self.error = "\(error)"
-            isLoading = false
+            updateState {
+                $0.error = "\(error)"
+                $0.isLoading = false
+            }
         }
     }
 
     public func selectSource(_ sourceId: String) async {
-        guard sources.contains(where: { $0.manifest.id == sourceId }) else { return }
-        selectedSourceId = sourceId
-        selectedFolderId = nil
-        folders = []
-        items = []
-        selection.clear()
-        pagination.reset()
-        error = nil
+        guard state.sources.contains(where: { $0.manifest.id == sourceId }) || state.sources.isEmpty else { return }
+        updateState {
+            $0.selectedSourceId = sourceId
+            $0.selectedFolderId = nil
+            $0.options = nil
+            $0.folders = []
+            $0.hasLoadedFolders = false
+            $0.foldersError = nil
+            $0.items = []
+            $0.hasLoadedItems = false
+            $0.selection.clear()
+            $0.pagination.reset()
+            $0.error = nil
+        }
     }
 
     public func loadFolders() async {
-        guard let sourceId = selectedSourceId else { return }
-        isLoading = true
-        error = nil
+        guard let sourceId = state.selectedSourceId else { return }
+        updateState {
+            $0.isLoading = true
+            $0.isLoadingFolders = true
+            $0.foldersError = nil
+            $0.error = nil
+        }
         do {
-            let loaded = try await sourceFavoritesRepository.folders(sourceId: sourceId)
-            folders = loaded
-            if let current = selectedFolderId, loaded.contains(where: { $0.id == current }) {
-                selectedFolderId = current
-            } else {
-                selectedFolderId = loaded.first?.id
+            let data = try await sourceFavoritesRepository.folderData(sourceId: sourceId)
+            guard state.selectedSourceId == sourceId else { return }
+            updateState {
+                $0.options = data.options
+                $0.folders = data.folders
+                $0.hasLoadedFolders = true
+                if let current = $0.selectedFolderId, data.folders.contains(where: { $0.id == current }) {
+                    $0.selectedFolderId = current
+                } else {
+                    $0.selectedFolderId = data.folders.first?.id
+                }
+                $0.isLoadingFolders = false
+                $0.isLoading = false
             }
-            isLoading = false
         } catch {
-            self.error = "\(error)"
-            isLoading = false
+            guard state.selectedSourceId == sourceId else { return }
+            updateState {
+                $0.foldersError = "\(error)"
+                $0.error = "\(error)"
+                $0.hasLoadedFolders = true
+                $0.isLoadingFolders = false
+                $0.isLoading = false
+            }
         }
     }
 
     public func selectFolder(_ folderId: String?) async {
-        selectedFolderId = folderId
-        items = []
-        selection.clear()
-        pagination.reset()
+        updateState {
+            $0.selectedFolderId = folderId
+            $0.items = []
+            $0.hasLoadedItems = false
+            $0.selection.clear()
+            $0.pagination.reset()
+            $0.error = nil
+        }
     }
 
     public func loadPage(navigation: ListNavigation = ListNavigation()) async {
-        guard let sourceId = selectedSourceId else { return }
+        guard let sourceId = state.selectedSourceId else { return }
+        let folderId = state.selectedFolderId
         let targetPage = navigation.page ?? 1
-        pagination.beginLoad(reset: true)
-        error = nil
+        updateState {
+            $0.pagination.beginLoad(reset: true)
+            $0.error = nil
+        }
         do {
             let page = try await sourceFavoritesRepository.page(
                 sourceId: sourceId,
-                folderId: selectedFolderId,
+                folderId: folderId,
                 navigation: navigation
             )
-            items = page.items
-            pagination.finishLoad(
-                page: targetPage,
-                nextCursor: page.nextCursor,
-                prevCursor: page.prevCursor,
-                totalPages: page.totalPages,
-                hasMore: page.pagination == "cursor"
-                    ? page.nextCursor != nil
-                    : (page.totalPages.map { targetPage < $0 } ?? !page.items.isEmpty),
-                pagination: page.pagination,
-                position: page.position,
-                seek: page.seek
-            )
+            guard state.selectedSourceId == sourceId, state.selectedFolderId == folderId else { return }
+            updateState {
+                $0.items = page.items
+                $0.hasLoadedItems = true
+                $0.pagination.finishLoad(
+                    page: targetPage,
+                    nextCursor: page.nextCursor,
+                    prevCursor: page.prevCursor,
+                    totalPages: page.totalPages,
+                    hasMore: page.pagination == "cursor"
+                        ? page.nextCursor != nil
+                        : (page.totalPages.map { targetPage < $0 } ?? !page.items.isEmpty),
+                    pagination: page.pagination,
+                    position: page.position,
+                    seek: page.seek
+                )
+            }
         } catch {
+            guard state.selectedSourceId == sourceId, state.selectedFolderId == folderId else { return }
             let message = "\(error)"
-            pagination.fail(message)
-            self.error = message
+            updateState {
+                $0.hasLoadedItems = true
+                $0.pagination.fail(message)
+                $0.error = message
+            }
         }
     }
 
     public func nextPage() async {
-        if pagination.pagination == "cursor" {
-            guard let cursor = pagination.nextCursor else { return }
+        if state.pagination.pagination == "cursor" {
+            guard let cursor = state.pagination.nextCursor else { return }
             await loadPage(navigation: .cursor(cursor))
         } else {
-            guard pagination.hasMore else { return }
-            await loadPage(navigation: ListNavigation(page: pagination.page + 1))
+            guard state.pagination.hasMore else { return }
+            await loadPage(navigation: ListNavigation(page: state.pagination.page + 1))
         }
     }
 
     public func previousPage() async {
-        if pagination.pagination == "cursor" {
-            guard let cursor = pagination.prevCursor else { return }
+        if state.pagination.pagination == "cursor" {
+            guard let cursor = state.pagination.prevCursor else { return }
             await loadPage(navigation: .cursor(cursor))
         } else {
-            guard pagination.page > 1 else { return }
-            await loadPage(navigation: ListNavigation(page: pagination.page - 1))
+            guard state.pagination.page > 1 else { return }
+            await loadPage(navigation: ListNavigation(page: state.pagination.page - 1))
         }
     }
 
     public func jumpToPage(_ page: Int) async {
         guard page >= 1 else { return }
-        let target = pagination.totalPages.map { min(page, max(1, $0)) } ?? page
+        let target = state.pagination.totalPages.map { min(page, max(1, $0)) } ?? page
         await loadPage(navigation: ListNavigation(page: target))
     }
 
     @discardableResult
     public func createFolder(name: String) async throws -> NetworkFavoriteFolder {
-        guard let sourceId = selectedSourceId else {
+        guard let sourceId = state.selectedSourceId else {
             throw LibraryValidationError("未选择网络收藏来源")
         }
         let folder = try await sourceFavoritesRepository.create(sourceId: sourceId, name: name)
-        folders.append(folder)
+        updateState { $0.folders.append(folder) }
         return folder
     }
 
     public func renameFolder(folderId: String, name: String) async throws {
-        guard let sourceId = selectedSourceId else {
+        guard let sourceId = state.selectedSourceId else {
             throw LibraryValidationError("未选择网络收藏来源")
         }
         try await sourceFavoritesRepository.rename(sourceId: sourceId, folderId: folderId, name: name)
-        if let index = folders.firstIndex(where: { $0.id == folderId }) {
-            let existing = folders[index]
-            folders[index] = NetworkFavoriteFolder(
-                id: existing.id,
-                name: name,
-                count: existing.count,
-                capabilities: existing.capabilities
-            )
+        updateState {
+            if let index = $0.folders.firstIndex(where: { $0.id == folderId }) {
+                let existing = $0.folders[index]
+                $0.folders[index] = NetworkFavoriteFolder(
+                    id: existing.id,
+                    name: name,
+                    count: existing.count,
+                    capabilities: existing.capabilities
+                )
+            }
         }
     }
 
     public func deleteFolder(folderId: String) async throws {
-        guard let sourceId = selectedSourceId else {
+        guard let sourceId = state.selectedSourceId else {
             throw LibraryValidationError("未选择网络收藏来源")
         }
         try await sourceFavoritesRepository.delete(sourceId: sourceId, folderId: folderId)
-        folders.removeAll { $0.id == folderId }
-        if selectedFolderId == folderId {
-            selectedFolderId = folders.first?.id
-            items = []
+        updateState {
+            $0.folders.removeAll { $0.id == folderId }
+            if $0.selectedFolderId == folderId {
+                $0.selectedFolderId = $0.folders.first?.id
+                $0.items = []
+                $0.hasLoadedItems = false
+            }
         }
     }
 
     public func add(comicId: String, folderId: String? = nil) async throws {
-        guard let sourceId = selectedSourceId else {
+        guard let sourceId = state.selectedSourceId else {
             throw LibraryValidationError("未选择网络收藏来源")
         }
         try await sourceFavoritesRepository.add(
-            sourceId: sourceId, comicId: comicId, folderId: folderId ?? selectedFolderId)
+            sourceId: sourceId, comicId: comicId, folderId: folderId ?? state.selectedFolderId)
     }
 
     public func remove(comicId: String, folderId: String? = nil) async throws {
-        guard let sourceId = selectedSourceId else {
+        guard let sourceId = state.selectedSourceId else {
             throw LibraryValidationError("未选择网络收藏来源")
         }
         try await sourceFavoritesRepository.remove(
             sourceId: sourceId,
             comicId: comicId,
-            folderId: folderId ?? selectedFolderId
+            folderId: folderId ?? state.selectedFolderId
         )
-        items.removeAll { $0.summary.id == comicId }
+        updateState { $0.items.removeAll { $0.summary.id == comicId } }
     }
 
     public func removeEntries(favoriteIds: [String], folderId: String? = nil) async throws {
-        guard let sourceId = selectedSourceId else {
+        guard let sourceId = state.selectedSourceId else {
             throw LibraryValidationError("未选择网络收藏来源")
         }
         try await sourceFavoritesRepository.removeEntries(
             sourceId: sourceId,
             favoriteIds: favoriteIds,
-            folderId: folderId ?? selectedFolderId
+            folderId: folderId ?? state.selectedFolderId
         )
         let removed = Set(favoriteIds)
-        items.removeAll { removed.contains($0.favoriteId) }
-        selection.selected.subtract(removed)
-        if selection.isEmpty {
-            selection.isActive = false
+        updateState {
+            $0.items.removeAll { removed.contains($0.favoriteId) }
+            $0.selection.selected.subtract(removed)
+            if $0.selection.isEmpty {
+                $0.selection.isActive = false
+            }
         }
     }
 
     @discardableResult
-    public func copyFolderToLocal(targetListId: Int? = nil, newListName: String? = nil) async throws -> Int {
-        guard let sourceId = selectedSourceId else {
+    public func copyFolderToLocal(
+        folderId: String? = nil,
+        targetListId: Int? = nil,
+        newListName: String? = nil
+    ) async throws -> (listId: Int, count: Int) {
+        guard let sourceId = state.selectedSourceId else {
             throw LibraryValidationError("未选择网络收藏来源")
         }
-        let all = try await sourceFavoritesRepository.allComics(sourceId: sourceId, folderId: selectedFolderId)
-        return try await favoritesRepository.copyToLocal(
+        let all = try await sourceFavoritesRepository.allComics(
+            sourceId: sourceId,
+            folderId: folderId ?? state.selectedFolderId
+        )
+        let listId = try await favoritesRepository.copyToLocal(
             comics: all.map(\.summary),
             targetListId: targetListId,
             newListName: newListName
         )
+        return (listId, all.count)
     }
 
     @discardableResult
     public func copySelectionToLocal(targetListId: Int? = nil, newListName: String? = nil) async throws -> Int {
-        let selectedItems = items.filter { selection.contains($0.favoriteId) }
+        let selectedItems = state.items.filter { state.selection.contains($0.favoriteId) }
         let listId = try await favoritesRepository.copyToLocal(
             comics: selectedItems.map(\.summary),
             targetListId: targetListId,
             newListName: newListName
         )
-        selection.clear()
+        updateState { $0.selection.clear() }
         return listId
     }
 
     public func toggleSelection(_ favoriteId: String) {
-        selection.toggle(favoriteId)
+        updateState { $0.selection.toggle(favoriteId) }
     }
 
     public func selectAll() {
-        selection.selectAll(items.map(\.favoriteId))
+        updateState { $0.selection.selectAll($0.items.map(\.favoriteId)) }
     }
 
     public func clearSelection() {
-        selection.clear()
+        updateState { $0.selection.clear() }
     }
 }
 
@@ -1011,20 +1125,50 @@ public actor FavoriteSelectionViewModel {
         case network
     }
 
+    public struct State: Sendable, Equatable {
+        public var segment: Segment
+        public var localLists: [FavoriteList]
+        public var selectedLocalListIds: Set<Int>
+        public var networkFolders: [NetworkFavoriteFolder]
+        public var selectedNetworkFolderIds: Set<String>
+        public var supportsNetworkFolders: Bool
+        public var isLoading: Bool
+        public var isSaving: Bool
+        public var error: String?
+
+        public init(
+            segment: Segment = .local,
+            localLists: [FavoriteList] = [],
+            selectedLocalListIds: Set<Int> = [],
+            networkFolders: [NetworkFavoriteFolder] = [],
+            selectedNetworkFolderIds: Set<String> = [],
+            supportsNetworkFolders: Bool = false,
+            isLoading: Bool = false,
+            isSaving: Bool = false,
+            error: String? = nil
+        ) {
+            self.segment = segment
+            self.localLists = localLists
+            self.selectedLocalListIds = selectedLocalListIds
+            self.networkFolders = networkFolders
+            self.selectedNetworkFolderIds = selectedNetworkFolderIds
+            self.supportsNetworkFolders = supportsNetworkFolders
+            self.isLoading = isLoading
+            self.isSaving = isSaving
+            self.error = error
+        }
+    }
+
     public let comic: ComicSummary
     public let favoritesRepository: FavoritesRepository
     public let sourceFavoritesRepository: SourceFavoritesRepository?
     public let sourceRepository: SourceRepository?
 
-    public private(set) var segment: Segment = .local
-    public private(set) var localLists: [FavoriteList] = []
-    public private(set) var selectedLocalListIds: Set<Int> = []
-    public private(set) var networkFolders: [NetworkFavoriteFolder] = []
-    public private(set) var selectedNetworkFolderIds: Set<String> = []
-    public private(set) var supportsNetworkFolders: Bool = false
-    public private(set) var isLoading: Bool = false
-    public private(set) var isSaving: Bool = false
-    public private(set) var error: String?
+    public private(set) var state = State()
+    private var initialNetworkFolderIds: Set<String> = []
+    private var supportsSetFavorite: Bool = false
+    private var supportsAddRemoveFavorite: Bool = false
+    private var broadcaster = StateBroadcaster<State>()
 
     public init(
         comic: ComicSummary,
@@ -1038,75 +1182,117 @@ public actor FavoriteSelectionViewModel {
         self.sourceRepository = sourceRepository
     }
 
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
+    }
+
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
+    }
+
     public func setSegment(_ segment: Segment) {
-        self.segment = segment
+        updateState { $0.segment = segment }
     }
 
     public func load() async {
-        isLoading = true
-        error = nil
+        updateState {
+            $0.isLoading = true
+            $0.error = nil
+        }
         do {
             let snapshot = try await favoritesRepository.load()
-            localLists = snapshot.lists
             let targetKey = comic.identity.key
-            selectedLocalListIds = Set(
+            let localSelected = Set(
                 snapshot.memberships
                     .filter { $0.identity.key == targetKey }
                     .map(\.listId)
             )
 
+            var supportsNetwork = false
+            var canSet = false
+            var canAddRemove = false
+            var folders: [NetworkFavoriteFolder] = []
+            var netSelected: Set<String> = []
+
             if comic.sourceId != "local",
                 let sourceFavoritesRepository,
                 let sourceRepository,
-                let instance = try? await sourceRepository.load(sourceId: comic.sourceId),
-                await instance.supports(.getFavoriteFolders)
+                let instance = try? await sourceRepository.load(sourceId: comic.sourceId)
             {
-                supportsNetworkFolders = true
-                networkFolders = (try? await sourceFavoritesRepository.folders(sourceId: comic.sourceId)) ?? []
-                if await instance.supports(.getFavoriteStates) {
-                    let states =
-                        (try? await sourceFavoritesRepository.states(
-                            sourceId: comic.sourceId,
-                            comicIds: [comic.id]
-                        )) ?? []
-                    if let folderIds = states.first?.folderIds {
-                        selectedNetworkFolderIds = Set(folderIds)
+                canSet = await instance.supports(.setFavorite)
+                let canAdd = await instance.supports(.addFavorite)
+                let canRemove = await instance.supports(.removeFavorite)
+                let hasFolders = await instance.supports(.getFavoriteFolders)
+                canAddRemove = canAdd || canRemove
+                if canSet || canAddRemove || hasFolders {
+                    supportsNetwork = true
+                    folders = (try? await sourceFavoritesRepository.folders(sourceId: comic.sourceId)) ?? []
+                    if await instance.supports(.getFavoriteStates) {
+                        let states =
+                            (try? await sourceFavoritesRepository.states(
+                                sourceId: comic.sourceId,
+                                comicIds: [comic.id]
+                            )) ?? []
+                        if let folderIds = states.first?.folderIds {
+                            netSelected = Set(folderIds)
+                        }
                     }
                 }
-            } else {
-                supportsNetworkFolders = false
-                networkFolders = []
-                selectedNetworkFolderIds = []
             }
-            isLoading = false
+
+            supportsSetFavorite = canSet
+            supportsAddRemoveFavorite = canAddRemove
+            initialNetworkFolderIds = netSelected
+            let loadedLists = snapshot.lists
+            let finalSupportsNetwork = supportsNetwork
+            let finalFolders = folders
+            let finalNetSelected = netSelected
+            updateState {
+                $0.localLists = loadedLists
+                $0.selectedLocalListIds = localSelected
+                $0.supportsNetworkFolders = finalSupportsNetwork
+                $0.networkFolders = finalFolders
+                $0.selectedNetworkFolderIds = finalNetSelected
+                $0.isLoading = false
+            }
         } catch {
-            self.error = "\(error)"
-            isLoading = false
+            updateState {
+                $0.error = "\(error)"
+                $0.isLoading = false
+            }
         }
     }
 
     public func toggleLocalList(_ listId: Int) {
-        if selectedLocalListIds.contains(listId) {
-            selectedLocalListIds.remove(listId)
-        } else {
-            selectedLocalListIds.insert(listId)
+        updateState {
+            if $0.selectedLocalListIds.contains(listId) {
+                $0.selectedLocalListIds.remove(listId)
+            } else {
+                $0.selectedLocalListIds.insert(listId)
+            }
         }
     }
 
     public func toggleNetworkFolder(_ folderId: String) {
-        if selectedNetworkFolderIds.contains(folderId) {
-            selectedNetworkFolderIds.remove(folderId)
-        } else {
-            selectedNetworkFolderIds.insert(folderId)
+        updateState {
+            if $0.selectedNetworkFolderIds.contains(folderId) {
+                $0.selectedNetworkFolderIds.remove(folderId)
+            } else {
+                $0.selectedNetworkFolderIds.insert(folderId)
+            }
         }
     }
 
     @discardableResult
     public func createLocalList(name: String) async throws -> FavoriteList {
-        let id = try await favoritesRepository.createList(name: name)
-        let list = FavoriteList(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines))
-        localLists.append(list)
-        selectedLocalListIds.insert(id)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = try await favoritesRepository.createList(name: trimmed)
+        let list = FavoriteList(id: id, name: trimmed)
+        updateState {
+            $0.localLists.append(list)
+            $0.selectedLocalListIds.insert(id)
+        }
         return list
     }
 
@@ -1116,28 +1302,53 @@ public actor FavoriteSelectionViewModel {
             throw LibraryValidationError("当前来源不支持网络收藏夹")
         }
         let folder = try await sourceFavoritesRepository.create(sourceId: comic.sourceId, name: name)
-        networkFolders.append(folder)
-        selectedNetworkFolderIds.insert(folder.id)
+        updateState {
+            $0.networkFolders.append(folder)
+            $0.selectedNetworkFolderIds.insert(folder.id)
+        }
         return folder
     }
 
     public func save() async throws {
-        isSaving = true
-        error = nil
-        defer { isSaving = false }
+        updateState {
+            $0.isSaving = true
+            $0.error = nil
+        }
+        defer { updateState { $0.isSaving = false } }
         do {
             let item = FavoriteItem(identity: comic.identity, title: comic.title, summary: comic)
-            try await favoritesRepository.setLists(item, listIds: selectedLocalListIds)
-            if supportsNetworkFolders, let sourceFavoritesRepository {
-                _ = try await sourceFavoritesRepository.set(
-                    sourceId: comic.sourceId,
-                    comicId: comic.id,
-                    isFavorited: !selectedNetworkFolderIds.isEmpty,
-                    folderIds: Array(selectedNetworkFolderIds).sorted()
-                )
+            try await favoritesRepository.setLists(item, listIds: state.selectedLocalListIds)
+            if state.supportsNetworkFolders,
+                state.selectedNetworkFolderIds != initialNetworkFolderIds,
+                let sourceFavoritesRepository
+            {
+                if supportsSetFavorite {
+                    _ = try await sourceFavoritesRepository.set(
+                        sourceId: comic.sourceId,
+                        comicId: comic.id,
+                        isFavorited: !state.selectedNetworkFolderIds.isEmpty,
+                        folderIds: Array(state.selectedNetworkFolderIds).sorted()
+                    )
+                } else if supportsAddRemoveFavorite {
+                    for addedId in state.selectedNetworkFolderIds.subtracting(initialNetworkFolderIds).sorted() {
+                        try await sourceFavoritesRepository.add(
+                            sourceId: comic.sourceId,
+                            comicId: comic.id,
+                            folderId: addedId
+                        )
+                    }
+                    for removedId in initialNetworkFolderIds.subtracting(state.selectedNetworkFolderIds).sorted() {
+                        try await sourceFavoritesRepository.remove(
+                            sourceId: comic.sourceId,
+                            comicId: comic.id,
+                            folderId: removedId
+                        )
+                    }
+                }
+                initialNetworkFolderIds = state.selectedNetworkFolderIds
             }
         } catch {
-            self.error = "\(error)"
+            updateState { $0.error = "\(error)" }
             throw error
         }
     }

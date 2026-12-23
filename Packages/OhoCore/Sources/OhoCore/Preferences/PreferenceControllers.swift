@@ -12,9 +12,35 @@ public struct ThemePreferencesState: Sendable, Equatable {
     }
 }
 
+private func watchPreferences<State: Sendable>(
+    store: any PreferencesStore,
+    keys: Set<PrefKey>,
+    load: @escaping @Sendable () async -> State
+) -> AsyncStream<State> {
+    AsyncStream { continuation in
+        let task = Task {
+            let stream = await store.changes(for: keys)
+            for await _ in stream {
+                if Task.isCancelled { break }
+                continuation.yield(await load())
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in
+            task.cancel()
+        }
+    }
+}
+
 public actor ThemePreferences {
     public static let storageKey = PrefKey.themeSettings
     private let store: any PreferencesStore
+
+    public func watch() -> AsyncStream<ThemePreferencesState> {
+        watchPreferences(store: store, keys: [Self.storageKey]) { [self] in
+            await self.load()
+        }
+    }
 
     public init(store: any PreferencesStore) {
         self.store = store
@@ -80,6 +106,12 @@ public struct HomePreferencesState: Sendable, Equatable {
 public actor HomePreferences {
     public static let storageKey = PrefKey.homeSettings
     private let store: any PreferencesStore
+
+    public func watch() -> AsyncStream<HomePreferencesState> {
+        watchPreferences(store: store, keys: [Self.storageKey]) { [self] in
+            await self.load()
+        }
+    }
 
     public init(store: any PreferencesStore) {
         self.store = store
@@ -168,6 +200,12 @@ public actor ComicCardPreferences {
     public static let storageKey = PrefKey.comicCardSettings
     private let store: any PreferencesStore
 
+    public func watch() -> AsyncStream<ComicCardPreferencesState> {
+        watchPreferences(store: store, keys: [Self.storageKey]) { [self] in
+            await self.load()
+        }
+    }
+
     public init(store: any PreferencesStore) {
         self.store = store
     }
@@ -209,6 +247,12 @@ public actor ComicCardPreferences {
 public actor ReaderPreferences {
     public static let storageKey = PrefKey.readerSettings
     private let store: any PreferencesStore
+
+    public func watch() -> AsyncStream<ReaderSettings> {
+        watchPreferences(store: store, keys: [Self.storageKey]) { [self] in
+            await self.load()
+        }
+    }
 
     public init(store: any PreferencesStore) {
         self.store = store
@@ -279,6 +323,12 @@ public actor SearchPreferences {
     public static let storageKey = PrefKey.searchPreferences
     public static let historyLimit = 50
     private let store: any PreferencesStore
+
+    public func watch() -> AsyncStream<SearchPreferencesState> {
+        watchPreferences(store: store, keys: [Self.storageKey]) { [self] in
+            await self.load()
+        }
+    }
 
     public init(store: any PreferencesStore) {
         self.store = store
@@ -402,6 +452,12 @@ public actor SearchFilterPreferences {
     public static let storageKey = PrefKey.searchSettings
     private let store: any PreferencesStore
 
+    public func watch() -> AsyncStream<[SearchFilterRule]> {
+        watchPreferences(store: store, keys: [Self.storageKey]) { [self] in
+            await self.loadRules()
+        }
+    }
+
     public init(store: any PreferencesStore) {
         self.store = store
     }
@@ -483,6 +539,12 @@ public actor ExplorePreferences {
     public static let orderKey = PrefKey.exploreOrder
     public static let disabledKey = PrefKey.exploreDisabled
     public static let filtersKey = PrefKey.exploreFilters
+
+    public func watch() -> AsyncStream<ExplorePreferencesState> {
+        watchPreferences(store: store, keys: [Self.orderKey, Self.disabledKey]) { [self] in
+            await self.load()
+        }
+    }
     private let store: any PreferencesStore
 
     public init(store: any PreferencesStore) {
@@ -559,6 +621,12 @@ public actor CategoryPreferences {
     public static let sourceKey = PrefKey.categorySource
     public static let orderKey = PrefKey.categoryOrder
     public static let disabledKey = PrefKey.categoryDisabled
+
+    public func watch() -> AsyncStream<CategoryPreferencesState> {
+        watchPreferences(store: store, keys: [Self.orderKey, Self.disabledKey]) { [self] in
+            await self.load()
+        }
+    }
     public static let filtersKey = PrefKey.categoryFilters
     private let store: any PreferencesStore
 

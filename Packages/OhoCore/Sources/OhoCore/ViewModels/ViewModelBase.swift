@@ -1,5 +1,32 @@
 import Foundation
 
+/// Actor-owned multicast stream helper for pushing `State` snapshots to UI observers.
+public struct StateBroadcaster<State: Sendable> {
+    private var continuations: [UUID: AsyncStream<State>.Continuation] = [:]
+
+    public init() {}
+
+    public mutating func stream(initial: State) -> AsyncStream<State> {
+        let id = UUID()
+        return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            continuation.yield(initial)
+            continuations[id] = continuation
+        }
+    }
+
+    public mutating func publish(_ state: State) {
+        var terminated: [UUID] = []
+        for (id, continuation) in continuations {
+            if case .terminated = continuation.yield(state) {
+                terminated.append(id)
+            }
+        }
+        for id in terminated {
+            continuations.removeValue(forKey: id)
+        }
+    }
+}
+
 /// Reusable pagination state supporting page-number, cursor, and seek lists.
 public struct PaginationCursorState: Sendable, Equatable {
     public var page: Int

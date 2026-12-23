@@ -83,6 +83,24 @@ public actor TagTranslationRepository {
         enabled = value
     }
 
+    public func watchEnabled() -> AsyncStream<Bool> {
+        let store = preferencesStore
+        return AsyncStream { continuation in
+            let task = Task {
+                let stream = await store.changes(for: [.tagTranslationEnabled])
+                for await _ in stream {
+                    if Task.isCancelled { break }
+                    let current = await store.getBool(.tagTranslationEnabled) ?? false
+                    continuation.yield(current)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
     public func label(namespace: String, name: String) -> String? {
         guard enabled, let dictionary else { return nil }
         return dictionary.translate(namespace: namespace, name: name)

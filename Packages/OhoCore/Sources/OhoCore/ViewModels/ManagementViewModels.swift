@@ -64,11 +64,11 @@ public actor LocalComicsViewModel {
     public init(
         downloadRepository: DownloadRepository,
         importedComicsRepository: ImportedComicsRepository,
-        exportCoordinator: ComicExportCoordinator = ComicExportCoordinator()
+        exportCoordinator: ComicExportCoordinator? = nil
     ) {
         self.downloadRepository = downloadRepository
         self.importedComicsRepository = importedComicsRepository
-        self.exportCoordinator = exportCoordinator
+        self.exportCoordinator = exportCoordinator ?? ComicExportCoordinator(deflateCodec: importedComicsRepository.deflateCodec)
     }
 
     public func load() async {
@@ -133,7 +133,7 @@ public actor LocalComicsViewModel {
         await load()
     }
 
-    public func exportComic(id: String, codec: (any DeflateCodec)? = nil) async throws -> Data {
+    public func exportComic(id: String) async throws -> Data {
         guard let item = items.first(where: { $0.id == id }) else {
             throw LibraryValidationError("本地漫画不存在: \(id)")
         }
@@ -171,21 +171,18 @@ public actor LocalComicsViewModel {
         return try await exportCoordinator.exportComic(
             title: item.title,
             metadata: metadata,
-            chapters: chapters,
-            codec: codec
+            chapters: chapters
         )
     }
 
     @discardableResult
     public func previewZIPImport(
         data: Data,
-        filename: String,
-        codec: (any DeflateCodec)? = nil
+        filename: String
     ) async throws -> ImportCandidate {
         let candidate = try await importedComicsRepository.prepareZIPImport(
             archiveData: data,
-            filename: filename,
-            codec: codec
+            filename: filename
         )
         pendingImport = candidate
         return candidate
@@ -269,60 +266,104 @@ public struct DownloadComicGroup: Sendable, Equatable, Identifiable {
 
 /// Presentation state and actions for the download queue.
 public actor DownloadsViewModel {
+    public struct State: Sendable, Equatable {
+        public var tasks: [DownloadTask]
+        public var groups: [DownloadComicGroup]
+        public var overallProgress: DownloadProgress
+        public var filterComicIdentity: ComicIdentity?
+        public var connectivity: NetworkConnectivity
+        public var wifiOnly: Bool
+        public var networkBanner: String?
+        public var error: String?
+
+        public init(
+            tasks: [DownloadTask] = [],
+            groups: [DownloadComicGroup] = [],
+            overallProgress: DownloadProgress = DownloadProgress([]),
+            filterComicIdentity: ComicIdentity? = nil,
+            connectivity: NetworkConnectivity = .wifi,
+            wifiOnly: Bool = false,
+            networkBanner: String? = nil,
+            error: String? = nil
+        ) {
+            self.tasks = tasks
+            self.groups = groups
+            self.overallProgress = overallProgress
+            self.filterComicIdentity = filterComicIdentity
+            self.connectivity = connectivity
+            self.wifiOnly = wifiOnly
+            self.networkBanner = networkBanner
+            self.error = error
+        }
+    }
+
     private let downloadRepository: DownloadRepository
 
-    public private(set) var tasks: [DownloadTask] = []
-    public private(set) var groups: [DownloadComicGroup] = []
-    public private(set) var overallProgress: DownloadProgress = DownloadProgress([])
-    public private(set) var filterComicIdentity: ComicIdentity?
-    public private(set) var connectivity: NetworkConnectivity = .wifi
-    public private(set) var wifiOnly: Bool = false
-    public private(set) var networkBanner: String?
-    public private(set) var error: String?
+    public private(set) var state: State
+    private var broadcaster = StateBroadcaster<State>()
 
     public init(
         downloadRepository: DownloadRepository,
         initialConnectivity: NetworkConnectivity = .wifi
     ) {
         self.downloadRepository = downloadRepository
-        self.connectivity = initialConnectivity
+        self.state = State(connectivity: initialConnectivity)
+    }
+
+    public func stateStream() -> AsyncStream<State> {
+        broadcaster.stream(initial: state)
+    }
+
+    private func updateState(_ mutate: (inout State) -> Void) {
+        mutate(&state)
+        broadcaster.publish(state)
     }
 
     public func load() async {
-        error = nil
+        updateState { $0.error = nil }
         do {
             try await downloadRepository.initialize()
-            wifiOnly = await downloadRepository.preferences.isWifiOnly()
+            let wifiOnly = await downloadRepository.preferences.isWifiOnly()
             let allTasks = await downloadRepository.tasks()
-            if let filterComicIdentity {
-                let targetKey = filterComicIdentity.key
-                tasks = allTasks.filter { $0.content.comic.identity.key == targetKey }
+            let filterIdentity = state.filterComicIdentity
+            let filteredTasks: [DownloadTask]
+            if let filterIdentity {
+                let targetKey = filterIdentity.key
+                filteredTasks = allTasks.filter { $0.content.comic.identity.key == targetKey }
             } else {
-                tasks = allTasks
+                filteredTasks = allTasks
             }
-            rebuildGroups()
-            updateBanner()
+            updateState {
+                $0.wifiOnly = wifiOnly
+                $0.tasks = filteredTasks
+                Self.rebuildGroups(in: &$0)
+                Self.updateBanner(in: &$0)
+            }
         } catch {
-            self.error = String(describing: error)
+            updateState { $0.error = String(describing: error) }
         }
     }
 
     public func setComicFilter(_ identity: ComicIdentity?) async {
-        filterComicIdentity = identity
+        updateState { $0.filterComicIdentity = identity }
         await load()
     }
 
     public func updateNetwork(_ next: NetworkConnectivity) async {
-        connectivity = next
+        updateState {
+            $0.connectivity = next
+            Self.updateBanner(in: &$0)
+        }
         await downloadRepository.updateNetwork(next)
-        updateBanner()
         await load()
     }
 
     public func setWifiOnly(_ value: Bool) async throws {
         try await downloadRepository.setWifiOnly(value)
-        wifiOnly = value
-        updateBanner()
+        updateState {
+            $0.wifiOnly = value
+            Self.updateBanner(in: &$0)
+        }
         await load()
     }
 
@@ -366,11 +407,11 @@ public actor DownloadsViewModel {
         await load()
     }
 
-    private func rebuildGroups() {
-        overallProgress = DownloadProgress(tasks)
+    private static func rebuildGroups(in state: inout State) {
+        state.overallProgress = DownloadProgress(state.tasks)
         var order: [String] = []
         var byKey: [String: (comic: ComicSummary, tasks: [DownloadTask])] = [:]
-        for task in tasks {
+        for task in state.tasks {
             let key = task.content.comic.identity.key
             if var entry = byKey[key] {
                 entry.tasks.append(task)
@@ -380,20 +421,20 @@ public actor DownloadsViewModel {
                 byKey[key] = (comic: task.content.comic, tasks: [task])
             }
         }
-        groups = order.compactMap { key in
+        state.groups = order.compactMap { key in
             guard let entry = byKey[key] else { return nil }
             return DownloadComicGroup(comic: entry.comic, tasks: entry.tasks)
         }
     }
 
-    private func updateBanner() {
-        switch connectivity {
+    private static func updateBanner(in state: inout State) {
+        switch state.connectivity {
         case .none:
-            networkBanner = "等待网络连接"
-        case .cellular where wifiOnly:
-            networkBanner = "等待 Wi-Fi..."
+            state.networkBanner = "等待网络连接"
+        case .cellular where state.wifiOnly:
+            state.networkBanner = "等待 Wi-Fi..."
         case .cellular, .wifi:
-            networkBanner = nil
+            state.networkBanner = nil
         }
     }
 }
@@ -521,7 +562,6 @@ public actor BackupViewModel {
         kind: BackupKind,
         password: String? = nil,
         iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil,
         now: Date = Date()
     ) async throws -> Data {
         isBusy = true
@@ -534,7 +574,6 @@ public actor BackupViewModel {
                     kind: kind,
                     password: password,
                     iterations: iterations,
-                    codec: codec,
                     now: now
                 )
             } else {
@@ -542,7 +581,6 @@ public actor BackupViewModel {
                     kind: kind,
                     password: password,
                     iterations: iterations,
-                    codec: codec,
                     now: now
                 )
             }
@@ -557,8 +595,7 @@ public actor BackupViewModel {
     public func inspectBackup(
         data: Data,
         password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil
+        iterations: Int = BackupEncryption.defaultIterations
     ) async throws -> BackupSummary {
         isBusy = true
         lastError = nil
@@ -569,15 +606,13 @@ public actor BackupViewModel {
                 summary = try await backupCoordinator.inspectBackup(
                     data: data,
                     password: password,
-                    iterations: iterations,
-                    codec: codec
+                    iterations: iterations
                 )
             } else {
                 summary = try await backupRepository.inspect(
                     data: data,
                     password: password,
-                    iterations: iterations,
-                    codec: codec
+                    iterations: iterations
                 )
             }
             lastSummary = summary
@@ -593,8 +628,7 @@ public actor BackupViewModel {
         data: Data,
         password: String? = nil,
         mode: BackupRestoreMode,
-        iterations: Int = BackupEncryption.defaultIterations,
-        codec: (any DeflateCodec)? = nil
+        iterations: Int = BackupEncryption.defaultIterations
     ) async throws -> BackupSummary {
         isBusy = true
         lastError = nil
@@ -606,16 +640,14 @@ public actor BackupViewModel {
                     data: data,
                     password: password,
                     mode: mode,
-                    iterations: iterations,
-                    codec: codec
+                    iterations: iterations
                 )
             } else {
                 summary = try await backupRepository.restore(
                     data: data,
                     password: password,
                     mode: mode,
-                    iterations: iterations,
-                    codec: codec
+                    iterations: iterations
                 )
             }
             lastSummary = summary
