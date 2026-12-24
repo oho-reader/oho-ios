@@ -195,7 +195,7 @@ public struct SearchResultsView: View {
         .task {
             await bootstrap()
             await withTaskGroup(of: Void.self) { group in
-                group.addTask {
+                group.addTask { @MainActor in
                     let stream = await container.searchPreferences.watch()
                     for await _ in stream {
                         guard let vm = viewModel else { continue }
@@ -204,7 +204,7 @@ public struct SearchResultsView: View {
                         await syncState(from: vm)
                     }
                 }
-                group.addTask {
+                group.addTask { @MainActor in
                     let stream = await container.searchFilterPreferences.watch()
                     for await _ in stream {
                         guard let vm = viewModel else { continue }
