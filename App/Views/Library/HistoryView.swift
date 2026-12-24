@@ -91,8 +91,9 @@ struct HistoryView: View {
                             Button(role: .destructive) {
                                 Task { try? await viewModel?.delete(identities: [entry.identity]) }
                             } label: {
-                                Label("删除", systemImage: "trash")
+                                DestructiveLabel("删除", systemImage: "trash")
                             }
+                            .tint(.red)
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {

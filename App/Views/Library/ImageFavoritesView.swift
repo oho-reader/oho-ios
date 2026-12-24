@@ -374,8 +374,9 @@ struct FavoriteImageViewer: View {
                         Button(role: .destructive) {
                             showRemoveConfirm = true
                         } label: {
-                            Label("取消收藏", systemImage: "heart.slash")
+                            DestructiveLabel("取消收藏", systemImage: "heart.slash")
                         }
+                        .tint(.red)
                     }
                 }
             }

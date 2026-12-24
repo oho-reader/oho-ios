@@ -258,8 +258,9 @@ public struct LocalComicsView: View {
                 deleteTargets = [item]
                 showDeleteConfirm = true
             } label: {
-                Label("删除漫画", systemImage: "trash")
+                DestructiveLabel("删除漫画", systemImage: "trash")
             }
+            .tint(.red)
         }
     }
 
@@ -286,9 +287,10 @@ public struct LocalComicsView: View {
                 deleteTargets = targets
                 showDeleteConfirm = true
             } label: {
-                Label("删除", systemImage: "trash")
+                DestructiveLabel("删除", systemImage: "trash")
                     .frame(maxWidth: .infinity)
             }
+            .tint(.red)
             .disabled(targets.isEmpty)
         }
         .font(.subheadline.weight(.medium))

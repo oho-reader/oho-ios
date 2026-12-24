@@ -252,8 +252,9 @@ public struct BackupView: View {
                         showRestoreSummarySheet = false
                         showOverwriteConfirm = true
                     } label: {
-                        Label("覆盖恢复", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                        DestructiveLabel("覆盖恢复", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                     }
+                    .tint(.red)
                 } footer: {
                     Text("「合并导入」保留本地已有数据并补充新项；「覆盖恢复」将替换为备份内容。")
                 }

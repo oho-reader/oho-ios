@@ -265,6 +265,77 @@ struct ZoomableImageView: View {
     }
 }
 
+// MARK: - Tag Pill Style
+
+/// Shared color palette and surface texture for tag & metadata chips across list rows and detail pages.
+enum ComicTagStyle {
+    struct Palette {
+        let background: AnyShapeStyle
+        let foreground: AnyShapeStyle
+        let border: AnyShapeStyle
+    }
+
+    static func palette(for groupIndex: Int) -> Palette {
+        switch groupIndex % 3 {
+        case 0:
+            return Palette(
+                background: AnyShapeStyle(TintShapeStyle.tint.opacity(0.13)),
+                foreground: AnyShapeStyle(TintShapeStyle.tint),
+                border: AnyShapeStyle(TintShapeStyle.tint.opacity(0.22))
+            )
+        case 1:
+            return Palette(
+                background: AnyShapeStyle(Color.purple.opacity(0.13)),
+                foreground: AnyShapeStyle(Color.purple),
+                border: AnyShapeStyle(Color.purple.opacity(0.22))
+            )
+        default:
+            return Palette(
+                background: AnyShapeStyle(Color.teal.opacity(0.13)),
+                foreground: AnyShapeStyle(Color.teal),
+                border: AnyShapeStyle(Color.teal.opacity(0.22))
+            )
+        }
+    }
+
+    /// Neutral translucent chip style for non-clickable metadata (e.g. status, upload info, last read)
+    /// sharing the same corner radius, translucency, and hairline border texture as colored tag chips.
+    static var neutral: Palette {
+        Palette(
+            background: AnyShapeStyle(Color.secondary.opacity(0.11)),
+            foreground: AnyShapeStyle(Color.primary.opacity(0.78)),
+            border: AnyShapeStyle(Color.secondary.opacity(0.20))
+        )
+    }
+}
+
+// MARK: - Destructive Label
+
+/// Label for `Button(role: .destructive)` in menus, context menus, lists, and bars so the
+/// SF Symbol icon stays `.red` instead of inheriting the app's custom theme `.tint(...)`.
+/// Do not use inside `.swipeActions`, which renders white glyphs on a solid red background.
+struct DestructiveLabel: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let title: String
+    let systemImage: String
+
+    init(_ title: String, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        let color: Color = isEnabled ? .red : .secondary
+        Label {
+            Text(title)
+                .foregroundStyle(color)
+        } icon: {
+            Image(systemName: systemImage)
+                .foregroundStyle(color)
+        }
+    }
+}
+
 // MARK: - Multi-Select Toolbar
 
 struct MultiSelectAction: Identifiable {
@@ -328,12 +399,7 @@ struct MultiSelectToolbar: View {
                     ForEach(actions) { action in
                         if action.role == .destructive {
                             Button(role: .destructive, action: action.handler) {
-                                Label {
-                                    Text(action.title)
-                                } icon: {
-                                    Image(systemName: action.systemImage)
-                                        .foregroundStyle(.red)
-                                }
+                                DestructiveLabel(action.title, systemImage: action.systemImage)
                             }
                             .tint(.red)
                             .disabled(action.isDisabled)

@@ -154,17 +154,6 @@ struct ComicRowView: View {
         return fallbackTags.prefix(12).enumerated().map { TagPillData(id: $0.offset, label: $0.element, groupIndex: 0) }
     }
 
-    private func tagColors(for groupIndex: Int) -> (background: AnyShapeStyle, foreground: AnyShapeStyle) {
-        switch groupIndex % 3 {
-        case 0:
-            return (AnyShapeStyle(TintShapeStyle.tint.opacity(0.14)), AnyShapeStyle(TintShapeStyle.tint))
-        case 1:
-            return (AnyShapeStyle(Color.purple.opacity(0.14)), AnyShapeStyle(Color.purple))
-        default:
-            return (AnyShapeStyle(Color.teal.opacity(0.14)), AnyShapeStyle(Color.teal))
-        }
-    }
-
     private var coverWithBadges: some View {
         ComicCoverWithBadgesView(
             comic: comic,
@@ -181,13 +170,17 @@ struct ComicRowView: View {
     private func adaptiveTagRow(_ items: [TagPillData]) -> some View {
         JustifiedFlowLayout(spacing: 4, runSpacing: 4, justifyRows: false, maxLines: 2) {
             ForEach(items) { pill in
-                let colors = tagColors(for: pill.groupIndex)
+                let palette = ComicTagStyle.palette(for: pill.groupIndex)
                 Text(pill.label)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(colors.foreground)
+                    .foregroundStyle(palette.foreground)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(colors.background, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(palette.background, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(palette.border, lineWidth: 0.5)
+                    }
                     .lineLimit(1)
             }
         }

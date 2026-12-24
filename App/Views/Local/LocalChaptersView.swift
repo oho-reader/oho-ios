@@ -111,9 +111,10 @@ public struct LocalChaptersView: View {
                     Button(role: .destructive) {
                         showDeleteConfirm = true
                     } label: {
-                        Label("删除 (\(selectedIds.count))", systemImage: "trash")
+                        DestructiveLabel("删除 (\(selectedIds.count))", systemImage: "trash")
                             .frame(maxWidth: .infinity)
                     }
+                    .tint(.red)
                     .disabled(selectedIds.isEmpty)
                 }
                 .font(.subheadline.weight(.medium))
