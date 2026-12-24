@@ -198,6 +198,22 @@ public struct SearchFilter: Sendable, Codable, Equatable, Hashable {
     }
 }
 
+/// Normalizes a raw filter-value map against declared `SearchFilter` groups,
+/// filling in each group's default value when absent or no longer accepted.
+public func normalizeFilterValues(
+    _ values: [String: JSONValue],
+    for groups: [SearchFilter]
+) -> [String: JSONValue] {
+    guard !groups.isEmpty else { return values }
+    var resolved: [String: JSONValue] = [:]
+    for group in groups {
+        if let chosen = group.choice(values[group.key]), !chosen.isNull {
+            resolved[group.key] = chosen
+        }
+    }
+    return resolved
+}
+
 /// A searchable source and its installation identity.
 public struct SearchSource: Sendable, Codable, Equatable, Hashable {
     public let id: String

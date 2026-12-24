@@ -1284,4 +1284,89 @@ struct DiscoveryReaderViewModelsTests {
         await searchVM.refreshSharedFilters()
         #expect(await searchVM.filterValues["language"] == .string("none"))
     }
+
+    @Test("Dynamic getListFilters populate default values before first getList call (JM weekly)")
+    func dynamicListFilterDefaultsPopulated() async throws {
+        let root = try makeTempDir("dynamic-filters")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let receivedFilters = LockedRecorder<[String: JSONValue]>()
+        let descriptor: JSONValue = .object([
+            "methods": .array(["getComic", "getChapter", "resolveImage", "getList", "getListFilters"].map { .string($0) }),
+            "readingMode": .string("chapters"),
+            "pagination": .string("page"),
+            "explore": .array([
+                .object(["id": .string("weekly"), "title": .string("每周必看"), "target": .object(["kind": .string("weekly")])]),
+            ]),
+        ])
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["jm": descriptor],
+            handlers: [
+                "jm": { method, args in
+                    switch method {
+                    case "getListFilters":
+                        return .array([
+                            .object([
+                                "key": .string("id"),
+                                "type": .string("dropdown"),
+                                "label": .string("期数"),
+                                "default": .string("100"),
+                                "options": .array([.object(["value": .string("100"), "label": .string("第100期")])]),
+                            ]),
+                            .object([
+                                "key": .string("type"),
+                                "type": .string("dropdown"),
+                                "label": .string("类型"),
+                                "default": .string("manga"),
+                                "options": .array([.object(["value": .string("manga"), "label": .string("日漫")])]),
+                            ]),
+                        ])
+                    case "getList":
+                        let filters = args.objectValue?["filters"]?.objectValue ?? [:]
+                        receivedFilters.append(filters)
+                        return .object(["items": .array([]), "totalPages": .int(1)])
+                    default:
+                        return .null
+                    }
+                }
+            ]
+        )
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "jm", name: "JM"))
+
+        let explorePrefs = ExplorePreferences(store: prefs)
+        let exploreVM = ExploreViewModel(
+            exploreRepository: ExploreRepository(sourceRepository: sourceRepo, preferences: explorePrefs),
+            preferences: explorePrefs
+        )
+        await exploreVM.loadEntries()
+        await exploreVM.loadFilters()
+        await exploreVM.loadPage()
+
+        let sent = try #require(receivedFilters.snapshot().first)
+        #expect(sent["id"] == .string("100"))
+        #expect(sent["type"] == .string("manga"))
+    }
+}
+
+private final class LockedRecorder<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [T] = []
+    func append(_ value: T) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.append(value)
+    }
+    func snapshot() -> [T] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
 }

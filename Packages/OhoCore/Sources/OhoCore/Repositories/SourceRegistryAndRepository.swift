@@ -465,15 +465,7 @@ public actor SourceRepository {
     public func sharedFilters(sourceId: String, groups: [SearchFilter]) async -> [String: JSONValue]? {
         guard await sharesFilters(sourceId: sourceId) else { return nil }
         let stored = (try? await registry.loadSharedFilters(sourceId: sourceId)) ?? [:]
-        var resolved: [String: JSONValue] = [:]
-        for group in groups {
-            if let value = stored[group.key], !value.isNull {
-                resolved[group.key] = value
-            } else if let def = group.defaultValue, !def.isNull {
-                resolved[group.key] = def
-            }
-        }
-        return resolved
+        return normalizeFilterValues(stored, for: groups)
     }
 
     /// Merges and persists shared filter values when `filterScope == "source"`.

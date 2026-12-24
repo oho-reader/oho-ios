@@ -103,7 +103,7 @@ public actor ExploreViewModel {
                     filterValues[entry.key] = shared
                 } else if filterValues[entry.key] == nil {
                     let saved = prefState.filters[entry.key] ?? entry.filters
-                    filterValues[entry.key] = saved
+                    filterValues[entry.key] = normalizeFilterValues(saved, for: entryGroups)
                 }
             }
             if let current = selectedKey, loaded.contains(where: { $0.key == current }) {
@@ -160,9 +160,10 @@ public actor ExploreViewModel {
                 groups: loaded
             ) {
                 filterValues[entry.key] = shared
-            } else if filterValues[entry.key] == nil {
+            } else {
                 let saved = await preferences.filters(for: entry.key)
-                filterValues[entry.key] = saved.isEmpty ? entry.filters : saved
+                let base = filterValues[entry.key] ?? (saved.isEmpty ? entry.filters : saved)
+                filterValues[entry.key] = normalizeFilterValues(base, for: loaded)
             }
         } catch {
             self.error = "\(error)"
@@ -229,6 +230,11 @@ public actor ExploreViewModel {
                 groups: activeGroups
             ) {
                 filterValues[entry.key] = shared
+            } else if !activeGroups.isEmpty {
+                filterValues[entry.key] = normalizeFilterValues(
+                    filterValues[entry.key] ?? entry.filters,
+                    for: activeGroups
+                )
             }
             let activeFilters = filterValues[entry.key] ?? entry.filters
             let result = try await exploreRepository.getPage(
@@ -448,9 +454,8 @@ public actor CategoryListViewModel {
                 filterValues = shared
             } else {
                 let saved = await preferences.filters(for: entry.source.id)
-                if filterValues.isEmpty && !saved.isEmpty {
-                    filterValues = saved
-                }
+                let base = filterValues.isEmpty ? saved : filterValues
+                filterValues = normalizeFilterValues(base, for: filters)
             }
         } catch {
             self.error = "\(error)"
@@ -491,6 +496,8 @@ public actor CategoryListViewModel {
                 groups: filters
             ) {
                 filterValues = shared
+            } else if !filters.isEmpty {
+                filterValues = normalizeFilterValues(filterValues, for: filters)
             }
             let result = try await categoryRepository.getPage(
                 entry: entry,
