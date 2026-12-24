@@ -29,6 +29,7 @@ public actor ComicDetailViewModel {
         public var canComment: Bool
         public var canThumbnails: Bool
         public var canRecommendations: Bool
+        public var areActionsReady: Bool
         public var sourceName: String
         public var sourceDisplay: SourceDisplay?
         public var isLoading: Bool
@@ -60,6 +61,7 @@ public actor ComicDetailViewModel {
             self.canComment = false
             self.canThumbnails = false
             self.canRecommendations = false
+            self.areActionsReady = false
             self.sourceName = ""
             self.sourceDisplay = nil
             self.isLoading = false
@@ -109,6 +111,7 @@ public actor ComicDetailViewModel {
     public private(set) var state: State
     public private(set) var directory: ChapterDirectory?
     private var thumbnailsCursor: String?
+    private var seenThumbnailCursors: Set<String> = []
     private var broadcaster = StateBroadcaster<State>()
 
     public init(
@@ -146,7 +149,7 @@ public actor ComicDetailViewModel {
             $0.isLoading = true
             $0.error = nil
         }
-        await refreshSourceCapabilities()
+        await prepareActionBarState()
         do {
             let loaded = try await comicRepository.details(identity: identity, forceRefresh: forceRefresh)
             try await applyDetails(loaded)
@@ -166,7 +169,7 @@ public actor ComicDetailViewModel {
             $0.isLoading = true
             $0.error = nil
         }
-        await refreshSourceCapabilities()
+        await prepareActionBarState()
         do {
             let loaded = try await comicRepository.refreshInformation(identity: identity)
             try await applyDetails(loaded)
@@ -236,44 +239,75 @@ public actor ComicDetailViewModel {
         )
     }
 
-    private func refreshSourceCapabilities() async {
-        guard identity.source != "local" else {
-            updateState {
-                $0.canLike = false
-                $0.canComment = false
-                $0.canThumbnails = false
-                $0.canRecommendations = false
-                $0.sourceName = "本地漫画"
-                $0.sourceDisplay = nil
-            }
-            return
-        }
-        guard let sourceRepository = comicRepository.sourceRepository,
+    /// Resolves source capabilities, local membership flags, and reading history in one batch
+    /// so all action buttons appear together in their final positions without layout shift.
+    private func prepareActionBarState() async {
+        let sourceName: String
+        let sourceDisplay: SourceDisplay?
+        let canLike: Bool
+        let canComment: Bool
+        let canThumbnails: Bool
+        let canRecommendations: Bool
+
+        if identity.source == "local" {
+            sourceName = "本地漫画"
+            sourceDisplay = nil
+            canLike = false
+            canComment = false
+            canThumbnails = false
+            canRecommendations = false
+        } else if let sourceRepository = comicRepository.sourceRepository,
             let instance = try? await sourceRepository.load(sourceId: identity.source)
-        else {
-            updateState {
-                $0.sourceName = identity.source
-                $0.canLike = false
-                $0.canComment = false
-                $0.canThumbnails = false
-                $0.canRecommendations = false
-                $0.sourceDisplay = nil
-            }
-            return
+        {
+            sourceName = instance.manifest.name
+            sourceDisplay = instance.descriptor.display
+            canLike = await instance.supports(.setLike)
+            canComment = await instance.supports(.getComments)
+            canThumbnails = await instance.supports(.getThumbnails)
+            canRecommendations = await instance.supports(.getRecommendations)
+        } else {
+            sourceName = identity.source
+            sourceDisplay = nil
+            canLike = false
+            canComment = false
+            canThumbnails = false
+            canRecommendations = false
         }
-        let name = instance.manifest.name
-        let display = instance.descriptor.display
-        let canLike = await instance.supports(.setLike)
-        let canComment = await instance.supports(.getComments)
-        let canThumbnails = await instance.supports(.getThumbnails)
-        let canRecommendations = await instance.supports(.getRecommendations)
+
+        var nextFavorited = state.isFavorited
+        var nextReadLater = state.isReadLater
+        var nextFollowing = state.isFollowing
+        if let favoritesRepository, let snapshot = try? await favoritesRepository.load() {
+            nextFavorited = snapshot.contains(identity)
+        }
+        if let readLaterRepository, let entries = try? await readLaterRepository.list() {
+            nextReadLater = entries.contains { $0.identity == identity }
+        }
+        if let followingRepository, let entries = try? await followingRepository.list() {
+            nextFollowing = entries.contains { $0.comic.identity == identity }
+        }
+        let nextHistory: HistoryEntry?
+        if let historyRepository {
+            nextHistory = try? await historyRepository.find(identity: identity)
+        } else {
+            nextHistory = state.historyEntry
+        }
+
+        let favorited = nextFavorited
+        let readLater = nextReadLater
+        let following = nextFollowing
         updateState {
-            $0.sourceName = name
-            $0.sourceDisplay = display
+            $0.sourceName = sourceName
+            $0.sourceDisplay = sourceDisplay
             $0.canLike = canLike
             $0.canComment = canComment
             $0.canThumbnails = canThumbnails
             $0.canRecommendations = canRecommendations
+            $0.isFavorited = favorited
+            $0.isReadLater = readLater
+            $0.isFollowing = following
+            $0.historyEntry = nextHistory
+            $0.areActionsReady = true
         }
     }
 
@@ -295,6 +329,9 @@ public actor ComicDetailViewModel {
 
     @discardableResult
     public func toggleLike() async throws -> ComicLike {
+        if state.isLiked && !(state.details?.canUnlike ?? true) {
+            return ComicLike(isLiked: state.isLiked, likesCount: state.likesCount)
+        }
         let target = !state.isLiked
         let like = try await comicRepository.setLike(identity: identity, isLiked: target)
         updateState {
@@ -311,23 +348,21 @@ public actor ComicDetailViewModel {
         guard !state.isLoadingThumbnails, state.hasMoreThumbnails else { return }
         updateState { $0.isLoadingThumbnails = true }
         do {
-            let batch = try await comicRepository.thumbnails(identity: identity, cursor: thumbnailsCursor)
-            if batch.isEmpty {
-                updateState {
-                    $0.hasMoreThumbnails = false
-                    $0.isLoadingThumbnails = false
-                }
-            } else {
-                let existingIds = Set(state.thumbnails.map(\.id))
-                let unique = batch.filter { !existingIds.contains($0.id) }
-                thumbnailsCursor = batch.last?.id
-                updateState {
-                    $0.thumbnails.append(contentsOf: unique)
-                    if unique.isEmpty {
-                        $0.hasMoreThumbnails = false
-                    }
-                    $0.isLoadingThumbnails = false
-                }
+            let page = try await comicRepository.thumbnails(identity: identity, cursor: thumbnailsCursor)
+            let existingIds = Set(state.thumbnails.map(\.id))
+            let unique = page.items.filter { !existingIds.contains($0.id) }
+            let nextCursor = page.nextCursor
+            if let nextCursor, nextCursor == thumbnailsCursor || seenThumbnailCursors.contains(nextCursor) {
+                throw SourceException(code: "invalidData", message: "缩略图 cursor 循环")
+            }
+            if let nextCursor {
+                seenThumbnailCursors.insert(nextCursor)
+            }
+            thumbnailsCursor = nextCursor
+            updateState {
+                $0.thumbnails.append(contentsOf: unique)
+                $0.hasMoreThumbnails = nextCursor != nil
+                $0.isLoadingThumbnails = false
             }
         } catch {
             updateState {

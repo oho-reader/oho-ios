@@ -36,7 +36,13 @@ public struct ComicDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 headerSection
-                actionButtonsRow
+                if state.areActionsReady {
+                    actionButtonsRow
+                } else {
+                    Color.clear
+                        .frame(height: 36)
+                        .accessibilityHidden(true)
+                }
                 primaryButtonsRow
                 if let historyEntry = state.historyEntry {
                     lastReadPill(historyEntry)
@@ -227,12 +233,20 @@ public struct ComicDetailView: View {
             }
 
             if state.canLike {
+                let likeDisabled = state.isLiked && !(state.details?.canUnlike ?? true)
                 actionCapsule(
                     title: state.likesCount.map { "\($0)" } ?? "点赞",
                     systemImage: state.isLiked ? "heart.fill" : "heart",
-                    active: state.isLiked
+                    active: state.isLiked,
+                    isDisabled: likeDisabled
                 ) {
-                    Task { _ = try? await viewModel?.toggleLike() }
+                    Task {
+                        do {
+                            _ = try await viewModel?.toggleLike()
+                        } catch {
+                            container.notifications.error("\(error)")
+                        }
+                    }
                 }
             }
 
@@ -251,6 +265,7 @@ public struct ComicDetailView: View {
         title: String,
         systemImage: String,
         active: Bool = false,
+        isDisabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -275,8 +290,10 @@ public struct ComicDetailView: View {
                         lineWidth: 1
                     )
             }
+            .opacity(isDisabled ? 0.55 : 1)
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
     }
 
     private var primaryButtonsRow: some View {
@@ -312,22 +329,30 @@ public struct ComicDetailView: View {
     }
 
     private func lastReadPill(_ entry: HistoryEntry) -> some View {
-        HStack(spacing: 8) {
+        let palette = ComicTagStyle.neutral
+        return HStack(spacing: 6) {
             Image(systemName: "clock.arrow.circlepath")
                 .font(.subheadline)
-                .foregroundStyle(.tint)
+                .foregroundStyle(.secondary)
             Text(
                 state.details?.readingMode == "gallery"
                     ? "上次阅读：第 \(entry.pageIndex + 1) 页"
                     : "上次阅读：\(entry.title) · 第 \(entry.pageIndex + 1) 页"
             )
-            .font(.subheadline)
-            .foregroundStyle(.primary)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(palette.foreground)
             .lineLimit(1)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Capsule().fill(Color(.secondarySystemFill)))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.background)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: 0.5)
+        }
     }
 
     // MARK: - Description & Metadata
@@ -456,7 +481,8 @@ public struct ComicDetailView: View {
             VStack(alignment: .leading, spacing: 10) {
                 sectionHeading("信息")
 
-                ForEach(groups) { group in
+                ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
+                    let groupPalette = ComicTagStyle.palette(for: groupIndex)
                     VStack(alignment: .leading, spacing: 8) {
                         Text(container.displayMetadata.translateGroupLabel(group.label, fieldId: group.id))
                             .font(.subheadline.weight(.semibold))
@@ -487,16 +513,7 @@ public struct ComicDetailView: View {
                                                     tagSearchTarget = query
                                                 }
                                             } label: {
-                                                Text(displayText)
-                                                    .font(.subheadline)
-                                                    .lineLimit(1)
-                                                    .padding(.horizontal, 13)
-                                                    .padding(.vertical, 7)
-                                                    .background(
-                                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                            .fill(TintShapeStyle.tint.opacity(0.14))
-                                                    )
-                                                    .foregroundStyle(.tint)
+                                                detailMetadataChip(displayText, palette: groupPalette)
                                             }
                                             .buttonStyle(.plain)
                                             .contextMenu {
@@ -508,16 +525,15 @@ public struct ComicDetailView: View {
                                                 }
                                             }
                                         } else {
-                                            Text(displayText)
-                                                .font(.subheadline)
-                                                .lineLimit(1)
-                                                .padding(.horizontal, 13)
-                                                .padding(.vertical, 7)
-                                                .background(
-                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                        .fill(Color(.secondarySystemFill))
-                                                )
-                                                .foregroundStyle(.primary)
+                                            detailMetadataChip(displayText, palette: ComicTagStyle.neutral)
+                                                .contextMenu {
+                                                    Button {
+                                                        copyToPasteboard(item.text ?? displayText)
+                                                        container.notifications.success("已复制")
+                                                    } label: {
+                                                        Label("复制", systemImage: "doc.on.doc")
+                                                    }
+                                                }
                                         }
                                     }
                                 }
@@ -527,18 +543,27 @@ public struct ComicDetailView: View {
                 }
 
                 if let statusText, !statusText.isEmpty {
-                    Text(statusText)
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color(.secondarySystemFill))
-                        )
-                        .foregroundStyle(.primary)
+                    detailMetadataChip(statusText, palette: ComicTagStyle.neutral)
                 }
             }
         }
+    }
+
+    private func detailMetadataChip(_ text: String, palette: ComicTagStyle.Palette) -> some View {
+        Text(text)
+            .font(.subheadline.weight(.medium))
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.background)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(palette.border, lineWidth: 0.5)
+            }
+            .foregroundStyle(palette.foreground)
     }
 
     // MARK: - Chapters
@@ -817,7 +842,13 @@ private struct ThumbnailTileView: View {
     @State private var isLoading = false
 
     private var cacheKey: String {
-        "thumb::\(comic.identity.key)::\(target.id)::\(target.image["url"]?.stringValue ?? "")"
+        let cropSuffix: String
+        if let crop = target.crop {
+            cropSuffix = "::\(crop.x),\(crop.y),\(crop.width),\(crop.height)"
+        } else {
+            cropSuffix = ""
+        }
+        return "thumb::\(comic.identity.key)::\(target.id)::\(target.image["url"]?.stringValue ?? "")\(cropSuffix)"
     }
 
     var body: some View {
@@ -860,7 +891,7 @@ private struct ThumbnailTileView: View {
         isLoading = true
         defer { isLoading = false }
         if let data = try? await container.comicRepository.thumbnailImage(for: comic, target: target),
-            let decoded = await decodeCoverThumbnail(data: data, maxPixelSize: 640)
+            let decoded = await decodeThumbnailImage(data: data, crop: target.crop, maxPixelSize: 640)
         {
             CoverMemoryCache.shared.store(decoded, forKey: key)
             image = decoded

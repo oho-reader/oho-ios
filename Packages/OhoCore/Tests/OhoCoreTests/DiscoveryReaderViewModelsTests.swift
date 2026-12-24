@@ -999,4 +999,289 @@ struct DiscoveryReaderViewModelsTests {
             ) == 2
         )
     }
+
+    @Test("ComicThumbnailTarget parses and validates sprite crop rectangles")
+    func thumbnailCropParsing() throws {
+        let withCrop = try ComicThumbnailTarget.fromJSON([
+            "id": .string("1"),
+            "pageIndex": .int(0),
+            "image": .object([
+                "url": .string("https://ehgt.org/m/sprite.webp"),
+                "headers": .object(["Referer": .string("https://e-hentai.org/")]),
+                "crop": .object([
+                    "x": .int(200),
+                    "y": .int(0),
+                    "width": .int(200),
+                    "height": .int(283),
+                ]),
+            ]),
+        ])
+        #expect(withCrop.crop == ComicThumbnailCrop(x: 200, y: 0, width: 200, height: 283))
+
+        let withoutCrop = try ComicThumbnailTarget.fromJSON([
+            "id": .string("2"),
+            "pageIndex": .int(1),
+            "image": .object(["url": .string("https://example.com/p2.jpg")]),
+        ])
+        #expect(withoutCrop.crop == nil)
+
+        #expect(throws: SourceException.self) {
+            _ = try ComicThumbnailTarget.fromJSON([
+                "id": .string("3"),
+                "pageIndex": .int(2),
+                "image": .object([
+                    "url": .string("https://ehgt.org/m/sprite.webp"),
+                    "crop": .object([
+                        "x": .int(-10),
+                        "y": .int(0),
+                        "width": .int(200),
+                        "height": .int(283),
+                    ]),
+                ]),
+            ])
+        }
+
+        #expect(throws: SourceException.self) {
+            _ = try ComicThumbnailTarget.fromJSON([
+                "id": .string("4"),
+                "pageIndex": .int(3),
+                "image": .object([
+                    "url": .string("https://ehgt.org/m/sprite.webp"),
+                    "crop": .object([
+                        "x": .int(0),
+                        "y": .int(0),
+                        "width": .int(0),
+                        "height": .int(283),
+                    ]),
+                ]),
+            ])
+        }
+    }
+
+    @Test("ComicDetailViewModel paginates thumbnails via nextCursor and deduplicates sprite fetches")
+    func thumbnailPaginationAndSpriteCaching() async throws {
+        final class Recorder<T>: @unchecked Sendable {
+            private let lock = NSLock()
+            private var values: [T] = []
+            func append(_ value: T) {
+                lock.lock()
+                defer { lock.unlock() }
+                values.append(value)
+            }
+            func snapshot() -> [T] {
+                lock.lock()
+                defer { lock.unlock() }
+                return values
+            }
+        }
+
+        let root = try makeTempDir("thumbs")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let requestCounter = Recorder<String>()
+        let transport = StubHTTPTransport { request in
+            requestCounter.append(request.url.absoluteString)
+            return HTTPResponseData(
+                statusCode: 200,
+                url: request.url,
+                headers: [:],
+                body: Data("SPRITE-BYTES".utf8)
+            )
+        }
+        let seenCursors = Recorder<String?>()
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["eh": makeDescriptor()],
+            handlers: [
+                "eh": { method, args in
+                    guard method == "getThumbnails" else { return .null }
+                    let cursor = args.objectValue?["cursor"]?.stringValue
+                    seenCursors.append(cursor)
+                    if cursor == nil {
+                        return .object([
+                            "items": .array([
+                                .object([
+                                    "id": .string("1"),
+                                    "pageIndex": .int(0),
+                                    "image": .object([
+                                        "url": .string("https://ehgt.org/m/sprite1.webp"),
+                                        "headers": .object(["Referer": .string("https://e-hentai.org/")]),
+                                        "crop": .object(["x": .int(0), "y": .int(0), "width": .int(200), "height": .int(283)]),
+                                    ]),
+                                ]),
+                                .object([
+                                    "id": .string("2"),
+                                    "pageIndex": .int(1),
+                                    "image": .object([
+                                        "url": .string("https://ehgt.org/m/sprite1.webp"),
+                                        "headers": .object(["Referer": .string("https://e-hentai.org/")]),
+                                        "crop": .object(["x": .int(200), "y": .int(0), "width": .int(200), "height": .int(283)]),
+                                    ]),
+                                ]),
+                            ]),
+                            "nextCursor": .string("opaque-page-2-token"),
+                        ])
+                    }
+                    #expect(cursor == "opaque-page-2-token")
+                    return .object([
+                        "items": .array([
+                            .object([
+                                "id": .string("3"),
+                                "pageIndex": .int(2),
+                                "image": .object([
+                                    "url": .string("https://ehgt.org/m/sprite2.webp"),
+                                    "crop": .object(["x": .int(0), "y": .int(0), "width": .int(200), "height": .int(283)]),
+                                ]),
+                            ])
+                        ]),
+                        "nextCursor": .null,
+                    ])
+                }
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory,
+            httpTransport: transport
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "eh", name: "EH"))
+
+        let comicRepo = ComicRepository(sourceRepository: sourceRepo)
+        let comic = ComicSummary(sourceId: "eh", id: "123/abc", title: "Gallery")
+        let vm = ComicDetailViewModel(
+            identity: comic.identity,
+            initialSummary: comic,
+            comicRepository: comicRepo
+        )
+
+        await vm.loadMoreThumbnails()
+        let page1 = await vm.state
+        #expect(page1.thumbnails.count == 2)
+        #expect(page1.thumbnails[0].crop == ComicThumbnailCrop(x: 0, y: 0, width: 200, height: 283))
+        #expect(page1.thumbnails[1].crop == ComicThumbnailCrop(x: 200, y: 0, width: 200, height: 283))
+        #expect(page1.hasMoreThumbnails == true)
+
+        // Two tiles sharing the same sprite sheet URL should only trigger 1 HTTP fetch.
+        let bytes1 = try await comicRepo.thumbnailImage(for: comic, target: page1.thumbnails[0])
+        let bytes2 = try await comicRepo.thumbnailImage(for: comic, target: page1.thumbnails[1])
+        #expect(bytes1 == Data("SPRITE-BYTES".utf8))
+        #expect(bytes2 == Data("SPRITE-BYTES".utf8))
+        #expect(requestCounter.snapshot().count == 1)
+
+        await vm.loadMoreThumbnails()
+        let page2 = await vm.state
+        #expect(page2.thumbnails.count == 3)
+        #expect(page2.hasMoreThumbnails == false)
+        #expect(seenCursors.snapshot() == [nil, "opaque-page-2-token"])
+    }
+
+    @Test("Sources with filterScope=source share filters across Search, Explore, and Category")
+    func sourceScopedSharedFiltersSync() async throws {
+        let root = try makeTempDir("shared-filters")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let filterDef: JSONValue = .object([
+            "key": .string("language"),
+            "type": .string("dropdown"),
+            "label": .string("语言"),
+            "default": .string("none"),
+            "options": .array([
+                .object(["value": .string("none"), "label": .string("不限")]),
+                .object(["value": .string("chinese"), "label": .string("中文")]),
+            ]),
+        ])
+        let descriptor: JSONValue = .object([
+            "methods": .array(["getComic", "getGallery", "resolveImage", "search", "getList", "getCategories"].map { .string($0) }),
+            "readingMode": .string("gallery"),
+            "filterScope": .string("source"),
+            "pagination": .string("cursor"),
+            "searchFilters": .array([filterDef]),
+            "listFilters": .array([filterDef]),
+            "explore": .array([
+                .object(["id": .string("latest"), "title": .string("最新"), "target": .object(["kind": .string("latest")])]),
+            ]),
+        ])
+
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["eh": descriptor],
+            handlers: [
+                "eh": { method, _ in
+                    switch method {
+                    case "getCategories":
+                        return .array([
+                            .object([
+                                "title": .string("分类"),
+                                "items": .array([
+                                    .object(["title": .string("Doujinshi"), "target": .object(["category": .string("Doujinshi")])])
+                                ]),
+                            ])
+                        ])
+                    case "getList", "search":
+                        return .object(["items": .array([]), "nextCursor": .null])
+                    default:
+                        return .null
+                    }
+                }
+            ]
+        )
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "eh", name: "E-Hentai"))
+
+        let explorePrefs = ExplorePreferences(store: prefs)
+        let categoryPrefs = CategoryPreferences(store: prefs)
+        let searchPrefs = SearchPreferences(store: prefs)
+
+        let exploreVM = ExploreViewModel(
+            exploreRepository: ExploreRepository(sourceRepository: sourceRepo, preferences: explorePrefs),
+            preferences: explorePrefs
+        )
+        await exploreVM.loadEntries()
+        #expect(await exploreVM.currentFilters.count == 1)
+        #expect(await exploreVM.currentFilterValues["language"] == .string("none"))
+
+        let tagRepo = TagTranslationRepository(
+            preferencesStore: prefs,
+            cacheFileURL: root.appendingPathComponent("tags.json")
+        )
+        let searchVM = SearchViewModel(
+            searchRepository: SearchRepository(
+                sourceRepository: sourceRepo,
+                preferences: searchPrefs,
+                filterPreferences: SearchFilterPreferences(store: prefs),
+                tagTranslationRepository: tagRepo
+            )
+        )
+        await searchVM.loadSources()
+        await searchVM.setFilterValues(["language": .string("chinese")])
+
+        await exploreVM.loadFilters()
+        #expect(await exploreVM.currentFilterValues["language"] == .string("chinese"))
+
+        let categoryRepo = CategoryRepository(sourceRepository: sourceRepo, preferences: categoryPrefs)
+        let groups = try await categoryRepo.getCategories(sourceId: "eh")
+        let entry = try #require(groups.first?.items.first)
+        let categoryVM = CategoryListViewModel(
+            entry: entry,
+            categoryRepository: categoryRepo,
+            preferences: categoryPrefs
+        )
+        await categoryVM.loadFilters()
+        #expect(await categoryVM.filters.count == 1)
+        #expect(await categoryVM.filterValues["language"] == .string("chinese"))
+
+        // Updating from Category syncs back to Search.
+        await categoryVM.applyFilters(["language": .string("none")])
+        await searchVM.refreshSharedFilters()
+        #expect(await searchVM.filterValues["language"] == .string("none"))
+    }
 }

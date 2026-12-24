@@ -361,27 +361,89 @@ public struct ComicCommentPage: Sendable, Codable, Equatable, Hashable {
     }
 }
 
+public struct ComicThumbnailCrop: Sendable, Codable, Equatable, Hashable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public static func fromJSON(_ data: [String: JSONValue]) throws -> ComicThumbnailCrop {
+        guard let x = data["x"]?.doubleValue, x.isFinite, x >= 0 else {
+            throw SourceException(code: "invalidData", message: "crop.x must be a nonnegative number")
+        }
+        guard let y = data["y"]?.doubleValue, y.isFinite, y >= 0 else {
+            throw SourceException(code: "invalidData", message: "crop.y must be a nonnegative number")
+        }
+        guard let width = data["width"]?.doubleValue, width.isFinite, width > 0 else {
+            throw SourceException(code: "invalidData", message: "crop.width must be a positive number")
+        }
+        guard let height = data["height"]?.doubleValue, height.isFinite, height > 0 else {
+            throw SourceException(code: "invalidData", message: "crop.height must be a positive number")
+        }
+        return ComicThumbnailCrop(x: x, y: y, width: width, height: height)
+    }
+}
+
 public struct ComicThumbnailTarget: Sendable, Codable, Equatable, Hashable {
     public let id: String
     public let pageIndex: Int
     public let chapterId: String?
     public let image: [String: JSONValue]
+    public let crop: ComicThumbnailCrop?
 
-    public init(id: String, pageIndex: Int, chapterId: String? = nil, image: [String: JSONValue]) {
+    public init(
+        id: String,
+        pageIndex: Int,
+        chapterId: String? = nil,
+        image: [String: JSONValue],
+        crop: ComicThumbnailCrop? = nil
+    ) {
         self.id = id
         self.pageIndex = pageIndex
         self.chapterId = chapterId
         self.image = image
+        self.crop = crop
     }
 
     public static func fromJSON(_ data: [String: JSONValue]) throws -> ComicThumbnailTarget {
         let id = try SourceConstraints.sourceString(data["id"], label: "thumbnail.id")
-        guard let pageIndex = data["pageIndex"]?.intValue else {
-            throw SourceException(code: "invalidData", message: "pageIndex must be an integer")
+        guard let pageIndex = data["pageIndex"]?.intValue, pageIndex >= 0 else {
+            throw SourceException(code: "invalidData", message: "pageIndex must be a nonnegative integer")
         }
         let chapterId = data["chapterId"]?.stringValue
         let image = try SourceConstraints.sourceObject(data["image"], label: "thumbnail.image")
-        return ComicThumbnailTarget(id: id, pageIndex: pageIndex, chapterId: chapterId, image: image)
+        let crop: ComicThumbnailCrop?
+        if let rawCrop = image["crop"], rawCrop != .null {
+            crop = try ComicThumbnailCrop.fromJSON(
+                try SourceConstraints.sourceObject(rawCrop, label: "crop")
+            )
+        } else {
+            crop = nil
+        }
+        return ComicThumbnailTarget(
+            id: id,
+            pageIndex: pageIndex,
+            chapterId: chapterId,
+            image: image,
+            crop: crop
+        )
+    }
+}
+
+public struct ComicThumbnailPage: Sendable, Codable, Equatable, Hashable {
+    public let items: [ComicThumbnailTarget]
+    public let nextCursor: String?
+
+    public init(items: [ComicThumbnailTarget], nextCursor: String? = nil) {
+        self.items = items
+        self.nextCursor = nextCursor
     }
 }
 

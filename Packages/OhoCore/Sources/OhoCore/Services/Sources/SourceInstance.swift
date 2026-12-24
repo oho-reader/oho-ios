@@ -435,16 +435,26 @@ public actor SourceInstance {
         chapterId: String? = nil,
         page: Int? = nil,
         cursor: String? = nil
-    ) async throws -> [ComicThumbnailTarget] {
+    ) async throws -> ComicThumbnailPage {
         var args: [String: JSONValue] = ["comicId": .string(comicId)]
         if let chapterId { args["chapterId"] = .string(chapterId) }
         if let page { args["page"] = .int(Int64(page)) }
         if let cursor { args["cursor"] = .string(cursor) }
         let raw = try await invokeJSON(.getThumbnails, args: .object(args))
         let list = raw.arrayValue ?? raw.objectValue?["items"]?.arrayValue ?? []
-        return try list.map {
+        let items = try list.map {
             try ComicThumbnailTarget.fromJSON(try SourceConstraints.sourceObject($0, label: "thumbnail"))
         }
+        let nextCursor: String?
+        if let rawCursor = raw.objectValue?["nextCursor"], rawCursor != .null {
+            guard let cursorString = rawCursor.stringValue else {
+                throw SourceException(code: "invalidData", message: "nextCursor must be a string or null")
+            }
+            nextCursor = cursorString
+        } else {
+            nextCursor = nil
+        }
+        return ComicThumbnailPage(items: items, nextCursor: nextCursor)
     }
 
     // 6. resolveImage (required)

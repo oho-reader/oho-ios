@@ -54,6 +54,56 @@ func decodeCoverThumbnail(data: Data, maxPixelSize: CGFloat) async -> UIImage? {
     }.value
 }
 
+/// Decodes a comic preview thumbnail, cropping out the requested sprite tile when `crop` is present.
+func decodeThumbnailImage(
+    data: Data,
+    crop: ComicThumbnailCrop?,
+    maxPixelSize: CGFloat
+) async -> UIImage? {
+    guard let crop else {
+        return await decodeCoverThumbnail(data: data, maxPixelSize: maxPixelSize)
+    }
+    return await Task.detached(priority: .utility) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let fullImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else {
+            return nil
+        }
+        let cropRect = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
+        guard cropRect.minX >= 0,
+            cropRect.minY >= 0,
+            cropRect.width > 0,
+            cropRect.height > 0,
+            cropRect.maxX <= CGFloat(fullImage.width),
+            cropRect.maxY <= CGFloat(fullImage.height),
+            let cropped = fullImage.cropping(to: cropRect)
+        else {
+            return nil
+        }
+
+        // Materialize into an independent bitmap so cached tiles do not retain the full sprite sheet.
+        let targetWidth = max(1, Int(ceil(cropRect.width)))
+        let targetHeight = max(1, Int(ceil(cropRect.height)))
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        if let context = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) {
+            context.interpolationQuality = .high
+            context.draw(cropped, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+            if let standalone = context.makeImage() {
+                return UIImage(cgImage: standalone)
+            }
+        }
+        return UIImage(cgImage: cropped)
+    }.value
+}
+
 // MARK: - Justified Flow Layout
 
 /// Wraps chips at natural width and optionally justifies full rows (matching Flutter's `JustifiedChoices`).

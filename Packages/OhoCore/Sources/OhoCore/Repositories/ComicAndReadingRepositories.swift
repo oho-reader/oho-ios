@@ -90,6 +90,12 @@ public actor ComicRepository {
     private var inFlightDetails: [String: Task<ComicDetails, Error>] = [:]
     private var inFlightCovers: [String: Task<Data?, Error>] = [:]
     private var explicitNoCoverKeys: Set<String> = []
+    private static let maxThumbnailSprites = 16
+    private static let maxThumbnailSpriteBytes = 24 * 1024 * 1024
+    private var thumbnailSpriteCache: [String: Data] = [:]
+    private var thumbnailSpriteOrder: [String] = []
+    private var thumbnailSpriteBytes = 0
+    private var inFlightThumbnailSprites: [String: Task<Data?, Error>] = [:]
 
     public init(
         sourceRepository: SourceRepository? = nil,
@@ -145,8 +151,8 @@ public actor ComicRepository {
         return try await task.value
     }
 
-    public func thumbnails(identity: ComicIdentity, cursor: String? = nil) async throws -> [ComicThumbnailTarget] {
-        guard identity.source != "local" else { return [] }
+    public func thumbnails(identity: ComicIdentity, cursor: String? = nil) async throws -> ComicThumbnailPage {
+        guard identity.source != "local" else { return ComicThumbnailPage(items: [], nextCursor: nil) }
         let instance = try await requireSourceInstance(sourceId: identity.source)
         return try await instance.getThumbnails(comicId: identity.id, cursor: cursor)
     }
@@ -390,7 +396,8 @@ public actor ComicRepository {
         return error is HTTPClientError || error is URLError
     }
 
-    /// Fetches a comic preview thumbnail using the source's HTTP client (preserving cookies and declared headers).
+    /// Fetches a comic preview thumbnail (or shared sprite sheet) using the source's HTTP client,
+    /// preserving cookies and declared headers while deduplicating/caching sprite downloads across tiles.
     public func thumbnailImage(for comic: ComicSummary, target: ComicThumbnailTarget) async throws -> Data? {
         guard let urlString = target.image["url"]?.stringValue,
             let url = URL(string: urlString)
@@ -409,28 +416,81 @@ public actor ComicRepository {
             }
         }
 
+        let sortedHeaders = headers.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n")
+        let spriteKey = "\(comic.sourceId)\n\(urlString)\n\(sortedHeaders)"
+
+        if let cached = cachedThumbnailSprite(forKey: spriteKey) {
+            return cached
+        }
+        if let existing = inFlightThumbnailSprites[spriteKey] {
+            return try await existing.value
+        }
+
         let request = HTTPRequestOptions(
             url: url,
             method: "GET",
             headers: headers,
             maxResponseBytes: HTTPRequestOptions.maxBinaryResponseBytes
         )
+        let sourceRepository = self.sourceRepository
+        let httpTransport = self.httpTransport
+        let sourceId = comic.sourceId
 
-        if let sourceRepository, let instance = try? await sourceRepository.load(sourceId: comic.sourceId) {
-            let response = try await instance.host.httpClient.send(request)
-            guard (200...299).contains(response.statusCode) else {
-                throw SourceException.imageHttp(response.statusCode)
+        let task = Task<Data?, Error> {
+            if let sourceRepository, let instance = try? await sourceRepository.load(sourceId: sourceId) {
+                let response = try await instance.host.httpClient.send(request)
+                guard (200...299).contains(response.statusCode) else {
+                    throw SourceException.imageHttp(response.statusCode)
+                }
+                return response.body
             }
-            return response.body
-        }
-        if let httpTransport {
-            let response = try await httpTransport.send(request)
-            guard (200...299).contains(response.statusCode) else {
-                throw SourceException.imageHttp(response.statusCode)
+            if let httpTransport {
+                let response = try await httpTransport.send(request)
+                guard (200...299).contains(response.statusCode) else {
+                    throw SourceException.imageHttp(response.statusCode)
+                }
+                return response.body
             }
-            return response.body
+            return nil
         }
-        return nil
+        inFlightThumbnailSprites[spriteKey] = task
+        defer { inFlightThumbnailSprites.removeValue(forKey: spriteKey) }
+        let data = try await task.value
+        if let data {
+            storeThumbnailSprite(data, forKey: spriteKey)
+        }
+        return data
+    }
+
+    private func cachedThumbnailSprite(forKey key: String) -> Data? {
+        guard let data = thumbnailSpriteCache[key] else { return nil }
+        if let idx = thumbnailSpriteOrder.firstIndex(of: key) {
+            thumbnailSpriteOrder.remove(at: idx)
+        }
+        thumbnailSpriteOrder.append(key)
+        return data
+    }
+
+    private func storeThumbnailSprite(_ data: Data, forKey key: String) {
+        guard data.count <= Self.maxThumbnailSpriteBytes else { return }
+        if let existing = thumbnailSpriteCache.removeValue(forKey: key) {
+            thumbnailSpriteBytes -= existing.count
+            if let idx = thumbnailSpriteOrder.firstIndex(of: key) {
+                thumbnailSpriteOrder.remove(at: idx)
+            }
+        }
+        thumbnailSpriteCache[key] = data
+        thumbnailSpriteOrder.append(key)
+        thumbnailSpriteBytes += data.count
+        while thumbnailSpriteOrder.count > Self.maxThumbnailSprites
+            || thumbnailSpriteBytes > Self.maxThumbnailSpriteBytes
+        {
+            guard let oldestKey = thumbnailSpriteOrder.first else { break }
+            thumbnailSpriteOrder.removeFirst()
+            if let removed = thumbnailSpriteCache.removeValue(forKey: oldestKey) {
+                thumbnailSpriteBytes -= removed.count
+            }
+        }
     }
 
     public func directory(for comic: ComicSummary, details: ComicDetails? = nil) async throws -> ChapterDirectory {
