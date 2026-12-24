@@ -194,24 +194,20 @@ public struct SearchResultsView: View {
         }
         .task {
             await bootstrap()
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { @MainActor in
-                    let stream = await container.searchPreferences.watch()
-                    for await _ in stream {
-                        guard let vm = viewModel else { continue }
-                        await vm.loadSources()
-                        sources = await vm.sources
-                        await syncState(from: vm)
-                    }
-                }
-                group.addTask { @MainActor in
-                    let stream = await container.searchFilterPreferences.watch()
-                    for await _ in stream {
-                        guard let vm = viewModel else { continue }
-                        await vm.reloadFilterRules()
-                        await syncState(from: vm)
-                    }
-                }
+            let stream = await container.searchPreferences.watch()
+            for await _ in stream {
+                guard let vm = viewModel else { continue }
+                await vm.loadSources()
+                sources = await vm.sources
+                await syncState(from: vm)
+            }
+        }
+        .task {
+            let stream = await container.searchFilterPreferences.watch()
+            for await _ in stream {
+                guard let vm = viewModel else { continue }
+                await vm.reloadFilterRules()
+                await syncState(from: vm)
             }
         }
     }
