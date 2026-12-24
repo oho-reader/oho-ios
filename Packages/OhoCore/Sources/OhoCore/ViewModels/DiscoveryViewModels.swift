@@ -92,7 +92,16 @@ public actor ExploreViewModel {
             entries = loaded
             let prefState = await preferences.load()
             for entry in loaded {
-                if filterValues[entry.key] == nil {
+                let entryGroups = (try? entry.filterGroups()) ?? []
+                if filters[entry.key] == nil, !entryGroups.isEmpty {
+                    filters[entry.key] = entryGroups
+                }
+                if let shared = await exploreRepository.sourceRepository.sharedFilters(
+                    sourceId: entry.sourceId,
+                    groups: entryGroups
+                ) {
+                    filterValues[entry.key] = shared
+                } else if filterValues[entry.key] == nil {
                     let saved = prefState.filters[entry.key] ?? entry.filters
                     filterValues[entry.key] = saved
                 }
@@ -146,8 +155,14 @@ public actor ExploreViewModel {
         do {
             let loaded = try await exploreRepository.getFilters(entry: entry)
             filters[entry.key] = loaded
-            if filterValues[entry.key] == nil {
-                filterValues[entry.key] = entry.filters
+            if let shared = await exploreRepository.sourceRepository.sharedFilters(
+                sourceId: entry.sourceId,
+                groups: loaded
+            ) {
+                filterValues[entry.key] = shared
+            } else if filterValues[entry.key] == nil {
+                let saved = await preferences.filters(for: entry.key)
+                filterValues[entry.key] = saved.isEmpty ? entry.filters : saved
             }
         } catch {
             self.error = "\(error)"
@@ -156,8 +171,25 @@ public actor ExploreViewModel {
 
     public func setFilterValues(_ values: [String: JSONValue], for key: String? = nil) async {
         guard let entry = resolveEntry(for: key) else { return }
-        filterValues[entry.key] = values
-        try? await preferences.setFilters(values, for: entry.key)
+        let activeGroups = filters[entry.key] ?? (try? entry.filterGroups()) ?? []
+        if await exploreRepository.sourceRepository.saveSharedFilters(
+            sourceId: entry.sourceId,
+            groups: activeGroups,
+            values: values
+        ) {
+            let synced =
+                await exploreRepository.sourceRepository.sharedFilters(
+                    sourceId: entry.sourceId,
+                    groups: activeGroups
+                ) ?? values
+            for sibling in entries where sibling.sourceId == entry.sourceId {
+                filterValues[sibling.key] = synced
+            }
+            filterValues[entry.key] = synced
+        } else {
+            filterValues[entry.key] = values
+            try? await preferences.setFilters(values, for: entry.key)
+        }
     }
 
     public func loadHome(for key: String? = nil, forceRefresh: Bool = false) async {
@@ -191,6 +223,13 @@ public actor ExploreViewModel {
         await cacheDisplay(for: entry.sourceId)
 
         do {
+            let activeGroups = filters[entry.key] ?? (try? entry.filterGroups()) ?? []
+            if let shared = await exploreRepository.sourceRepository.sharedFilters(
+                sourceId: entry.sourceId,
+                groups: activeGroups
+            ) {
+                filterValues[entry.key] = shared
+            }
             let activeFilters = filterValues[entry.key] ?? entry.filters
             let result = try await exploreRepository.getPage(
                 entry: entry,
@@ -402,9 +441,16 @@ public actor CategoryListViewModel {
     public func loadFilters() async {
         do {
             filters = try await categoryRepository.getFilters(entry: entry)
-            let saved = await preferences.filters(for: entry.source.id)
-            if filterValues.isEmpty && !saved.isEmpty {
-                filterValues = saved
+            if let shared = await categoryRepository.sourceRepository.sharedFilters(
+                sourceId: entry.source.id,
+                groups: filters
+            ) {
+                filterValues = shared
+            } else {
+                let saved = await preferences.filters(for: entry.source.id)
+                if filterValues.isEmpty && !saved.isEmpty {
+                    filterValues = saved
+                }
             }
         } catch {
             self.error = "\(error)"
@@ -416,8 +462,20 @@ public actor CategoryListViewModel {
     }
 
     public func applyFilters(_ values: [String: JSONValue]) async {
-        filterValues = values
-        try? await preferences.setFilters(values, for: entry.source.id)
+        if await categoryRepository.sourceRepository.saveSharedFilters(
+            sourceId: entry.source.id,
+            groups: filters,
+            values: values
+        ) {
+            filterValues =
+                await categoryRepository.sourceRepository.sharedFilters(
+                    sourceId: entry.source.id,
+                    groups: filters
+                ) ?? values
+        } else {
+            filterValues = values
+            try? await preferences.setFilters(values, for: entry.source.id)
+        }
         await loadPage(navigation: ListNavigation(page: 1), forceRefresh: true)
     }
 
@@ -428,6 +486,12 @@ public actor CategoryListViewModel {
         await reloadFilterRules()
         await cacheDisplay()
         do {
+            if let shared = await categoryRepository.sourceRepository.sharedFilters(
+                sourceId: entry.source.id,
+                groups: filters
+            ) {
+                filterValues = shared
+            }
             let result = try await categoryRepository.getPage(
                 entry: entry,
                 navigation: navigation,
@@ -553,7 +617,16 @@ public actor SearchViewModel {
             let loaded = try await searchRepository.sources()
             sources = loaded
             let prefState = await searchRepository.preferences.load()
-            savedFiltersBySource = prefState.filters
+            var mergedFilters = prefState.filters
+            for source in loaded {
+                if let shared = await searchRepository.sourceRepository.sharedFilters(
+                    sourceId: source.id,
+                    groups: source.filters
+                ) {
+                    mergedFilters[source.id] = shared
+                }
+            }
+            savedFiltersBySource = mergedFilters
             if let savedId = prefState.selectedSourceId, loaded.contains(where: { $0.id == savedId }) {
                 selectedSourceId = savedId
             } else if let current = selectedSourceId, loaded.contains(where: { $0.id == current }) {
@@ -562,7 +635,7 @@ public actor SearchViewModel {
                 selectedSourceId = loaded.first?.id
             }
             if let selectedSourceId {
-                filterValues = prefState.filters[selectedSourceId] ?? [:]
+                filterValues = mergedFilters[selectedSourceId] ?? [:]
                 if let source = loaded.first(where: { $0.id == selectedSourceId }) {
                     pagination.pagination = source.pagination
                 }
@@ -572,12 +645,33 @@ public actor SearchViewModel {
         }
     }
 
+    public func refreshSharedFilters() async {
+        for source in sources {
+            if let shared = await searchRepository.sourceRepository.sharedFilters(
+                sourceId: source.id,
+                groups: source.filters
+            ) {
+                savedFiltersBySource[source.id] = shared
+                if source.id == selectedSourceId {
+                    filterValues = shared
+                }
+            }
+        }
+    }
+
     public func selectSource(_ sourceId: String) async {
         guard let source = sources.first(where: { $0.id == sourceId }) else { return }
         selectedSourceId = sourceId
         let prefState = await searchRepository.preferences.load()
-        savedFiltersBySource = prefState.filters
-        filterValues = prefState.filters[sourceId] ?? [:]
+        var mergedFilters = prefState.filters
+        if let shared = await searchRepository.sourceRepository.sharedFilters(
+            sourceId: sourceId,
+            groups: source.filters
+        ) {
+            mergedFilters[sourceId] = shared
+        }
+        savedFiltersBySource = mergedFilters
+        filterValues = mergedFilters[sourceId] ?? [:]
         pagination = PaginationCursorState(pagination: source.pagination)
         try? await searchRepository.preferences.selectSource(sourceId)
     }
@@ -587,10 +681,27 @@ public actor SearchViewModel {
     }
 
     public func setFilterValues(_ values: [String: JSONValue]) async {
-        filterValues = values
         if let selectedSourceId {
-            savedFiltersBySource[selectedSourceId] = values
-            try? await searchRepository.preferences.setFilters(for: selectedSourceId, values: values)
+            let groups = sources.first(where: { $0.id == selectedSourceId })?.filters ?? []
+            if await searchRepository.sourceRepository.saveSharedFilters(
+                sourceId: selectedSourceId,
+                groups: groups,
+                values: values
+            ) {
+                let synced =
+                    await searchRepository.sourceRepository.sharedFilters(
+                        sourceId: selectedSourceId,
+                        groups: groups
+                    ) ?? values
+                filterValues = synced
+                savedFiltersBySource[selectedSourceId] = synced
+            } else {
+                filterValues = values
+                savedFiltersBySource[selectedSourceId] = values
+                try? await searchRepository.preferences.setFilters(for: selectedSourceId, values: values)
+            }
+        } else {
+            filterValues = values
         }
     }
 

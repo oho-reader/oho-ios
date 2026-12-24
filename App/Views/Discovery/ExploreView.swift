@@ -102,6 +102,19 @@ public struct ExploreView: View {
         .navigationDestination(item: $selectedComic) { comic in
             ComicDetailView(identity: comic.identity, initialSummary: comic)
         }
+        .onAppear {
+            Task {
+                guard let vm = viewModel, let entry = selectedEntry, !entry.hasHome else { return }
+                let previous = filterValues
+                await vm.loadFilters(for: entry.key)
+                filters = await vm.currentFilters
+                let latest = await vm.currentFilterValues
+                if latest != previous {
+                    filterValues = latest
+                    await loadSelected(forceRefresh: true)
+                }
+            }
+        }
         .task {
             await bootstrap()
             await withTaskGroup(of: Void.self) { group in
@@ -369,6 +382,9 @@ public struct ExploreView: View {
             errorMessage = await vm.error
             isLoading = await vm.isLoading
         } else {
+            await vm.loadFilters(for: entry.key)
+            filters = await vm.currentFilters
+            filterValues = await vm.currentFilterValues
             await vm.loadPage(
                 for: entry.key,
                 navigation: ListNavigation(page: 1),

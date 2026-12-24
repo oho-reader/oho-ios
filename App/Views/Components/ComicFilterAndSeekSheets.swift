@@ -125,6 +125,8 @@ struct SourceFilterSheet: View {
         self.initialLocalFilterEnabled = initialLocalFilterEnabled
         self.matchCount = matchCount
         self.onApply = onApply
+        self._values = State(initialValue: initialValues)
+        self._localFilterEnabled = State(initialValue: initialLocalFilterEnabled)
     }
 
     init(
@@ -140,6 +142,8 @@ struct SourceFilterSheet: View {
         self.initialLocalFilterEnabled = true
         self.matchCount = 0
         self.onApply = { updated, _ in onApply(updated) }
+        self._values = State(initialValue: values)
+        self._localFilterEnabled = State(initialValue: true)
     }
 
     var body: some View {

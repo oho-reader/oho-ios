@@ -274,7 +274,14 @@ public struct CategoryListView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    showFilterSheet = true
+                    Task {
+                        if let vm = viewModel {
+                            await vm.loadFilters()
+                            filters = await vm.filters
+                            filterValues = await vm.filterValues
+                        }
+                        showFilterSheet = true
+                    }
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                 }
@@ -339,6 +346,19 @@ public struct CategoryListView: View {
         .navigationDestination(item: $openSearchQuery) { query in
             SearchView(initialQuery: query, initialSourceId: entry.source.id)
         }
+        .onAppear {
+            Task {
+                guard hasLoaded, let vm = viewModel else { return }
+                let previous = filterValues
+                await vm.loadFilters()
+                filters = await vm.filters
+                let latest = await vm.filterValues
+                if latest != previous {
+                    filterValues = latest
+                    await refresh()
+                }
+            }
+        }
         .task {
             await bootstrap()
             let stream = await container.searchFilterPreferences.watch()
@@ -365,6 +385,8 @@ public struct CategoryListView: View {
             return
         }
         await vm.loadFilters()
+        filters = await vm.filters
+        filterValues = await vm.filterValues
         await vm.loadPage(navigation: ListNavigation(page: 1), forceRefresh: false)
         await syncState(from: vm)
         hasLoaded = true

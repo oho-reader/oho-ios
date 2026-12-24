@@ -96,7 +96,9 @@ public struct SearchView: View {
             Task {
                 guard let vm = viewModel else { return }
                 await vm.loadHistory()
+                await vm.refreshSharedFilters()
                 history = await vm.history
+                filterValues = await vm.filterValues
             }
         }
     }
@@ -339,8 +341,9 @@ public struct SearchView: View {
                                     history = await vm.history
                                 }
                             } label: {
-                                Label("删除", systemImage: "trash")
+                                DestructiveLabel("删除", systemImage: "trash")
                             }
+                            .tint(.red)
                         }
 
                         if index < history.count - 1 {

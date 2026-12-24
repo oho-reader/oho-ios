@@ -453,6 +453,58 @@ public actor SourceRepository {
         return instance
     }
 
+    // MARK: - Shared Filters (`filterScope == "source"`)
+
+    /// Whether `sourceId` declares `filterScope: "source"` (sharing filter values across Search, Explore, and Category).
+    public func sharesFilters(sourceId: String) async -> Bool {
+        guard let instance = try? await load(sourceId: sourceId) else { return false }
+        return instance.descriptor.filterScope == "source"
+    }
+
+    /// Returns shared filter values normalized against `groups` when `filterScope == "source"`, or `nil` for page-scoped sources.
+    public func sharedFilters(sourceId: String, groups: [SearchFilter]) async -> [String: JSONValue]? {
+        guard await sharesFilters(sourceId: sourceId) else { return nil }
+        let stored = (try? await registry.loadSharedFilters(sourceId: sourceId)) ?? [:]
+        var resolved: [String: JSONValue] = [:]
+        for group in groups {
+            if let value = stored[group.key], !value.isNull {
+                resolved[group.key] = value
+            } else if let def = group.defaultValue, !def.isNull {
+                resolved[group.key] = def
+            }
+        }
+        return resolved
+    }
+
+    /// Merges and persists shared filter values when `filterScope == "source"`.
+    /// Returns `true` if persisted as shared filters, `false` if the caller should use page-scoped preferences.
+    @discardableResult
+    public func saveSharedFilters(
+        sourceId: String,
+        groups: [SearchFilter],
+        values: [String: JSONValue]
+    ) async -> Bool {
+        guard await sharesFilters(sourceId: sourceId) else { return false }
+        var next = (try? await registry.loadSharedFilters(sourceId: sourceId)) ?? [:]
+        if groups.isEmpty {
+            for (key, value) in values {
+                next[key] = value
+            }
+        } else {
+            for group in groups where group.enabled {
+                if let value = values[group.key], !value.isNull {
+                    next[group.key] = value
+                } else if let def = group.defaultValue, !def.isNull {
+                    next[group.key] = def
+                } else {
+                    next.removeValue(forKey: group.key)
+                }
+            }
+        }
+        try? await registry.saveSharedFilters(sourceId: sourceId, filters: next)
+        return true
+    }
+
     @discardableResult
     public func install(scriptData: Data, replaceExisting: Bool = true) async throws -> SourceManifest {
         try await initialize()
