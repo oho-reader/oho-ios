@@ -101,6 +101,7 @@ public struct ImportComicsSheet: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("导入漫画")
+        .logError(errorMessage, tag: "local", to: container.appLog)
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(isWorking)
         .toolbar {

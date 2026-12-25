@@ -151,6 +151,7 @@ public struct SourceSettingsView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle(source.manifest.name)
+        .logError(errorMessage, tag: "source", to: container.appLog)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await loadSettings()

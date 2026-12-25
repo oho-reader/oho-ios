@@ -85,6 +85,7 @@ public struct LocalChaptersView: View {
         }
         .listStyle(.plain)
         .navigationTitle(item.title)
+        .logError(errorMessage, tag: "local", to: container.appLog)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

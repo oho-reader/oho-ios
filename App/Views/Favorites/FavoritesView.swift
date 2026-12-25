@@ -115,6 +115,7 @@ struct FavoritesView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle("收藏")
+        .logError(errorMessage, tag: "favorites", to: container.appLog)
         .navigationBarTitleDisplayMode(.large)
         .onDisappear {
             drawerController?.dismiss()
@@ -243,6 +244,13 @@ struct FavoritesView: View {
                         _ = try await networkVM?.createFolder(name: name)
                         await refreshNetworkFolders(for: sourceId)
                     } catch {
+                        await container.appLog.error(
+                            tag: "favorites",
+                            message: "Create remote favorite folder failed",
+                            sourceId: sourceId,
+                            error: "\(error)",
+                            deduplicate: false
+                        )
                         showStatus("创建失败：\(error)")
                     }
                 }
@@ -283,6 +291,13 @@ struct FavoritesView: View {
                                 mode = .network(sourceId: sourceId, folder: updated)
                             }
                         } catch {
+                            await container.appLog.error(
+                                tag: "favorites",
+                                message: "Rename remote favorite folder failed",
+                                sourceId: sourceId,
+                                error: "\(error)",
+                                deduplicate: false
+                            )
                             showStatus("重命名失败：\(error)")
                         }
                     default:
@@ -313,6 +328,13 @@ struct FavoritesView: View {
                             }
                             await refreshNetworkFolders(for: sourceId)
                         } catch {
+                            await container.appLog.error(
+                                tag: "favorites",
+                                message: "Delete remote favorite folder failed",
+                                sourceId: sourceId,
+                                error: "\(error)",
+                                deduplicate: false
+                            )
                             showStatus("删除失败：\(error)")
                         }
                     default:

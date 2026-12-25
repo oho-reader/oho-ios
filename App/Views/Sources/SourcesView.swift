@@ -63,6 +63,7 @@ public struct SourcesView: View {
             }
         }
         .navigationTitle("漫画源")
+        .logError(errorMessage, tag: "source", to: container.appLog)
         .navigationDestination(isPresented: $showRepositories) {
             SourceRepositoriesView(onSourcesChanged: {
                 Task {

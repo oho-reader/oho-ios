@@ -279,11 +279,17 @@ public struct BackupView: View {
         isBusy = true
         busyMessage = "正在加密导出..."
         defer { isBusy = false }
+        let data: Data
         do {
-            let data = try await viewModel.exportBackup(
+            data = try await viewModel.exportBackup(
                 kind: .app,
                 password: password
             )
+        } catch {
+            container.notifications.error("\(error)", logToAppLog: false)
+            return
+        }
+        do {
             let url = try DocumentPickerIO.writeTemporaryExport(
                 data: data,
                 filename: "oho-backup-\(timestampString()).ohobackup"
@@ -292,7 +298,14 @@ public struct BackupView: View {
             showShareSheet = true
             container.notifications.success("备份文件已生成")
         } catch {
-            container.notifications.error("\(error)")
+            await container.appLog.error(
+                tag: "backup",
+                message: "Write exported backup file failed",
+                fields: ["kind": "app"],
+                error: "\(error)",
+                deduplicate: false
+            )
+            container.notifications.error("\(error)", logToAppLog: false)
         }
     }
 
@@ -301,11 +314,17 @@ public struct BackupView: View {
         isBusy = true
         busyMessage = "正在导出收藏..."
         defer { isBusy = false }
+        let data: Data
         do {
-            let data = try await viewModel.exportBackup(
+            data = try await viewModel.exportBackup(
                 kind: .favorites,
                 password: nil
             )
+        } catch {
+            container.notifications.error("\(error)", logToAppLog: false)
+            return
+        }
+        do {
             let url = try DocumentPickerIO.writeTemporaryExport(
                 data: data,
                 filename: "oho-favorites-\(timestampString()).ohofavorites"
@@ -314,32 +333,53 @@ public struct BackupView: View {
             showShareSheet = true
             container.notifications.success("收藏备份已生成")
         } catch {
-            container.notifications.error("\(error)")
+            await container.appLog.error(
+                tag: "backup",
+                message: "Write exported backup file failed",
+                fields: ["kind": "favorites"],
+                error: "\(error)",
+                deduplicate: false
+            )
+            container.notifications.error("\(error)", logToAppLog: false)
         }
     }
 
     private func handleImportFile(_ result: Result<URL, Error>) async {
         switch result {
         case .failure(let error):
-            container.notifications.error("\(error)")
+            await container.appLog.error(
+                tag: "backup",
+                message: "Pick backup file failed",
+                error: "\(error)",
+                deduplicate: false
+            )
+            container.notifications.error("\(error)", logToAppLog: false)
         case .success(let url):
+            let data: Data
             do {
-                let data = try DocumentPickerIO.readSecurityScopedData(from: url)
-                pendingImportData = data
-                importPassword = ""
-                let ext = url.pathExtension.lowercased()
-                if BackupEncryption.isEncrypted(data) || pendingImportKind == .app || ext == "ohobackup" {
-                    if BackupEncryption.isEncrypted(data) {
-                        pendingImportKind = .app
-                        showImportPasswordSheet = true
-                    } else {
-                        await inspectImport(data: data, password: nil)
-                    }
+                data = try DocumentPickerIO.readSecurityScopedData(from: url)
+            } catch {
+                await container.appLog.error(
+                    tag: "backup",
+                    message: "Read backup file failed",
+                    error: "\(error)",
+                    deduplicate: false
+                )
+                container.notifications.error("\(error)", logToAppLog: false)
+                return
+            }
+            pendingImportData = data
+            importPassword = ""
+            let ext = url.pathExtension.lowercased()
+            if BackupEncryption.isEncrypted(data) || pendingImportKind == .app || ext == "ohobackup" {
+                if BackupEncryption.isEncrypted(data) {
+                    pendingImportKind = .app
+                    showImportPasswordSheet = true
                 } else {
                     await inspectImport(data: data, password: nil)
                 }
-            } catch {
-                container.notifications.error("\(error)")
+            } else {
+                await inspectImport(data: data, password: nil)
             }
         }
     }
@@ -357,7 +397,7 @@ public struct BackupView: View {
             inspectedSummary = summary
             showRestoreSummarySheet = true
         } catch {
-            container.notifications.error("\(error)")
+            container.notifications.error("\(error)", logToAppLog: false)
         }
     }
 
@@ -377,7 +417,7 @@ public struct BackupView: View {
             inspectedSummary = nil
             container.notifications.success("恢复完成：\(summary.comics) 本收藏漫画")
         } catch {
-            container.notifications.error("\(error)")
+            container.notifications.error("\(error)", logToAppLog: false)
         }
     }
 

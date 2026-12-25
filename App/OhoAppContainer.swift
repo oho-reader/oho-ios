@@ -83,16 +83,16 @@ public final class OhoAppContainer: ObservableObject {
         let resources = AppResources()
         self.resources = resources
 
+        let appLog = AppLog(directory: appSupport.appendingPathComponent("logs", isDirectory: true))
+        self.appLog = appLog
+        self.diagnosticsRepository = DiagnosticsRepository(appLog: appLog)
+
         let dbURL = appSupport.appendingPathComponent("oho.sqlite")
-        let database = try SQLiteDatabase(fileURL: dbURL)
+        let database = try SQLiteDatabase(fileURL: dbURL, log: appLog)
         self.database = database
 
         let preferencesStore = UserDefaultsPreferencesStore()
         self.preferencesStore = preferencesStore
-
-        let appLog = AppLog(directory: appSupport.appendingPathComponent("logs", isDirectory: true))
-        self.appLog = appLog
-        self.diagnosticsRepository = DiagnosticsRepository(appLog: appLog)
 
         let privacyService = BiometricAppPrivacy()
         self.privacyService = privacyService
@@ -137,7 +137,8 @@ public final class OhoAppContainer: ObservableObject {
             store: database.importedComics,
             files: importedComicFileStore,
             historyStore: database.history,
-            deflateCodec: deflateCodec
+            deflateCodec: deflateCodec,
+            log: appLog
         )
         self.favoritesRepository = favoritesRepository
         self.historyRepository = historyRepository
@@ -191,7 +192,8 @@ public final class OhoAppContainer: ObservableObject {
             fileStore: downloadFileStore,
             coverStore: downloadCoverStore,
             preferences: downloadPreferences,
-            sourceRepository: sourceRepository
+            sourceRepository: sourceRepository,
+            log: appLog
         )
         self.downloadRepository = downloadRepository
 
@@ -200,7 +202,8 @@ public final class OhoAppContainer: ObservableObject {
             preferencesStore: preferencesStore,
             sourceRepository: sourceRepository,
             remoteSourceRepository: remoteSourceRepository,
-            deflateCodec: deflateCodec
+            deflateCodec: deflateCodec,
+            log: appLog
         )
         self.backupRepository = backupRepository
 
@@ -228,7 +231,8 @@ public final class OhoAppContainer: ObservableObject {
 
         let tagTranslationRepository = TagTranslationRepository(
             preferencesStore: preferencesStore,
-            cacheFileURL: appSupport.appendingPathComponent("tag_translation_db.json")
+            cacheFileURL: appSupport.appendingPathComponent("tag_translation_db.json"),
+            log: appLog
         )
         self.tagTranslationRepository = tagTranslationRepository
 
@@ -288,7 +292,7 @@ public final class OhoAppContainer: ObservableObject {
             preferences: followingPreferences
         )
 
-        self.notifications = AppNotificationState()
+        self.notifications = AppNotificationState(appLog: appLog)
         self.annotations = ComicAnnotationsState(
             favoritesRepository: favoritesRepository,
             historyRepository: historyRepository,

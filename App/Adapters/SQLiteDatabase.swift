@@ -9,6 +9,7 @@ private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self
 /// `OhoCore` store protocols.
 public actor SQLiteDatabase {
     private var db: OpaquePointer?
+    private let log: AppLog?
     private var lastTimestampMicros: Int64 = 0
 
     private var favoritesWatchers: [UUID: AsyncStream<FavoritesSnapshot>.Continuation] = [:]
@@ -18,7 +19,8 @@ public actor SQLiteDatabase {
     private var imageFavoritesWatchers: [UUID: AsyncStream<[ImageFavorite]>.Continuation] = [:]
     private var importedComicsWatchers: [UUID: AsyncStream<[ImportedComic]>.Continuation] = [:]
 
-    public init(fileURL: URL) throws {
+    public init(fileURL: URL, log: AppLog? = nil) throws {
+        self.log = log
         let dir = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -28,16 +30,23 @@ public actor SQLiteDatabase {
         guard status == SQLITE_OK, let opened = handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "Unknown SQLite error"
             if let handle { sqlite3_close(handle) }
+            Self.logError(log, message: "Failed to open SQLite database", detail: message)
             throw PersistenceError("Failed to open SQLite database: \(message)")
         }
         self.db = opened
 
-        try Self.configure(opened)
-        try Self.migrate(opened)
+        do {
+            try Self.configure(opened)
+            try Self.migrate(opened)
+        } catch {
+            Self.logError(log, message: "SQLite initialization failed", detail: "\(error)")
+            throw error
+        }
     }
 
-    public init(inMemory: Bool = true) throws {
+    public init(inMemory: Bool = true, log: AppLog? = nil) throws {
         _ = inMemory
+        self.log = log
         var handle: OpaquePointer?
         let status = sqlite3_open_v2(
             ":memory:",
@@ -48,11 +57,29 @@ public actor SQLiteDatabase {
         guard status == SQLITE_OK, let opened = handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "Unknown SQLite error"
             if let handle { sqlite3_close(handle) }
+            Self.logError(log, message: "Failed to open in-memory SQLite database", detail: message)
             throw PersistenceError("Failed to open in-memory SQLite database: \(message)")
         }
         self.db = opened
-        try Self.configure(opened)
-        try Self.migrate(opened)
+        do {
+            try Self.configure(opened)
+            try Self.migrate(opened)
+        } catch {
+            Self.logError(log, message: "SQLite initialization failed", detail: "\(error)")
+            throw error
+        }
+    }
+
+    private static func logError(_ log: AppLog?, message: String, detail: String) {
+        guard let log else { return }
+        Task {
+            await log.error(
+                tag: "sqlite",
+                message: message,
+                error: detail,
+                deduplicate: false
+            )
+        }
     }
 
     private static func configure(_ db: OpaquePointer) throws {
@@ -191,7 +218,12 @@ public actor SQLiteDatabase {
     private var transactionDepth: Int = 0
 
     private func exec(_ sql: String) throws {
-        try Self.execStatic(sql, on: try requireDB())
+        do {
+            try Self.execStatic(sql, on: try requireDB())
+        } catch {
+            Self.logError(log, message: "SQLite exec failed", detail: "\(error)")
+            throw error
+        }
     }
 
     private func inTransaction<T>(_ body: () throws -> T) throws -> T {
@@ -228,9 +260,12 @@ public actor SQLiteDatabase {
         let db = try requireDB()
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) != SQLITE_OK {
-            throw PersistenceError("SQLite prepare failed: \(String(cString: sqlite3_errmsg(db)))")
+            let detail = String(cString: sqlite3_errmsg(db))
+            Self.logError(log, message: "SQLite prepare failed", detail: detail)
+            throw PersistenceError("SQLite prepare failed: \(detail)")
         }
         guard let stmt else {
+            Self.logError(log, message: "SQLite prepare returned nil statement", detail: sql)
             throw PersistenceError("SQLite prepare returned nil statement")
         }
         return stmt
@@ -261,7 +296,9 @@ public actor SQLiteDatabase {
         let status = sqlite3_step(stmt)
         guard status == SQLITE_DONE else {
             let db = try requireDB()
-            throw PersistenceError("SQLite step failed (\(status)): \(String(cString: sqlite3_errmsg(db)))")
+            let detail = "(\(status)): \(String(cString: sqlite3_errmsg(db)))"
+            Self.logError(log, message: "SQLite step failed", detail: detail)
+            throw PersistenceError("SQLite step failed \(detail)")
         }
     }
 

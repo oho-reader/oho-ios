@@ -97,6 +97,7 @@ public struct LocalComicsView: View {
             statusToastTask = nil
         }
         .navigationTitle("本地")
+        .logError(errorMessage, tag: "local", to: container.appLog)
         .onChange(of: searchText) { _, next in
             Task { await applySearch(next) }
         }

@@ -97,6 +97,7 @@ public struct SourceRepositoriesView: View {
             }
         }
         .navigationTitle("漫画源仓库")
+        .logError(errorMessage, tag: "source", to: container.appLog)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !repositories.isEmpty {

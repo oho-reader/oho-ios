@@ -613,6 +613,12 @@ public struct ReaderView: View {
                 showToast("图片已收藏")
             }
         } catch {
+            await container.appLog.error(
+                tag: "reader",
+                message: "Toggle image favorite failed",
+                error: "\(error)",
+                deduplicate: false
+            )
             showToast("操作失败：\(error)")
         }
     }
@@ -630,6 +636,12 @@ public struct ReaderView: View {
             try await PhotosGallerySaver.saveImage(data: rawData)
             showToast("图片已保存")
         } catch {
+            await container.appLog.error(
+                tag: "reader",
+                message: "Save image to gallery failed",
+                error: "\(error)",
+                deduplicate: false
+            )
             showToast("操作失败：\(error)")
         }
     }
@@ -840,6 +852,7 @@ public struct ReaderChaptersView: View {
                 }
             }
             .navigationTitle("章节")
+            .logError(errorMessage, tag: "reader", to: container.appLog)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -1009,6 +1022,14 @@ struct ReaderRouteHostView: View {
                 historyRepository: container.historyRepository
             )
         } catch {
+            await container.appLog.error(
+                tag: "reader",
+                message: "Prepare reading session failed",
+                sourceId: comic.sourceId,
+                fields: ["comicId": comic.id],
+                error: "\(error)",
+                deduplicate: false
+            )
             errorMessage = "\(error)"
         }
     }

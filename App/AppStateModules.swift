@@ -12,12 +12,31 @@ public final class AppNotificationState {
 
     @ObservationIgnored
     private var dismissTask: Task<Void, Never>?
+    @ObservationIgnored
+    private let appLog: AppLog?
 
-    public init() {}
+    public init(appLog: AppLog? = nil) {
+        self.appLog = appLog
+    }
 
-    public func notify(_ message: String, kind: AppNotification.Kind = .info, duration: TimeInterval? = nil) {
+    public func notify(
+        _ message: String,
+        kind: AppNotification.Kind = .info,
+        duration: TimeInterval? = nil,
+        logToAppLog: Bool = true
+    ) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if kind == .error, logToAppLog, let appLog {
+            Task {
+                await appLog.error(
+                    tag: "ui",
+                    message: trimmed,
+                    error: trimmed,
+                    deduplicate: false
+                )
+            }
+        }
         let notification = AppNotification(kind: kind, message: trimmed)
         activeNotification = notification
         dismissTask?.cancel()
@@ -39,8 +58,8 @@ public final class AppNotificationState {
         notify(message, kind: .warning)
     }
 
-    public func error(_ message: String) {
-        notify(message, kind: .error)
+    public func error(_ message: String, logToAppLog: Bool = true) {
+        notify(message, kind: .error, logToAppLog: logToAppLog)
     }
 
     public func dismiss() {

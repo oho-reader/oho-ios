@@ -423,3 +423,23 @@ struct MultiSelectToolbar: View {
         .background(Color(.systemBackground))
     }
 }
+
+// MARK: - View Error Logging
+
+extension View {
+    func logError(_ message: String?, tag: String, to appLog: AppLog) -> some View {
+        onChange(of: message) { _, newValue in
+            guard let newValue else { return }
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            Task {
+                await appLog.error(
+                    tag: tag,
+                    message: trimmed,
+                    error: trimmed,
+                    deduplicate: false
+                )
+            }
+        }
+    }
+}
