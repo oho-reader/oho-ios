@@ -66,12 +66,21 @@ public struct SecurityDiagnosticsView: View {
 // MARK: - AboutView & AcknowledgementsView
 
 public struct AboutView: View {
+    @EnvironmentObject private var container: OhoAppContainer
+    @Environment(\.openURL) private var openURL
+
+    @State private var isCheckingUpdate = false
+    @State private var availableUpdate: AppUpdateInfo?
+
     public init() {}
 
+    private var shortVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1"
+    }
+
     private var appVersion: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return "\(version) (\(build))"
+        return "\(shortVersion) (\(build))"
     }
 
     public var body: some View {
@@ -97,6 +106,19 @@ public struct AboutView: View {
             }
 
             Section {
+                Button {
+                    Task { await checkForUpdates() }
+                } label: {
+                    HStack {
+                        Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                        Spacer()
+                        if isCheckingUpdate {
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(isCheckingUpdate)
+
                 NavigationLink("开源许可与致谢") {
                     AcknowledgementsView()
                 }
@@ -105,6 +127,47 @@ public struct AboutView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
+        .alert(
+            "发现新版本",
+            isPresented: Binding(
+                get: { availableUpdate != nil },
+                set: { presented in
+                    if !presented {
+                        availableUpdate = nil
+                    }
+                }
+            ),
+            presenting: availableUpdate
+        ) { update in
+            Button("取消", role: .cancel) {
+                availableUpdate = nil
+            }
+            Button("确定") {
+                let url = update.releaseURL
+                availableUpdate = nil
+                openURL(url)
+            }
+        } message: { update in
+            Text("当前版本 v\(update.currentVersion)，最新版本 v\(update.latestVersion)，是否前往 GitHub 最新版本页面？")
+        }
+    }
+
+    private func checkForUpdates() async {
+        guard !isCheckingUpdate else { return }
+        isCheckingUpdate = true
+        defer { isCheckingUpdate = false }
+
+        do {
+            let result = try await container.appUpdateService.checkForUpdates(currentVersion: shortVersion)
+            switch result {
+            case .updateAvailable(let info):
+                availableUpdate = info
+            case .upToDate:
+                container.notifications.notify("当前已是最新版本", kind: .info)
+            }
+        } catch {
+            container.notifications.error(error.localizedDescription, logToAppLog: false)
+        }
     }
 }
 

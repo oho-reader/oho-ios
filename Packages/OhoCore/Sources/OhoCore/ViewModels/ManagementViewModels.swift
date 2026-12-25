@@ -805,7 +805,7 @@ public actor DiagnosticsViewModel {
         pendingNewCount = 0
     }
 
-    public func exportText(appVersion: String = "1.0.0") async -> String {
+    public func exportText(appVersion: String = "0.0.1") async -> String {
         await diagnosticsRepository.exportText(filter: filter, appVersion: appVersion)
     }
 

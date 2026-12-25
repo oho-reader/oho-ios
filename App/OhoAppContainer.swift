@@ -43,6 +43,7 @@ public final class OhoAppContainer: ObservableObject {
     public let backupRepository: BackupRepository
     public let backupCoordinator: BackupCoordinator
     public let tagTranslationRepository: TagTranslationRepository
+    public let appUpdateService: AppUpdateService
     public let comicRepository: ComicRepository
     public let exploreRepository: ExploreRepository
     public let categoryRepository: CategoryRepository
@@ -235,6 +236,11 @@ public final class OhoAppContainer: ObservableObject {
             log: appLog
         )
         self.tagTranslationRepository = tagTranslationRepository
+
+        self.appUpdateService = AppUpdateService(
+            httpTransport: URLSessionHTTPTransport(),
+            log: appLog
+        )
 
         let comicRepository = ComicRepository(
             sourceRepository: sourceRepository,

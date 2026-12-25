@@ -1,10 +1,16 @@
-name: Build iOS IPA
+name: Build & Release iOS IPA
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
+    inputs:
+      version:
+        description: "自定义版本号（如 0.10 或 1.0.0；留空则自动递增小版本，如 0.0.1 -> 0.0.2）"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -12,11 +18,94 @@ concurrency:
 
 jobs:
   ios-build:
-    name: Build Unsigned iOS App (IPA)
+    name: Build Unsigned iOS App & Release
     runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          CURRENT_VERSION=$(awk -F'"' '/MARKETING_VERSION:/ {print $2; exit}' project.yml)
+          CURRENT_BUILD=$(awk -F'"' '/CURRENT_PROJECT_VERSION:/ {print $2; exit}' project.yml)
+
+          if [ -z "$CURRENT_VERSION" ]; then
+            echo "::error::Unable to read MARKETING_VERSION from project.yml"
+            exit 1
+          fi
+          if [ -z "$CURRENT_BUILD" ]; then
+            CURRENT_BUILD=0
+          fi
+
+          RAW_INPUT=$(printf '%s' "$INPUT_VERSION" | xargs)
+          if [ -n "$RAW_INPUT" ]; then
+            NEW_VERSION="${RAW_INPUT#v}"
+            NEW_VERSION="${NEW_VERSION#V}"
+          else
+            IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "$CURRENT_VERSION"
+            V_PATCH="${V_PATCH:-0}"
+            NEW_VERSION="${V_MAJOR}.${V_MINOR}.$((V_PATCH + 1))"
+          fi
+
+          if ! [[ "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Invalid version format: '$NEW_VERSION'. Expected formats like 0.0.2, 0.10, or 1.0.0."
+            exit 1
+          fi
+
+          TAG_NAME="v${NEW_VERSION}"
+          if git rev-parse -q --verify "refs/tags/${TAG_NAME}" >/dev/null; then
+            echo "::error::Tag ${TAG_NAME} already exists."
+            exit 1
+          fi
+
+          NEW_BUILD=$((CURRENT_BUILD + 1))
+
+          echo "Current version: ${CURRENT_VERSION} (build ${CURRENT_BUILD})"
+          echo "Next version:    ${NEW_VERSION} (build ${NEW_BUILD}, tag ${TAG_NAME})"
+
+          echo "current_version=${CURRENT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "new_version=${NEW_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "new_build=${NEW_BUILD}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Update version in project.yml
+        env:
+          NEW_VERSION: ${{ steps.version.outputs.new_version }}
+          NEW_BUILD: ${{ steps.version.outputs.new_build }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          path = Path("project.yml")
+          text = path.read_text(encoding="utf-8")
+          new_version = os.environ["NEW_VERSION"]
+          new_build = os.environ["NEW_BUILD"]
+
+          text, n1 = re.subn(
+              r'(MARKETING_VERSION:\s*)"[^"]*"',
+              rf'\g<1>"{new_version}"',
+              text,
+              count=1,
+          )
+          text, n2 = re.subn(
+              r'(CURRENT_PROJECT_VERSION:\s*)"[^"]*"',
+              rf'\g<1>"{new_build}"',
+              text,
+              count=1,
+          )
+          assert n1 == 1 and n2 == 1, f"Failed to update project.yml ({n1}, {n2})"
+          path.write_text(text, encoding="utf-8")
+          PY
+          git diff project.yml
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -46,15 +135,43 @@ jobs:
             AD_HOC_CODE_SIGNING_ALLOWED=YES
 
       - name: Package unsigned IPA
+        env:
+          TAG_NAME: ${{ steps.version.outputs.tag_name }}
         run: |
+          set -euo pipefail
           mkdir -p build/ipa/Payload
           cp -R build/DerivedData/Build/Products/Release-iphoneos/Oho.app build/ipa/Payload/
-          (cd build/ipa && zip -qry ../Oho-unsigned.ipa Payload)
-          ls -lh build/Oho-unsigned.ipa
+          IPA_PATH="build/Oho-${TAG_NAME}-unsigned.ipa"
+          (cd build/ipa && zip -qry "../Oho-${TAG_NAME}-unsigned.ipa" Payload)
+          ls -lh "${IPA_PATH}"
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Oho-unsigned-ipa
-          path: build/Oho-unsigned.ipa
+          name: Oho-${{ steps.version.outputs.tag_name }}-unsigned-ipa
+          path: build/Oho-${{ steps.version.outputs.tag_name }}-unsigned.ipa
           retention-days: 14
+
+      - name: Commit version bump, tag, and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_VERSION: ${{ steps.version.outputs.new_version }}
+          TAG_NAME: ${{ steps.version.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add project.yml
+          git commit -m "chore(release): bump version to ${NEW_VERSION}"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+          git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
+          git push origin "${TAG_NAME}"
+
+          gh release create "${TAG_NAME}" \
+            "build/Oho-${TAG_NAME}-unsigned.ipa" \
+            --title "${TAG_NAME}" \
+            --generate-notes \
+            --latest

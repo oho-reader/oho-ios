@@ -140,7 +140,7 @@ public actor DiagnosticsRepository {
         cachedAt = nil
     }
 
-    public func exportText(filter: LogFilter? = nil, appVersion: String = "1.0.0") async -> String {
+    public func exportText(filter: LogFilter? = nil, appVersion: String = "0.0.1") async -> String {
         await appLog.exportText(filter: filter, appVersion: appVersion)
     }
 }

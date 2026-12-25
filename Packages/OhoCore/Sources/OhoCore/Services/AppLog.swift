@@ -397,7 +397,7 @@ public actor AppLog {
         }
     }
 
-    public func exportText(filter: LogFilter? = nil, appVersion: String = "1.0.0") -> String {
+    public func exportText(filter: LogFilter? = nil, appVersion: String = "0.0.1") -> String {
         let history = snapshot()
         let entries = filter.map { f in history.entries.filter { f.matches($0) } } ?? history.entries
         var lines: [String] = [

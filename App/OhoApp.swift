@@ -27,10 +27,17 @@ final class AppBootstrapController: ObservableObject {
     @Published private(set) var isLocked = false
     @Published private(set) var isAuthenticating = false
     @Published private(set) var lockError: String?
+    @Published var availableUpdate: AppUpdateInfo?
 
     private var followingTimerTask: Task<Void, Never>?
     private var themeObserverTask: Task<Void, Never>?
+    private var updateCheckTask: Task<Void, Never>?
+    private var hasCheckedAppUpdate = false
     private var currentScenePhase: ScenePhase = .active
+
+    static var currentAppVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1"
+    }
 
     init() {
         createContainer()
@@ -63,6 +70,7 @@ final class AppBootstrapController: ObservableObject {
             if currentScenePhase == .active {
                 startForegroundTasks(container: container)
             }
+            checkForAppUpdateIfNeeded(container: container)
         }
         isStarting = false
     }
@@ -151,6 +159,29 @@ final class AppBootstrapController: ObservableObject {
         }
     }
 
+    func dismissAvailableUpdate() {
+        availableUpdate = nil
+    }
+
+    private func checkForAppUpdateIfNeeded(container: OhoAppContainer) {
+        guard !hasCheckedAppUpdate else { return }
+        hasCheckedAppUpdate = true
+        updateCheckTask?.cancel()
+        updateCheckTask = Task { [weak self] in
+            let connectivity = await container.networkMonitor.connectivity()
+            guard connectivity != .none else { return }
+            let currentVersion = Self.currentAppVersion
+            guard
+                case .updateAvailable(let info) = try? await container.appUpdateService.checkForUpdates(
+                    currentVersion: currentVersion
+                )
+            else {
+                return
+            }
+            self?.availableUpdate = info
+        }
+    }
+
     private func stopForegroundTasks() {
         followingTimerTask?.cancel()
         followingTimerTask = nil
@@ -159,11 +190,13 @@ final class AppBootstrapController: ObservableObject {
     deinit {
         followingTimerTask?.cancel()
         themeObserverTask?.cancel()
+        updateCheckTask?.cancel()
     }
 }
 
 /// Root bootstrap view switching between loading, startup error, and the privacy-gated app shell.
 struct AppBootstrapView: View {
+    @Environment(\.openURL) private var openURL
     @ObservedObject var bootstrap: AppBootstrapController
 
     var body: some View {
@@ -175,6 +208,29 @@ struct AppBootstrapView: View {
                         .environmentObject(container)
                         .overlay(alignment: .top) {
                             AppNotificationHostView(notifications: container.notifications)
+                        }
+                        .alert(
+                            "发现新版本",
+                            isPresented: Binding(
+                                get: { bootstrap.availableUpdate != nil && !bootstrap.isLocked },
+                                set: { presented in
+                                    if !presented {
+                                        bootstrap.dismissAvailableUpdate()
+                                    }
+                                }
+                            ),
+                            presenting: bootstrap.availableUpdate
+                        ) { update in
+                            Button("取消", role: .cancel) {
+                                bootstrap.dismissAvailableUpdate()
+                            }
+                            Button("确定") {
+                                let url = update.releaseURL
+                                bootstrap.dismissAvailableUpdate()
+                                openURL(url)
+                            }
+                        } message: { update in
+                            Text("当前版本 v\(update.currentVersion)，最新版本 v\(update.latestVersion)，是否前往 GitHub 最新版本页面？")
                         }
                 }
             } else if let error = bootstrap.initError ?? bootstrap.container?.startupError {
