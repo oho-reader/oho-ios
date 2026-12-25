@@ -1719,7 +1719,7 @@ public actor SQLiteDatabase {
             "favorite_views",
             "favorite_settings",
             "reading_history",
-            "read_later",
+            "read_later_comics",
         ]
         try inTransaction {
             if mode == .overwrite {
