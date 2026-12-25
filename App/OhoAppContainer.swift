@@ -59,6 +59,7 @@ public final class OhoAppContainer: ObservableObject {
     public let searchPreferences: SearchPreferences
     public let searchFilterPreferences: SearchFilterPreferences
     public let followingPreferences: FollowingPreferences
+    public let favoriteOpenActionPreferences: FavoriteOpenActionPreferences
 
     // Focused @Observable state modules (fine-grained SwiftUI tracking without container-wide invalidation)
     public let notifications: AppNotificationState
@@ -154,12 +155,14 @@ public final class OhoAppContainer: ObservableObject {
         let searchPreferences = SearchPreferences(store: preferencesStore)
         let searchFilterPreferences = SearchFilterPreferences(store: preferencesStore)
         let followingPreferences = FollowingPreferences(store: preferencesStore)
+        let favoriteOpenActionPreferences = FavoriteOpenActionPreferences(store: preferencesStore)
         self.downloadPreferences = downloadPreferences
         self.explorePreferences = explorePreferences
         self.categoryPreferences = categoryPreferences
         self.searchPreferences = searchPreferences
         self.searchFilterPreferences = searchFilterPreferences
         self.followingPreferences = followingPreferences
+        self.favoriteOpenActionPreferences = favoriteOpenActionPreferences
 
         // Source runtime stack (JavaScriptCore + SwiftSoup + CoreGraphics + Keychain + WKWebView)
         let sourceRegistry = SourceRegistry(

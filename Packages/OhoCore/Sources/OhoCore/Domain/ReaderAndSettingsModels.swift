@@ -382,6 +382,12 @@ public enum HomeCard: String, CaseIterable, Sendable, Codable, Hashable {
     }
 }
 
+public enum FavoriteOpenDecision: Sendable, Equatable, Hashable {
+    case menu(actions: [FavoriteOpenAction], offlineEnabled: Bool)
+    case openDetails
+    case openReader(isOffline: Bool, resumePolicy: ReadingResumePolicy)
+}
+
 public enum FavoriteOpenAction: String, CaseIterable, Sendable, Codable, Hashable {
     case menu
     case details
@@ -394,6 +400,57 @@ public enum FavoriteOpenAction: String, CaseIterable, Sendable, Codable, Hashabl
         case .details: return "查看详情"
         case .read: return "阅读"
         case .offline: return "离线阅读"
+        }
+    }
+
+    /// Resolves how tapping a favorite comic should open, matching `oho` (`FavoriteNavigation`).
+    public func resolveOpenDecision(
+        isLocal: Bool,
+        hasDownloads: Bool,
+        showActions: Bool = false
+    ) -> FavoriteOpenDecision {
+        let effectiveAction: FavoriteOpenAction =
+            isLocal
+            ? .offline
+            : showActions
+            ? .menu
+            : self
+
+        if showActions
+            || effectiveAction == .menu
+            || (effectiveAction == .offline && !isLocal && !hasDownloads)
+        {
+            var actions: [FavoriteOpenAction] = []
+            if !isLocal {
+                actions.append(.details)
+            }
+            actions.append(.read)
+            if !isLocal {
+                actions.append(.offline)
+            }
+            return .menu(actions: actions, offlineEnabled: hasDownloads)
+        }
+
+        return effectiveAction.directOpenDecision(isLocal: isLocal)
+    }
+
+    /// Maps an explicitly chosen action (e.g. from the action menu) to a navigation decision.
+    public func directOpenDecision(isLocal: Bool) -> FavoriteOpenDecision {
+        switch self {
+        case .details:
+            return .openDetails
+        case .read:
+            return .openReader(
+                isOffline: false,
+                resumePolicy: isLocal ? .firstAvailableChapter : .requireSavedChapter
+            )
+        case .offline:
+            return .openReader(
+                isOffline: !isLocal,
+                resumePolicy: .firstAvailableChapter
+            )
+        case .menu:
+            return .openDetails
         }
     }
 }

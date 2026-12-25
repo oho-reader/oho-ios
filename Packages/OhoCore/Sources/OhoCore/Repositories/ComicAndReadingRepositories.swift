@@ -493,10 +493,22 @@ public actor ComicRepository {
         }
     }
 
-    public func directory(for comic: ComicSummary, details: ComicDetails? = nil) async throws -> ChapterDirectory {
+    public func directory(
+        for comic: ComicSummary,
+        details: ComicDetails? = nil,
+        offlineOnly: Bool = false
+    ) async throws -> ChapterDirectory {
         if comic.sourceId == "local" {
             let localDetails = try await loadLocalDetails(comicId: comic.id)
             return try ChapterDirectory(items: localDetails.chapters)
+        }
+
+        if offlineOnly {
+            let downloaded = await downloadRepository?.forComic(comic.identity) ?? []
+            guard !downloaded.isEmpty else {
+                throw SourceException(code: "notFound", message: "没有可离线阅读的已下载章节")
+            }
+            return try ChapterDirectory(items: downloaded.map(\.chapter))
         }
 
         if let details {
@@ -541,7 +553,11 @@ public actor ComicRepository {
     }
 
     /// Resolves chapter content in priority order: local import -> downloaded offline -> remote source.
-    public func chapter(comic: ComicSummary, chapterId: String) async throws -> any ChapterContent {
+    public func chapter(
+        comic: ComicSummary,
+        chapterId: String,
+        offlineOnly: Bool = false
+    ) async throws -> any ChapterContent {
         if comic.sourceId == "local" {
             guard let importedComicsRepository else {
                 throw LibraryValidationError("未配置本地漫画仓库")
@@ -556,6 +572,10 @@ public actor ComicRepository {
             {
                 return content
             }
+        }
+
+        if offlineOnly {
+            throw SourceException(code: "notFound", message: "章节未下载，无法离线阅读: \(chapterId)")
         }
 
         let instance = try await requireSourceInstance(sourceId: comic.sourceId)
@@ -656,6 +676,7 @@ public struct PreparedReadingSession: Sendable {
     public let progressWriter: ReadingProgressWriter
     public let historyRepository: HistoryRepository?
     public let preloadAll: Bool
+    public let isOffline: Bool
 
     public init(
         comic: ComicSummary,
@@ -664,7 +685,8 @@ public struct PreparedReadingSession: Sendable {
         initialPosition: ReadingPosition,
         progressWriter: ReadingProgressWriter,
         historyRepository: HistoryRepository? = nil,
-        preloadAll: Bool = false
+        preloadAll: Bool = false,
+        isOffline: Bool = false
     ) {
         self.comic = comic
         self.directory = directory
@@ -673,6 +695,7 @@ public struct PreparedReadingSession: Sendable {
         self.progressWriter = progressWriter
         self.historyRepository = historyRepository
         self.preloadAll = preloadAll
+        self.isOffline = isOffline
     }
 }
 
@@ -682,11 +705,15 @@ public enum ReadingSession {
         details: ComicDetails? = nil,
         requestedChapterId: String? = nil,
         policy: ReadingResumePolicy = .firstAvailableChapter,
+        isOffline: Bool = false,
         comicRepository: ComicRepository,
         historyRepository: HistoryRepository
     ) async throws -> PreparedReadingSession {
+        let offlineOnly = isOffline && comic.sourceId != "local"
         let directory: ChapterDirectory
-        if requestedChapterId == galleryChapterId {
+        if offlineOnly {
+            directory = try await comicRepository.directory(for: comic, details: nil, offlineOnly: true)
+        } else if requestedChapterId == galleryChapterId {
             directory = try ChapterDirectory(items: [
                 ChapterInfo(id: galleryChapterId, title: comic.title, order: 1)
             ])
@@ -751,7 +778,8 @@ public enum ReadingSession {
             initialChapter: initialChapter,
             initialPosition: initialPosition,
             progressWriter: progressWriter,
-            historyRepository: historyRepository
+            historyRepository: historyRepository,
+            isOffline: offlineOnly
         )
     }
 }

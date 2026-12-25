@@ -960,6 +960,8 @@ struct ReaderRouteHostView: View {
     let comic: ComicSummary
     let initialChapterId: String?
     let initialPageIndex: Int?
+    let isOffline: Bool
+    let resumePolicy: ReadingResumePolicy
 
     @State private var session: PreparedReadingSession?
     @State private var errorMessage: String?
@@ -967,11 +969,15 @@ struct ReaderRouteHostView: View {
     init(
         comic: ComicSummary,
         initialChapterId: String? = nil,
-        initialPageIndex: Int? = nil
+        initialPageIndex: Int? = nil,
+        isOffline: Bool = false,
+        resumePolicy: ReadingResumePolicy = .firstAvailableChapter
     ) {
         self.comic = comic
         self.initialChapterId = initialChapterId
         self.initialPageIndex = initialPageIndex
+        self.isOffline = isOffline
+        self.resumePolicy = resumePolicy
     }
 
     var body: some View {
@@ -1007,7 +1013,10 @@ struct ReaderRouteHostView: View {
                 }
             }
         }
-        .task(id: "\(comic.identity.key)::\(initialChapterId ?? "")::\(initialPageIndex.map(String.init) ?? "saved")") {
+        .task(
+            id:
+                "\(comic.identity.key)::\(initialChapterId ?? "")::\(initialPageIndex.map(String.init) ?? "saved")::\(isOffline)::\(resumePolicy.rawValue)"
+        ) {
             await prepare()
         }
     }
@@ -1018,6 +1027,8 @@ struct ReaderRouteHostView: View {
             session = try await ReadingSession.prepare(
                 comic: comic,
                 requestedChapterId: initialChapterId,
+                policy: resumePolicy,
+                isOffline: isOffline,
                 comicRepository: container.comicRepository,
                 historyRepository: container.historyRepository
             )

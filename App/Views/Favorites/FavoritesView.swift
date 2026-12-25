@@ -10,13 +10,23 @@ struct FavoritesView: View {
 
     let drawerController: SideDrawerController?
     var onOpenSources: (() -> Void)?
+    var onOpenRoute: ((OhoRoute) -> Void)?
 
     init(
         drawerController: SideDrawerController? = nil,
-        onOpenSources: (() -> Void)? = nil
+        onOpenSources: (() -> Void)? = nil,
+        onOpenRoute: ((OhoRoute) -> Void)? = nil
     ) {
         self.drawerController = drawerController
         self.onOpenSources = onOpenSources
+        self.onOpenRoute = onOpenRoute
+    }
+
+    private struct PendingFavoriteAction: Identifiable {
+        let id = UUID()
+        let comic: ComicSummary
+        let actions: [FavoriteOpenAction]
+        let offlineEnabled: Bool
     }
 
     private enum Mode: Equatable {
@@ -65,6 +75,8 @@ struct FavoritesView: View {
     @State private var isLoading = true
     @State private var hasLoadedLocal = false
     @State private var isInlineNetworkPaginationVisible = false
+    @State private var pendingOpenAction: PendingFavoriteAction?
+    @State private var isOpeningComic = false
 
     @State private var localVM: FavoritesViewModel?
 
@@ -344,6 +356,29 @@ struct FavoritesView: View {
             }
             Button("取消", role: .cancel) {
                 folderPendingDelete = nil
+            }
+        }
+        .confirmationDialog(
+            pendingOpenAction?.comic.title ?? "",
+            isPresented: Binding(
+                get: { pendingOpenAction != nil },
+                set: { if !$0 { pendingOpenAction = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pending = pendingOpenAction {
+                ForEach(pending.actions, id: \.self) { action in
+                    Button(action.label) {
+                        let comic = pending.comic
+                        pendingOpenAction = nil
+                        let decision = action.directOpenDecision(isLocal: comic.sourceId == "local")
+                        performOpenDecision(decision, for: comic)
+                    }
+                    .disabled(action == .offline && !pending.offlineEnabled)
+                }
+            }
+            Button("取消", role: .cancel) {
+                pendingOpenAction = nil
             }
         }
     }
@@ -628,7 +663,13 @@ struct FavoritesView: View {
             }
             .buttonStyle(.plain)
         } else {
-            ChevronlessNavigationRow(value: OhoRoute.comicDetail(summary)) { row }
+            Button {
+                openFavorite(summary)
+            } label: {
+                row
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
                         Task {
@@ -675,7 +716,13 @@ struct FavoritesView: View {
             }
             .buttonStyle(.plain)
         } else {
-            ChevronlessNavigationRow(value: OhoRoute.comicDetail(item.summary)) { row }
+            Button {
+                openFavorite(item.summary)
+            } label: {
+                row
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
                 .swipeActions(edge: .trailing) {
                     if canRemoveCurrentNetworkItems {
                         Button(role: .destructive) {
@@ -1391,6 +1438,50 @@ struct FavoritesView: View {
         }
         let data = Data(lines.joined(separator: "\n").utf8)
         exportURL = try? DocumentPickerIO.writeTemporaryExport(data: data, filename: "oho-favorites.txt")
+    }
+
+    private func openFavorite(_ comic: ComicSummary) {
+        guard !isOpeningComic else { return }
+        isOpeningComic = true
+        Task {
+            defer { isOpeningComic = false }
+            let isLocal = comic.sourceId == "local"
+            let hasDownloads: Bool
+            if isLocal {
+                hasDownloads = false
+            } else {
+                hasDownloads = !(await container.downloadRepository.forComic(comic.identity)).isEmpty
+            }
+            let preferred = await container.favoriteOpenActionPreferences.openAction()
+            let decision = preferred.resolveOpenDecision(
+                isLocal: isLocal,
+                hasDownloads: hasDownloads
+            )
+            performOpenDecision(decision, for: comic)
+        }
+    }
+
+    private func performOpenDecision(_ decision: FavoriteOpenDecision, for comic: ComicSummary) {
+        switch decision {
+        case .menu(let actions, let offlineEnabled):
+            pendingOpenAction = PendingFavoriteAction(
+                comic: comic,
+                actions: actions,
+                offlineEnabled: offlineEnabled
+            )
+        case .openDetails:
+            onOpenRoute?(.comicDetail(comic))
+        case .openReader(let isOffline, let resumePolicy):
+            onOpenRoute?(
+                .reader(
+                    ReaderRoutePayload(
+                        comic: comic,
+                        isOffline: isOffline,
+                        resumePolicy: resumePolicy
+                    )
+                )
+            )
+        }
     }
 
     private func showStatus(_ message: String) {

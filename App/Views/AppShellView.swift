@@ -148,6 +148,9 @@ struct AppShellView: View {
                         drawerController: drawerController,
                         onOpenSources: {
                             favoritesPath.append(OhoRoute.sources)
+                        },
+                        onOpenRoute: { route in
+                            favoritesPath.append(route)
                         }
                     )
                 }
@@ -227,7 +230,9 @@ struct AppShellView: View {
                 ReaderRouteHostView(
                     comic: payload.comic,
                     initialChapterId: payload.initialChapterId,
-                    initialPageIndex: payload.initialPageIndex
+                    initialPageIndex: payload.initialPageIndex,
+                    isOffline: payload.isOffline,
+                    resumePolicy: payload.resumePolicy
                 )
             case .search(let payload):
                 SearchView(initialQuery: payload.query, initialSourceId: payload.sourceId)

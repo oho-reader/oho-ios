@@ -435,6 +435,99 @@ struct ComicAndReadingTests {
         #expect(fallback.initialChapter.id == "ch1")
         #expect(fallback.initialPosition.pageIndex == 0)
     }
+
+    @Test("FavoriteOpenAction resolves menu, details, read, offline, and local decisions")
+    func favoriteOpenActionResolution() {
+        #expect(
+            FavoriteOpenAction.details.resolveOpenDecision(isLocal: false, hasDownloads: false)
+                == .openDetails
+        )
+        #expect(
+            FavoriteOpenAction.read.resolveOpenDecision(isLocal: false, hasDownloads: true)
+                == .openReader(isOffline: false, resumePolicy: .requireSavedChapter)
+        )
+        #expect(
+            FavoriteOpenAction.offline.resolveOpenDecision(isLocal: false, hasDownloads: true)
+                == .openReader(isOffline: true, resumePolicy: .firstAvailableChapter)
+        )
+        #expect(
+            FavoriteOpenAction.offline.resolveOpenDecision(isLocal: false, hasDownloads: false)
+                == .menu(actions: [.details, .read, .offline], offlineEnabled: false)
+        )
+        #expect(
+            FavoriteOpenAction.menu.resolveOpenDecision(isLocal: false, hasDownloads: true)
+                == .menu(actions: [.details, .read, .offline], offlineEnabled: true)
+        )
+        #expect(
+            FavoriteOpenAction.details.resolveOpenDecision(isLocal: true, hasDownloads: false)
+                == .openReader(isOffline: false, resumePolicy: .firstAvailableChapter)
+        )
+        #expect(
+            FavoriteOpenAction.offline.resolveOpenDecision(isLocal: true, hasDownloads: false, showActions: true)
+                == .menu(actions: [.read], offlineEnabled: false)
+        )
+    }
+
+    @Test("ReadingSession.prepare in offline mode only uses downloaded chapters")
+    func readingSessionOfflineOnly() async throws {
+        let root = try makeTempDirectory("offline-session")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let historyRepo = HistoryRepository(store: db.history)
+        let downloadRepo = DownloadRepository(
+            store: db.downloads,
+            fileStore: DownloadFileStore(rootDirectory: root.appendingPathComponent("downloads")),
+            coverStore: DownloadCoverStore(rootDirectory: root.appendingPathComponent("covers")),
+            preferences: DownloadPreferences(store: prefs),
+            chapterLoader: { _, _ in
+                DownloadLoadedChapter(
+                    pages: [.string("p1")],
+                    fetchPage: { _ in Data("offline-page".utf8) }
+                )
+            }
+        )
+        let summary = ComicSummary(sourceId: "alpha", id: "c1", title: "Offline Story")
+        let downloadedChapter = ChapterInfo(id: "ch2", title: "Ch 2", order: 2)
+        _ = try await downloadRepo.enqueue(comic: summary, chapter: downloadedChapter, pageCount: 1)
+        await downloadRepo.waitForActiveTasks()
+
+        let comicRepo = ComicRepository(downloadRepository: downloadRepo)
+
+        // History points to undownloaded ch1; offline mode should restrict directory to ch2 and fall back to ch2.
+        try await historyRepo.save(
+            HistoryEntry(
+                identity: summary.identity,
+                chapterId: "ch1",
+                chapterNumber: 1,
+                hasMultipleChapters: true,
+                title: "Ch 1",
+                pageCount: 10,
+                position: ReadingPosition(pageIndex: 3),
+                lastReadAt: Date()
+            )
+        )
+
+        let session = try await ReadingSession.prepare(
+            comic: summary,
+            policy: .firstAvailableChapter,
+            isOffline: true,
+            comicRepository: comicRepo,
+            historyRepository: historyRepo
+        )
+        #expect(session.isOffline == true)
+        #expect(session.initialChapter.id == "ch2")
+        let dirItems = await session.directory.items
+        #expect(dirItems.map(\.id) == ["ch2"])
+
+        let content = try await comicRepo.chapter(comic: summary, chapterId: "ch2", offlineOnly: true)
+        #expect(try await content.readPage(0) == Data("offline-page".utf8))
+
+        await #expect(throws: SourceException.self) {
+            _ = try await comicRepo.chapter(comic: summary, chapterId: "ch1", offlineOnly: true)
+        }
+    }
 }
 
 // MARK: - FollowingCheckCoordinator Tests

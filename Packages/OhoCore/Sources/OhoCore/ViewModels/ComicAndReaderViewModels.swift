@@ -1165,7 +1165,11 @@ public actor ReaderViewModel {
     }
 
     private func loadChapter(_ target: ChapterInfo, initialPosition: ReadingPosition) async throws {
-        let content = try await comicRepository.chapter(comic: session.comic, chapterId: target.id)
+        let content = try await comicRepository.chapter(
+            comic: session.comic,
+            chapterId: target.id,
+            offlineOnly: session.isOffline
+        )
         chapter = target
         chapterContent = content
         pageCount = content.pageCount

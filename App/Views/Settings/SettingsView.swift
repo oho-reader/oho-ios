@@ -77,7 +77,7 @@ func makeSettingsViewModel(from container: OhoAppContainer) -> SettingsViewModel
         themePreferences: ThemePreferences(store: store),
         comicCardPreferences: ComicCardPreferences(store: store),
         homePreferences: HomePreferences(store: store),
-        favoriteOpenActionPreferences: FavoriteOpenActionPreferences(store: store),
+        favoriteOpenActionPreferences: container.favoriteOpenActionPreferences,
         searchFilterPreferences: container.searchFilterPreferences,
         commentFilterPreferences: CommentFilterPreferences(store: store),
         followingPreferences: container.followingPreferences,
