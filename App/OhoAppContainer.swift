@@ -38,6 +38,7 @@ public final class OhoAppContainer: ObservableObject {
     // Sources, discovery & reading
     public let sourceRegistry: SourceRegistry
     public let sourceRepository: SourceRepository
+    public let remoteSourceRepository: RemoteSourceRepository
     public let downloadRepository: DownloadRepository
     public let backupRepository: BackupRepository
     public let backupCoordinator: BackupCoordinator
@@ -177,6 +178,14 @@ public final class OhoAppContainer: ObservableObject {
         self.sourceRegistry = sourceRegistry
         self.sourceRepository = sourceRepository
 
+        let remoteSourceRepository = RemoteSourceRepository(
+            store: database.sourceRepositories,
+            sourceRepository: sourceRepository,
+            client: RemoteSourceCatalogClient(httpTransport: URLSessionHTTPTransport()),
+            log: appLog
+        )
+        self.remoteSourceRepository = remoteSourceRepository
+
         let downloadRepository = DownloadRepository(
             store: database.downloads,
             fileStore: downloadFileStore,
@@ -190,6 +199,7 @@ public final class OhoAppContainer: ObservableObject {
             backupStore: database.backup,
             preferencesStore: preferencesStore,
             sourceRepository: sourceRepository,
+            remoteSourceRepository: remoteSourceRepository,
             deflateCodec: deflateCodec
         )
         self.backupRepository = backupRepository

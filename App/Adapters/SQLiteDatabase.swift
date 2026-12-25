@@ -66,10 +66,41 @@ public actor SQLiteDatabase {
         for statement in OhoSQLiteSchema.createTableStatements {
             try execStatic(statement, on: db)
         }
+        try ensureColumnExists(
+            table: "sources",
+            column: "repository_url",
+            definition: "TEXT",
+            on: db
+        )
         for statement in OhoSQLiteSchema.createIndexStatements {
             try execStatic(statement, on: db)
         }
         try execStatic("PRAGMA user_version = \(OhoSQLiteSchema.schemaVersion);", on: db)
+    }
+
+    private static func ensureColumnExists(
+        table: String,
+        column: String,
+        definition: String,
+        on db: OpaquePointer
+    ) throws {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table));", -1, &stmt, nil) == SQLITE_OK,
+            let stmt
+        else {
+            throw PersistenceError("Failed to inspect table \(table)")
+        }
+        defer { sqlite3_finalize(stmt) }
+        var found = false
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let cStr = sqlite3_column_text(stmt, 1), String(cString: cStr) == column {
+                found = true
+                break
+            }
+        }
+        if !found {
+            try execStatic("ALTER TABLE \(table) ADD COLUMN \(column) \(definition);", on: db)
+        }
     }
 
     public func close() {
@@ -128,6 +159,10 @@ public actor SQLiteDatabase {
 
     public nonisolated var sources: SQLiteSourcesStore {
         SQLiteSourcesStore(database: self)
+    }
+
+    public nonisolated var sourceRepositories: SQLiteSourceRepositoriesStore {
+        SQLiteSourceRepositoriesStore(database: self)
     }
 
     public nonisolated var backup: SQLiteBackupStore {
@@ -1402,7 +1437,7 @@ public actor SQLiteDatabase {
 
     fileprivate func listSources() throws -> [StoredSourceRecord] {
         let stmt = try prepare(
-            "SELECT id, manifest_json, script_name, enabled, sort_order FROM sources ORDER BY sort_order ASC, id ASC;"
+            "SELECT id, manifest_json, script_name, enabled, sort_order, repository_url FROM sources ORDER BY sort_order ASC, id ASC;"
         )
         defer { sqlite3_finalize(stmt) }
         var result: [StoredSourceRecord] = []
@@ -1413,7 +1448,8 @@ public actor SQLiteDatabase {
                     manifestJson: columnText(stmt, index: 1) ?? "{}",
                     scriptName: columnText(stmt, index: 2) ?? "",
                     enabled: sqlite3_column_int64(stmt, 3) != 0,
-                    sortOrder: Int(sqlite3_column_int64(stmt, 4))
+                    sortOrder: Int(sqlite3_column_int64(stmt, 4)),
+                    repositoryUrl: columnText(stmt, index: 5)
                 ))
         }
         return result
@@ -1422,13 +1458,14 @@ public actor SQLiteDatabase {
     fileprivate func upsertSource(_ source: StoredSourceRecord) throws {
         let stmt = try prepare(
             """
-            INSERT INTO sources (id, manifest_json, script_name, enabled, sort_order)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO sources (id, manifest_json, script_name, enabled, sort_order, repository_url)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 manifest_json = excluded.manifest_json,
                 script_name = excluded.script_name,
                 enabled = excluded.enabled,
-                sort_order = excluded.sort_order;
+                sort_order = excluded.sort_order,
+                repository_url = excluded.repository_url;
             """
         )
         defer { sqlite3_finalize(stmt) }
@@ -1437,6 +1474,7 @@ public actor SQLiteDatabase {
         bindText(stmt, index: 3, value: source.scriptName)
         bindInt(stmt, index: 4, value: source.enabled ? 1 : 0)
         bindInt(stmt, index: 5, value: Int64(source.sortOrder))
+        bindOptionalText(stmt, index: 6, value: source.repositoryUrl)
         try stepDone(stmt)
     }
 
@@ -1582,6 +1620,65 @@ public actor SQLiteDatabase {
         try stepDone(stmt)
     }
 
+    // MARK: - Source Repositories
+
+    fileprivate func listSourceRepositories() throws -> [SourceRepositoryConfig] {
+        let stmt = try prepare(
+            "SELECT url, name, description, homepage, added_at FROM source_repositories ORDER BY added_at ASC, url ASC;"
+        )
+        defer { sqlite3_finalize(stmt) }
+        var result: [SourceRepositoryConfig] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            result.append(
+                SourceRepositoryConfig(
+                    url: columnText(stmt, index: 0) ?? "",
+                    name: columnText(stmt, index: 1) ?? "",
+                    description: columnText(stmt, index: 2),
+                    homepage: columnText(stmt, index: 3),
+                    addedAt: sqlite3_column_int64(stmt, 4)
+                )
+            )
+        }
+        return result
+    }
+
+    fileprivate func saveSourceRepository(_ config: SourceRepositoryConfig) throws {
+        let stmt = try prepare(
+            """
+            INSERT INTO source_repositories (url, name, description, homepage, added_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+                name = excluded.name,
+                description = excluded.description,
+                homepage = excluded.homepage,
+                added_at = excluded.added_at;
+            """
+        )
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: config.url)
+        bindText(stmt, index: 2, value: config.name)
+        bindOptionalText(stmt, index: 3, value: config.description)
+        bindOptionalText(stmt, index: 4, value: config.homepage)
+        bindInt(stmt, index: 5, value: config.addedAt)
+        try stepDone(stmt)
+    }
+
+    fileprivate func removeSourceRepository(url: String) throws {
+        let stmt = try prepare("DELETE FROM source_repositories WHERE url = ?;")
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: url)
+        try stepDone(stmt)
+    }
+
+    fileprivate func replaceAllSourceRepositories(_ configs: [SourceRepositoryConfig]) throws {
+        try inTransaction {
+            try exec("DELETE FROM source_repositories;")
+            for config in configs {
+                try saveSourceRepository(config)
+            }
+        }
+    }
+
     // MARK: - Backup Export / Restore
 
     fileprivate func exportAll() throws -> DatabaseBackupPayload {
@@ -1602,6 +1699,7 @@ public actor SQLiteDatabase {
             readLater: try listReadLater(),
             localComics: try listImportedComics(),
             sources: try listSources(),
+            sourceRepositories: try listSourceRepositories(),
             sourceSettings: try loadAllSourceSettings(),
             sourceState: try loadAllSourceState(),
             downloadTasks: try listDownloadTasks(),
@@ -1743,6 +1841,9 @@ public actor SQLiteDatabase {
             }
             for source in payload.sources {
                 try upsertSource(source)
+            }
+            for repo in payload.sourceRepositories {
+                try saveSourceRepository(repo)
             }
             for setting in payload.sourceSettings {
                 let value = setting.valueJson.flatMap { try? JSONValue.parse(string: $0) }
@@ -2047,6 +2148,30 @@ public struct SQLiteSourcesStore: SourcesStoreProtocol, Sendable {
     }
     public func removeState(sourceId: String, key: String) async throws {
         try await database.removeSourceState(sourceId: sourceId, key: key)
+    }
+}
+
+public struct SQLiteSourceRepositoriesStore: SourceRepositoriesStoreProtocol, Sendable {
+    private let database: SQLiteDatabase
+
+    fileprivate init(database: SQLiteDatabase) {
+        self.database = database
+    }
+
+    public func listRepositories() async throws -> [SourceRepositoryConfig] {
+        try await database.listSourceRepositories()
+    }
+
+    public func saveRepository(_ config: SourceRepositoryConfig) async throws {
+        try await database.saveSourceRepository(config)
+    }
+
+    public func removeRepository(url: String) async throws {
+        try await database.removeSourceRepository(url: url)
+    }
+
+    public func replaceAllRepositories(_ configs: [SourceRepositoryConfig]) async throws {
+        try await database.replaceAllSourceRepositories(configs)
     }
 }
 
