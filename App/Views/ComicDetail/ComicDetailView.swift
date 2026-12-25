@@ -36,6 +36,10 @@ public struct ComicDetailView: View {
         !state.hasLoaded && state.error == nil
     }
 
+    private var currentHistoryEntry: HistoryEntry? {
+        container.annotations.historyEntryByKey[identity.key]
+    }
+
     public var body: some View {
         ScrollView {
             if shouldShowSkeleton {
@@ -53,7 +57,7 @@ public struct ComicDetailView: View {
                             .accessibilityHidden(true)
                     }
                     primaryButtonsRow
-                    if let historyEntry = state.historyEntry {
+                    if let historyEntry = currentHistoryEntry {
                         lastReadPill(historyEntry)
                     }
                     if let description = state.details?.description,
@@ -143,17 +147,19 @@ public struct ComicDetailView: View {
         .navigationDestination(item: $tagListTarget) { entry in
             CategoryListView(entry: entry)
         }
-        .fullScreenCover(
-            item: $activeSession,
-            onDismiss: {
-                Task { await viewModel?.refreshHistory() }
-            }
-        ) { target in
+        .navigationDestination(item: $activeSession) { target in
             ReaderView(
                 session: target.session,
                 initialPageOverride: target.pageIndexOverride
             )
-            .environmentObject(container)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .tabBar)
+            .navigationBarBackButtonHidden(true)
+        }
+        .onChange(of: activeSession) { _, newValue in
+            if newValue == nil {
+                Task { await viewModel?.refreshHistory() }
+            }
         }
         .task {
             await runViewModel()
@@ -209,7 +215,7 @@ public struct ComicDetailView: View {
 
     private var actionButtonsRow: some View {
         JustifiedFlowLayout(spacing: 8, justifyRows: false) {
-            if state.historyEntry != nil {
+            if currentHistoryEntry != nil {
                 actionCapsule(
                     title: "从头开始",
                     systemImage: "arrow.counterclockwise"
@@ -328,7 +334,7 @@ public struct ComicDetailView: View {
             Button {
                 Task { await openReader(fromStart: false) }
             } label: {
-                Label(state.historyEntry != nil ? "继续阅读" : "开始阅读", systemImage: "play.circle")
+                Label(currentHistoryEntry != nil ? "继续阅读" : "开始阅读", systemImage: "play.circle")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -618,7 +624,7 @@ public struct ComicDetailView: View {
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(state.visibleChapters, id: \.id) { chapter in
-                        let isCurrent = state.historyEntry?.chapterId == chapter.id
+                        let isCurrent = currentHistoryEntry?.chapterId == chapter.id
                         Button {
                             Task { await openReader(chapterId: chapter.id) }
                         } label: {
@@ -754,13 +760,16 @@ public struct ComicDetailView: View {
         }
         defer { observer.cancel() }
 
-        await vm.load(forceRefresh: false)
-        let loaded = await vm.state
-        if loaded.canThumbnails {
-            Task { await vm.loadMoreThumbnails() }
-        }
-        if loaded.canRecommendations {
-            Task { await vm.loadRecommendations() }
+        let alreadyLoaded = await vm.state.hasLoaded
+        if !alreadyLoaded {
+            await vm.load(forceRefresh: false)
+            let loaded = await vm.state
+            if loaded.canThumbnails {
+                Task { await vm.loadMoreThumbnails() }
+            }
+            if loaded.canRecommendations {
+                Task { await vm.loadRecommendations() }
+            }
         }
         await observer.value
     }
@@ -830,10 +839,18 @@ public struct ComicDetailView: View {
     }
 }
 
-private struct ReaderLaunchTarget: Identifiable {
+private struct ReaderLaunchTarget: Identifiable, Hashable {
     let id = UUID()
     let session: PreparedReadingSession
     let pageIndexOverride: Int?
+
+    static func == (lhs: ReaderLaunchTarget, rhs: ReaderLaunchTarget) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
 private struct ComicRatingStars: View {

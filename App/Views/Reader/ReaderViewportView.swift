@@ -166,6 +166,39 @@ public final class ReaderViewportController: UIViewController {
         setupGestures()
     }
 
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        linkInteractivePopGestureIfNeeded()
+    }
+
+    public override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent != nil {
+            linkInteractivePopGestureIfNeeded()
+        }
+    }
+
+    private func linkInteractivePopGestureIfNeeded() {
+        var current: UIViewController? = self
+        var popGesture: UIGestureRecognizer?
+        while let vc = current {
+            if let gesture = vc.navigationController?.interactivePopGestureRecognizer {
+                popGesture = gesture
+                break
+            }
+            if let nav = vc as? UINavigationController,
+                let gesture = nav.interactivePopGestureRecognizer
+            {
+                popGesture = gesture
+                break
+            }
+            current = vc.parent
+        }
+        guard let popGesture else { return }
+        collectionView.panGestureRecognizer.require(toFail: popGesture)
+        zoomScrollView.panGestureRecognizer.require(toFail: popGesture)
+    }
+
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let size = view.bounds.size

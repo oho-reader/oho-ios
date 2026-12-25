@@ -1,6 +1,9 @@
 import Foundation
 import OhoCore
 import SwiftUI
+#if canImport(UIKit)
+    import UIKit
+#endif
 
 // MARK: - ReaderView
 
@@ -190,6 +193,11 @@ public struct ReaderView: View {
                 .transition(.opacity)
                 .allowsHitTesting(false)
             }
+        }
+        .background {
+            #if canImport(UIKit)
+                InteractivePopGestureEnabler()
+            #endif
         }
         .statusBarHidden(!isControlsVisible)
         .sheet(isPresented: $showImageActions) {
@@ -1045,3 +1053,101 @@ struct ReaderRouteHostView: View {
         }
     }
 }
+
+#if canImport(UIKit)
+    /// Re-enables `UINavigationController.interactivePopGestureRecognizer` when a pushed
+    /// SwiftUI view hides the navigation bar / back button (e.g. `ReaderView`).
+    private struct InteractivePopGestureEnabler: UIViewControllerRepresentable {
+        func makeUIViewController(context: Context) -> Controller {
+            Controller()
+        }
+
+        func updateUIViewController(_ uiViewController: Controller, context: Context) {
+            uiViewController.attachIfNeeded()
+        }
+
+        static func dismantleUIViewController(_ uiViewController: Controller, coordinator: ()) {
+            uiViewController.restoreIfNeeded()
+        }
+
+        final class Controller: UIViewController, UIGestureRecognizerDelegate {
+            private weak var attachedNavController: UINavigationController?
+            private weak var previousDelegate: (any UIGestureRecognizerDelegate)?
+            private var previousIsEnabled: Bool = true
+            private var didInstall = false
+
+            override func viewWillAppear(_ animated: Bool) {
+                super.viewWillAppear(animated)
+                attachIfNeeded()
+            }
+
+            override func viewDidAppear(_ animated: Bool) {
+                super.viewDidAppear(animated)
+                attachIfNeeded()
+            }
+
+            override func viewWillDisappear(_ animated: Bool) {
+                super.viewWillDisappear(animated)
+                if let coordinator = transitionCoordinator {
+                    coordinator.notifyWhenInteractionChanges { [weak self] context in
+                        if !context.isCancelled {
+                            self?.restoreIfNeeded()
+                        }
+                    }
+                } else if isMovingFromParent || isBeingDismissed {
+                    restoreIfNeeded()
+                }
+            }
+
+            func attachIfNeeded() {
+                guard let nav = resolvedNavigationController(),
+                    let popGesture = nav.interactivePopGestureRecognizer
+                else { return }
+                if !didInstall || attachedNavController !== nav {
+                    restoreIfNeeded()
+                    attachedNavController = nav
+                    previousDelegate = popGesture.delegate
+                    previousIsEnabled = popGesture.isEnabled
+                    didInstall = true
+                }
+                popGesture.isEnabled = true
+                popGesture.delegate = self
+            }
+
+            func restoreIfNeeded() {
+                guard didInstall else { return }
+                if let popGesture = attachedNavController?.interactivePopGestureRecognizer,
+                    popGesture.delegate === self
+                {
+                    popGesture.delegate = previousDelegate
+                    popGesture.isEnabled = previousIsEnabled
+                }
+                attachedNavController = nil
+                previousDelegate = nil
+                didInstall = false
+            }
+
+            private func resolvedNavigationController() -> UINavigationController? {
+                if let nav = navigationController {
+                    return nav
+                }
+                var current: UIViewController? = parent
+                while let vc = current {
+                    if let nav = vc as? UINavigationController {
+                        return nav
+                    }
+                    if let nav = vc.navigationController {
+                        return nav
+                    }
+                    current = vc.parent
+                }
+                return nil
+            }
+
+            func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+                guard let nav = attachedNavController else { return false }
+                return nav.viewControllers.count > 1
+            }
+        }
+    }
+#endif

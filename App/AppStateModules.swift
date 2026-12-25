@@ -77,6 +77,7 @@ public final class AppNotificationState {
 public final class ComicAnnotationsState {
     public private(set) var favoriteComicKeys: Set<String> = []
     public private(set) var historyProgressByKey: [String: String] = [:]
+    public private(set) var historyEntryByKey: [String: HistoryEntry] = [:]
     public private(set) var showFavoriteBadge: Bool = true
     public private(set) var showProgressBadge: Bool = true
 
@@ -100,6 +101,7 @@ public final class ComicAnnotationsState {
         }
         if let entries = try? await historyRepository.list() {
             historyProgressByKey = Self.buildHistoryProgressMap(entries)
+            historyEntryByKey = Self.buildHistoryEntryMap(entries)
         }
         await refreshCardPreferences()
     }
@@ -132,9 +134,19 @@ public final class ComicAnnotationsState {
             let stream = self.historyRepository.watch()
             for await entries in stream {
                 self.historyProgressByKey = Self.buildHistoryProgressMap(entries)
+                self.historyEntryByKey = Self.buildHistoryEntryMap(entries)
             }
         }
         return [cardPrefsTask, favoritesWatchTask, historyWatchTask]
+    }
+
+    private static func buildHistoryEntryMap(_ entries: [HistoryEntry]) -> [String: HistoryEntry] {
+        var map: [String: HistoryEntry] = [:]
+        map.reserveCapacity(entries.count)
+        for entry in entries {
+            map[entry.identity.key] = entry
+        }
+        return map
     }
 
     private static func buildHistoryProgressMap(_ entries: [HistoryEntry]) -> [String: String] {
