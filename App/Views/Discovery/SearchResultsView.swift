@@ -213,6 +213,9 @@ public struct SearchResultsView: View {
     }
 
     private func bootstrap() async {
+        if hasLoaded, viewModel != nil {
+            return
+        }
         isSearching = true
         if viewModel == nil {
             viewModel = SearchViewModel(

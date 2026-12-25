@@ -371,6 +371,9 @@ public struct CategoryListView: View {
     }
 
     private func bootstrap() async {
+        if hasLoaded, viewModel != nil {
+            return
+        }
         isLoading = true
         if viewModel == nil {
             viewModel = CategoryListViewModel(

@@ -116,26 +116,23 @@ public struct ExploreView: View {
             }
         }
         .task {
-            await bootstrap()
+            await bootstrap(preserveCurrentPage: true)
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
                     let stream = await container.explorePreferences.watch()
                     for await _ in stream {
-                        await bootstrap()
+                        await bootstrap(preserveCurrentPage: true)
                     }
                 }
                 group.addTask {
                     let stream = await container.searchFilterPreferences.watch()
                     for await _ in stream {
-                        await bootstrap()
+                        guard let vm = viewModel else { continue }
+                        await vm.reloadFilterRules()
+                        sections = await vm.currentSections
+                        items = await vm.currentItems
+                        filteredCount = await vm.currentFilteredCount
                     }
-                }
-            }
-        }
-        .onAppear {
-            Task {
-                if viewModel != nil {
-                    await bootstrap()
                 }
             }
         }
@@ -341,7 +338,8 @@ public struct ExploreView: View {
         )
     }
 
-    private func bootstrap() async {
+    private func bootstrap(preserveCurrentPage: Bool = false) async {
+        let previousSelectedKey = selectedKey
         if viewModel == nil {
             viewModel = ExploreViewModel(
                 exploreRepository: container.exploreRepository,
@@ -350,13 +348,20 @@ public struct ExploreView: View {
             )
         }
         guard let vm = viewModel else { return }
-        isLoading = true
+        if !preserveCurrentPage || previousSelectedKey == nil {
+            isLoading = true
+        }
         await vm.loadEntries()
         entries = await vm.entries
         selectedKey = await vm.selectedKey
         errorMessage = await vm.error
         isLoading = await vm.isLoading
-        if selectedKey != nil {
+        guard let entry = selectedEntry else { return }
+        let alreadyLoadedSameEntry =
+            preserveCurrentPage
+            && previousSelectedKey == entry.key
+            && (entry.hasHome ? !sections.isEmpty : hasLoadedPage)
+        if !alreadyLoadedSameEntry {
             await loadSelected(forceRefresh: false)
         }
     }
