@@ -14,19 +14,22 @@ public struct StoredSourceRecord: Sendable, Codable, Equatable, Hashable, Identi
     public let scriptName: String
     public let enabled: Bool
     public let sortOrder: Int
+    public let repositoryUrl: String?
 
     public init(
         id: String,
         manifestJson: String,
         scriptName: String,
         enabled: Bool = true,
-        sortOrder: Int = 0
+        sortOrder: Int = 0,
+        repositoryUrl: String? = nil
     ) {
         self.id = id
         self.manifestJson = manifestJson
         self.scriptName = scriptName
         self.enabled = enabled
         self.sortOrder = sortOrder
+        self.repositoryUrl = repositoryUrl
     }
 }
 
@@ -65,6 +68,7 @@ public struct DatabaseBackupPayload: Sendable, Codable, Equatable {
     public var readLater: [ReadLaterEntry]
     public var localComics: [ImportedComic]
     public var sources: [StoredSourceRecord]
+    public var sourceRepositories: [SourceRepositoryConfig]
     public var sourceSettings: [StoredSourceSetting]
     public var sourceState: [String: [String: JSONValue]]
     public var downloadTasks: [DownloadTask]
@@ -86,6 +90,7 @@ public struct DatabaseBackupPayload: Sendable, Codable, Equatable {
         readLater: [ReadLaterEntry] = [],
         localComics: [ImportedComic] = [],
         sources: [StoredSourceRecord] = [],
+        sourceRepositories: [SourceRepositoryConfig] = [],
         sourceSettings: [StoredSourceSetting] = [],
         sourceState: [String: [String: JSONValue]] = [:],
         downloadTasks: [DownloadTask] = [],
@@ -106,6 +111,7 @@ public struct DatabaseBackupPayload: Sendable, Codable, Equatable {
         self.readLater = readLater
         self.localComics = localComics
         self.sources = sources
+        self.sourceRepositories = sourceRepositories
         self.sourceSettings = sourceSettings
         self.sourceState = sourceState
         self.downloadTasks = downloadTasks
@@ -197,6 +203,13 @@ public protocol SourcesStoreProtocol: Sendable {
     func loadState(sourceId: String) async throws -> [String: JSONValue]
     func saveState(sourceId: String, key: String, value: JSONValue) async throws
     func removeState(sourceId: String, key: String) async throws
+}
+
+public protocol SourceRepositoriesStoreProtocol: Sendable {
+    func listRepositories() async throws -> [SourceRepositoryConfig]
+    func saveRepository(_ config: SourceRepositoryConfig) async throws
+    func removeRepository(url: String) async throws
+    func replaceAllRepositories(_ configs: [SourceRepositoryConfig]) async throws
 }
 
 public protocol BackupStoreProtocol: Sendable {

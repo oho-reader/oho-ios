@@ -444,8 +444,11 @@ public actor DownloadsViewModel {
 /// Presentation state and actions for managing installed comic sources.
 public actor SourcesViewModel {
     private let sourceRepository: SourceRepository
+    private let remoteSourceRepository: RemoteSourceRepository?
 
     public private(set) var sources: [InstalledSource] = []
+    public private(set) var availableUpdates: [String: RemoteSourceEntry] = [:]
+    public private(set) var hasRepositories: Bool = false
     public private(set) var selectedSourceId: String?
     public private(set) var selectedSettingDeclarations: [[String: JSONValue]] = []
     public private(set) var selectedSettings: [String: JSONValue] = [:]
@@ -453,16 +456,66 @@ public actor SourcesViewModel {
     public private(set) var isBusy: Bool = false
     public private(set) var error: String?
 
-    public init(sourceRepository: SourceRepository) {
+    public init(
+        sourceRepository: SourceRepository,
+        remoteSourceRepository: RemoteSourceRepository? = nil
+    ) {
         self.sourceRepository = sourceRepository
+        self.remoteSourceRepository = remoteSourceRepository
     }
 
     public func load() async {
         error = nil
         do {
             sources = try await sourceRepository.listInstalled()
+            if let remoteSourceRepository {
+                hasRepositories = !(try await remoteSourceRepository.listRepositories()).isEmpty
+                availableUpdates = await remoteSourceRepository.availableUpdates()
+            } else {
+                hasRepositories = false
+                availableUpdates = [:]
+            }
         } catch {
             self.error = String(describing: error)
+        }
+    }
+
+    public func checkForUpdates() async {
+        guard let remoteSourceRepository else { return }
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        await remoteSourceRepository.refreshAll()
+        availableUpdates = await remoteSourceRepository.availableUpdates()
+    }
+
+    public func updateSource(sourceId: String) async throws {
+        guard let remoteSourceRepository else { return }
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        do {
+            try await remoteSourceRepository.updateSource(sourceId: sourceId)
+            await load()
+        } catch {
+            self.error = String(describing: error)
+            throw error
+        }
+    }
+
+    @discardableResult
+    public func updateAll() async throws -> Int {
+        guard let remoteSourceRepository else { return 0 }
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        do {
+            let count = try await remoteSourceRepository.updateAll()
+            await load()
+            return count
+        } catch {
+            self.error = String(describing: error)
+            throw error
         }
     }
 

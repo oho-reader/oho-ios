@@ -80,6 +80,40 @@ private struct BackupEnvelope: Sendable, Codable {
     let database: DatabaseBackupPayload
     let preferences: [String: JSONValue]
     let sources: [SourceBackupEntry]
+    let sourceRepositories: [SourceRepositoryConfig]
+
+    init(
+        formatVersion: Int,
+        kind: BackupKind,
+        exportedAt: Date,
+        database: DatabaseBackupPayload,
+        preferences: [String: JSONValue],
+        sources: [SourceBackupEntry],
+        sourceRepositories: [SourceRepositoryConfig] = []
+    ) {
+        self.formatVersion = formatVersion
+        self.kind = kind
+        self.exportedAt = exportedAt
+        self.database = database
+        self.preferences = preferences
+        self.sources = sources
+        self.sourceRepositories = sourceRepositories
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case formatVersion, kind, exportedAt, database, preferences, sources, sourceRepositories
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try c.decode(Int.self, forKey: .formatVersion)
+        kind = try c.decode(BackupKind.self, forKey: .kind)
+        exportedAt = try c.decode(Date.self, forKey: .exportedAt)
+        database = try c.decode(DatabaseBackupPayload.self, forKey: .database)
+        preferences = try c.decode([String: JSONValue].self, forKey: .preferences)
+        sources = try c.decode([SourceBackupEntry].self, forKey: .sources)
+        sourceRepositories = try c.decodeIfPresent([SourceRepositoryConfig].self, forKey: .sourceRepositories) ?? []
+    }
 
     func makeSummary() -> BackupSummary {
         BackupSummary(
@@ -107,17 +141,20 @@ public actor BackupRepository {
     public let backupStore: any BackupStoreProtocol
     public let preferencesStore: any PreferencesStore
     public let sourceRepository: SourceRepository?
+    public let remoteSourceRepository: RemoteSourceRepository?
     private let deflateCodec: (any DeflateCodec)?
 
     public init(
         backupStore: any BackupStoreProtocol,
         preferencesStore: any PreferencesStore,
         sourceRepository: SourceRepository? = nil,
+        remoteSourceRepository: RemoteSourceRepository? = nil,
         deflateCodec: (any DeflateCodec)? = nil
     ) {
         self.backupStore = backupStore
         self.preferencesStore = preferencesStore
         self.sourceRepository = sourceRepository
+        self.remoteSourceRepository = remoteSourceRepository
         self.deflateCodec = deflateCodec
     }
 
@@ -131,6 +168,7 @@ public actor BackupRepository {
         let database: DatabaseBackupPayload
         let preferences: [String: JSONValue]
         let sourceEntries: [SourceBackupEntry]
+        let sourceRepoEntries: [SourceRepositoryConfig]
 
         switch kind {
         case .app:
@@ -143,6 +181,11 @@ public actor BackupRepository {
                 sourceEntries = try await sourceRepository.exportBackups()
             } else {
                 sourceEntries = []
+            }
+            if let remoteSourceRepository {
+                sourceRepoEntries = try await remoteSourceRepository.exportBackups()
+            } else {
+                sourceRepoEntries = fullDatabase.sourceRepositories
             }
         case .favorites:
             let favKeys = Set(fullDatabase.favoriteComics.map { $0.identity.key })
@@ -160,6 +203,7 @@ public actor BackupRepository {
             )
             preferences = [:]
             sourceEntries = []
+            sourceRepoEntries = []
         }
 
         let payload = try Self.encodePortableBackup(
@@ -167,7 +211,8 @@ public actor BackupRepository {
             createdAt: now,
             database: database,
             preferences: preferences,
-            sources: sourceEntries
+            sources: sourceEntries,
+            sourceRepositories: sourceRepoEntries
         )
         let jsonData = try payload.encodeData()
         let zipData = try ZIPArchive.write(
@@ -218,6 +263,12 @@ public actor BackupRepository {
         } else {
             previousSources = nil
         }
+        let previousSourceRepos: [SourceRepositoryConfig]?
+        if let remoteSourceRepository, envelope.kind == .app {
+            previousSourceRepos = try await remoteSourceRepository.exportBackups()
+        } else {
+            previousSourceRepos = nil
+        }
 
         do {
             try await backupStore.restoreAll(envelope.database, mode: mode)
@@ -229,6 +280,11 @@ public actor BackupRepository {
                 if let sourceRepository {
                     try await sourceRepository.restoreBackups(envelope.sources, mode: mode)
                 }
+                if let remoteSourceRepository,
+                    mode == .overwrite || !envelope.sourceRepositories.isEmpty
+                {
+                    try await remoteSourceRepository.restoreBackups(envelope.sourceRepositories, mode: mode)
+                }
             }
         } catch {
             // Best-effort rollback on failure.
@@ -237,6 +293,9 @@ public actor BackupRepository {
                 try? await preferencesStore.importBackup(previousPreferences)
                 if let sourceRepository, let previousSources {
                     try? await sourceRepository.restoreBackups(previousSources, mode: .overwrite)
+                }
+                if let remoteSourceRepository, let previousSourceRepos {
+                    try? await remoteSourceRepository.restoreBackups(previousSourceRepos, mode: .overwrite)
                 }
             }
             throw error
@@ -302,7 +361,8 @@ public actor BackupRepository {
         createdAt: Date,
         database: DatabaseBackupPayload,
         preferences: [String: JSONValue],
-        sources: [SourceBackupEntry]
+        sources: [SourceBackupEntry],
+        sourceRepositories: [SourceRepositoryConfig]
     ) throws -> JSONValue {
         let listsJSON: [JSONValue] = database.favoriteLists.enumerated().map { index, list in
             .object([
@@ -464,7 +524,7 @@ public actor BackupRepository {
                         ])
                     )
                 }
-                return .object([
+                var sourceObj: [String: JSONValue] = [
                     "script": .string(entry.script),
                     "enabled": .bool(entry.enabled),
                     "order": .int(Int64(entry.sortOrder)),
@@ -474,9 +534,16 @@ public actor BackupRepository {
                     ]),
                     "secrets": .object(entry.secrets.mapValues { .string($0) }),
                     "cookies": .object([:]),
-                ])
+                ]
+                if let repositoryUrl = entry.repositoryUrl {
+                    sourceObj["repositoryUrl"] = .string(repositoryUrl)
+                }
+                return .object(sourceObj)
             }
             root["sources"] = .array(sourcesJSON)
+            if !sourceRepositories.isEmpty {
+                root["sourceRepositories"] = .array(sourceRepositories.map { .object($0.toJSON()) })
+            }
         }
 
         return .object(root)
@@ -509,11 +576,29 @@ public actor BackupRepository {
 
         let preferences = root["preferences"]?.objectValue ?? [:]
         let rawSources = root["sources"]?.arrayValue ?? []
+        let rawSourceRepos = root["sourceRepositories"]?.arrayValue ?? []
         if !encrypted && !rawSources.isEmpty {
             throw BackupError.invalidArchive("漫画源和登录信息必须使用加密备份")
         }
-        if kind == .favorites && (!preferences.isEmpty || !rawSources.isEmpty) {
+        if kind == .favorites && (!preferences.isEmpty || !rawSources.isEmpty || !rawSourceRepos.isEmpty) {
             throw BackupError.invalidArchive("收藏文件不能包含应用设置或漫画源")
+        }
+        var sourceRepoConfigs: [SourceRepositoryConfig] = []
+        var seenRepoUrls = Set<String>()
+        for item in rawSourceRepos {
+            guard let obj = item.objectValue else {
+                throw BackupError.invalidArchive("无效的漫画源仓库备份")
+            }
+            let config: SourceRepositoryConfig
+            do {
+                config = try SourceRepositoryConfig.fromJSON(obj)
+            } catch {
+                throw BackupError.invalidArchive("\(error)")
+            }
+            guard seenRepoUrls.insert(config.url).inserted else {
+                throw BackupError.invalidArchive("备份包含重复漫画源仓库")
+            }
+            sourceRepoConfigs.append(config)
         }
 
         // Snapshots & displays
@@ -752,6 +837,20 @@ public actor BackupRepository {
                 }
             }
 
+            let repositoryUrl: String?
+            if let rawRepoUrl = obj["repositoryUrl"], !rawRepoUrl.isNull {
+                guard let str = rawRepoUrl.stringValue else {
+                    throw BackupError.invalidArchive("无效的漫画源仓库来源")
+                }
+                let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed.count <= 2048 else {
+                    throw BackupError.invalidArchive("无效的漫画源仓库来源")
+                }
+                repositoryUrl = trimmed
+            } else {
+                repositoryUrl = nil
+            }
+
             sourceEntries.append(
                 SourceBackupEntry(
                     id: manifest.id,
@@ -759,6 +858,7 @@ public actor BackupRepository {
                     script: script,
                     enabled: enabled,
                     sortOrder: order,
+                    repositoryUrl: repositoryUrl,
                     settings: settingsMap,
                     state: stateMap,
                     secrets: secretsMap,
@@ -788,7 +888,8 @@ public actor BackupRepository {
             exportedAt: exportedAt,
             database: payload,
             preferences: preferences,
-            sources: sourceEntries
+            sources: sourceEntries,
+            sourceRepositories: sourceRepoConfigs
         )
     }
 }

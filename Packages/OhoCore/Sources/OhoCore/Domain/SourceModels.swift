@@ -62,6 +62,9 @@ public struct SourceManifest: Sendable, Codable, Equatable, Hashable {
     public var id: String { json["id"]?.stringValue ?? "" }
     public var name: String { json["name"]?.stringValue ?? "" }
     public var version: String { json["version"]?.stringValue ?? "" }
+    public var apiVersionValue: Int { json["apiVersion"]?.intValue ?? 0 }
+    public var description: String? { json["description"]?.stringValue }
+    public var author: String? { json["author"]?.stringValue }
 
     /// Parses the `/* @oho-source ... */` JSON header without executing any JavaScript.
     public static func parse(_ script: String) throws -> SourceManifest {
@@ -105,11 +108,18 @@ public struct InstalledSource: Sendable, Codable, Equatable, Hashable {
     public let manifest: SourceManifest
     public let enabled: Bool
     public let error: String?
+    public let repositoryUrl: String?
 
-    public init(_ manifest: SourceManifest, enabled: Bool, error: String? = nil) {
+    public init(
+        _ manifest: SourceManifest,
+        enabled: Bool,
+        error: String? = nil,
+        repositoryUrl: String? = nil
+    ) {
         self.manifest = manifest
         self.enabled = enabled
         self.error = error
+        self.repositoryUrl = repositoryUrl
     }
 }
 

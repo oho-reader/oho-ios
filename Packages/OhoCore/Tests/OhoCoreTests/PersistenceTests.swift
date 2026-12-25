@@ -5,11 +5,11 @@ import Testing
 
 @Suite("Persistence")
 struct PersistenceTests {
-    @Test("OhoSQLiteSchema matches v19 with 17 tables and 6 indexes")
+    @Test("OhoSQLiteSchema matches v20 with 18 tables and 6 indexes")
     func schemaCompleteness() {
-        #expect(OhoSQLiteSchema.schemaVersion == 19)
-        #expect(OhoSQLiteSchema.tableNames.count == 17)
-        #expect(OhoSQLiteSchema.createTableStatements.count == 17)
+        #expect(OhoSQLiteSchema.schemaVersion == 20)
+        #expect(OhoSQLiteSchema.tableNames.count == 18)
+        #expect(OhoSQLiteSchema.createTableStatements.count == 18)
         #expect(OhoSQLiteSchema.indexNames.count == 6)
         #expect(OhoSQLiteSchema.createIndexStatements.count == 6)
 

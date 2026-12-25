@@ -45,6 +45,7 @@ public struct SourceBackupEntry: Sendable, Codable, Equatable {
     public let script: String
     public let enabled: Bool
     public let sortOrder: Int
+    public let repositoryUrl: String?
     public let settings: [String: JSONValue]
     public let state: [String: JSONValue]
     public let secrets: [String: String]
@@ -56,6 +57,7 @@ public struct SourceBackupEntry: Sendable, Codable, Equatable {
         script: String,
         enabled: Bool = true,
         sortOrder: Int = 0,
+        repositoryUrl: String? = nil,
         settings: [String: JSONValue] = [:],
         state: [String: JSONValue] = [:],
         secrets: [String: String] = [:],
@@ -66,6 +68,7 @@ public struct SourceBackupEntry: Sendable, Codable, Equatable {
         self.script = script
         self.enabled = enabled
         self.sortOrder = sortOrder
+        self.repositoryUrl = repositoryUrl
         self.settings = settings
         self.state = state
         self.secrets = secrets
@@ -399,7 +402,14 @@ public actor SourceRepository {
                 FileManager.default.fileExists(atPath: scriptURL.path)
                 ? nil
                 : "Script file missing"
-            result.append(InstalledSource(manifest, enabled: record.enabled, error: error))
+            result.append(
+                InstalledSource(
+                    manifest,
+                    enabled: record.enabled,
+                    error: error,
+                    repositoryUrl: record.repositoryUrl
+                )
+            )
         }
         return result
     }
@@ -498,7 +508,11 @@ public actor SourceRepository {
     }
 
     @discardableResult
-    public func install(scriptData: Data, replaceExisting: Bool = true) async throws -> SourceManifest {
+    public func install(
+        scriptData: Data,
+        replaceExisting: Bool = true,
+        repositoryUrl: String? = nil
+    ) async throws -> SourceManifest {
         try await initialize()
         guard scriptData.count <= Self.maxScriptBytes else {
             throw SourceException(code: "invalidManifest", message: "Script exceeds 2 MiB limit")
@@ -536,7 +550,8 @@ public actor SourceRepository {
             manifestJson: manifestJson,
             scriptName: scriptName,
             enabled: enabled,
-            sortOrder: sortOrder
+            sortOrder: sortOrder,
+            repositoryUrl: repositoryUrl
         )
 
         do {
@@ -707,6 +722,7 @@ public actor SourceRepository {
                     script: script,
                     enabled: record.enabled,
                     sortOrder: record.sortOrder,
+                    repositoryUrl: record.repositoryUrl,
                     settings: settings,
                     state: state,
                     secrets: secrets,
@@ -743,7 +759,8 @@ public actor SourceRepository {
                 manifestJson: manifestJson,
                 scriptName: scriptName,
                 enabled: entry.enabled,
-                sortOrder: entry.sortOrder
+                sortOrder: entry.sortOrder,
+                repositoryUrl: entry.repositoryUrl
             )
             try await registry.upsertSource(record)
             if let oldName = existing?.scriptName,

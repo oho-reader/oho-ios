@@ -39,6 +39,7 @@ public actor InMemoryOhoDatabase {
         var downloadTasks: [DownloadTask] = []
         var downloadedChapters: [String: ChapterDownloadInfo] = [:]
         var sources: [String: StoredSourceRecord] = [:]
+        var sourceRepositories: [String: SourceRepositoryConfig] = [:]
         var sourceSettings: [String: [String: StoredSourceSetting]] = [:]
         var sourceState: [String: [String: JSONValue]] = [:]
     }
@@ -101,6 +102,10 @@ public actor InMemoryOhoDatabase {
 
     public nonisolated var sources: InMemorySourcesStore {
         InMemorySourcesStore(database: self)
+    }
+
+    public nonisolated var sourceRepositories: InMemorySourceRepositoriesStore {
+        InMemorySourceRepositoriesStore(database: self)
     }
 
     public nonisolated var backup: InMemoryBackupStore {
@@ -733,7 +738,8 @@ public actor InMemoryOhoDatabase {
             manifestJson: existing.manifestJson,
             scriptName: existing.scriptName,
             enabled: enabled,
-            sortOrder: existing.sortOrder
+            sortOrder: existing.sortOrder,
+            repositoryUrl: existing.repositoryUrl
         )
         try persistIfNeeded()
     }
@@ -746,7 +752,8 @@ public actor InMemoryOhoDatabase {
                 manifestJson: existing.manifestJson,
                 scriptName: existing.scriptName,
                 enabled: existing.enabled,
-                sortOrder: index
+                sortOrder: index,
+                repositoryUrl: existing.repositoryUrl
             )
         }
         try persistIfNeeded()
@@ -756,6 +763,30 @@ public actor InMemoryOhoDatabase {
         state.sourceSettings.removeValue(forKey: id)
         state.sourceState.removeValue(forKey: id)
         state.sources.removeValue(forKey: id)
+        try persistIfNeeded()
+    }
+
+    // MARK: - Source Repositories Operations
+
+    fileprivate func listSourceRepositories() -> [SourceRepositoryConfig] {
+        state.sourceRepositories.values.sorted { lhs, rhs in
+            if lhs.addedAt != rhs.addedAt { return lhs.addedAt < rhs.addedAt }
+            return lhs.url < rhs.url
+        }
+    }
+
+    fileprivate func saveSourceRepository(_ config: SourceRepositoryConfig) throws {
+        state.sourceRepositories[config.url] = config
+        try persistIfNeeded()
+    }
+
+    fileprivate func removeSourceRepository(url: String) throws {
+        state.sourceRepositories.removeValue(forKey: url)
+        try persistIfNeeded()
+    }
+
+    fileprivate func replaceAllSourceRepositories(_ configs: [SourceRepositoryConfig]) throws {
+        state.sourceRepositories = Dictionary(uniqueKeysWithValues: configs.map { ($0.url, $0) })
         try persistIfNeeded()
     }
 
@@ -827,6 +858,7 @@ public actor InMemoryOhoDatabase {
             readLater: listReadLater(),
             localComics: listImportedComics(),
             sources: listSources(),
+            sourceRepositories: listSourceRepositories(),
             sourceSettings: allSettings,
             sourceState: state.sourceState,
             downloadTasks: state.downloadTasks,
@@ -1464,6 +1496,30 @@ public struct InMemorySourcesStore: SourcesStoreProtocol, Sendable {
 
     public func removeState(sourceId: String, key: String) async throws {
         try await database.removeSourceState(sourceId: sourceId, key: key)
+    }
+}
+
+public struct InMemorySourceRepositoriesStore: SourceRepositoriesStoreProtocol, Sendable {
+    private let database: InMemoryOhoDatabase
+
+    fileprivate init(database: InMemoryOhoDatabase) {
+        self.database = database
+    }
+
+    public func listRepositories() async throws -> [SourceRepositoryConfig] {
+        await database.listSourceRepositories()
+    }
+
+    public func saveRepository(_ config: SourceRepositoryConfig) async throws {
+        try await database.saveSourceRepository(config)
+    }
+
+    public func removeRepository(url: String) async throws {
+        try await database.removeSourceRepository(url: url)
+    }
+
+    public func replaceAllRepositories(_ configs: [SourceRepositoryConfig]) async throws {
+        try await database.replaceAllSourceRepositories(configs)
     }
 }
 

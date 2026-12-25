@@ -1,8 +1,8 @@
 import Foundation
 
-/// Canonical SQLite schema matching `oho`'s Drift database (schemaVersion 19).
+/// Canonical SQLite schema matching `oho`'s Drift database (schemaVersion 20).
 public enum OhoSQLiteSchema {
-    public static let schemaVersion = 19
+    public static let schemaVersion = 20
 
     public static let tableNames: [String] = [
         "following_comics",
@@ -20,6 +20,7 @@ public enum OhoSQLiteSchema {
         "local_comics",
         "read_later_comics",
         "sources",
+        "source_repositories",
         "source_settings",
         "source_state",
     ]
@@ -172,7 +173,18 @@ public enum OhoSQLiteSchema {
             script_name TEXT NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 1,
             sort_order INTEGER NOT NULL DEFAULT 0,
+            repository_url TEXT,
             PRIMARY KEY (id)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS source_repositories (
+            url TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT,
+            homepage TEXT,
+            added_at INTEGER NOT NULL,
+            PRIMARY KEY (url)
         );
         """,
         """
