@@ -127,11 +127,7 @@ public struct ExploreView: View {
                 group.addTask {
                     let stream = await container.searchFilterPreferences.watch()
                     for await _ in stream {
-                        guard let vm = viewModel else { continue }
-                        await vm.reloadFilterRules()
-                        sections = await vm.currentSections
-                        items = await vm.currentItems
-                        filteredCount = await vm.currentFilteredCount
+                        await reloadFilterRules()
                     }
                 }
             }
@@ -364,6 +360,14 @@ public struct ExploreView: View {
         if !alreadyLoadedSameEntry {
             await loadSelected(forceRefresh: false)
         }
+    }
+
+    private func reloadFilterRules() async {
+        guard let vm = viewModel else { return }
+        await vm.reloadFilterRules()
+        sections = await vm.currentSections
+        items = await vm.currentItems
+        filteredCount = await vm.currentFilteredCount
     }
 
     private func selectTab(_ key: String) async {
