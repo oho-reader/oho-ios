@@ -43,6 +43,7 @@ public actor TagTranslationRepository {
     public let cacheFileURL: URL
     public let httpTransport: any HTTPTransport
     public let dictionaryURL: URL
+    public let log: AppLog?
 
     private var dictionary: TagDictionary?
     private var enabled: Bool = false
@@ -52,12 +53,14 @@ public actor TagTranslationRepository {
         preferencesStore: any PreferencesStore,
         cacheFileURL: URL,
         httpTransport: any HTTPTransport = URLSessionHTTPTransport(),
-        dictionaryURL: URL = TagTranslationRepository.defaultDictionaryURL
+        dictionaryURL: URL = TagTranslationRepository.defaultDictionaryURL,
+        log: AppLog? = nil
     ) {
         self.preferencesStore = preferencesStore
         self.cacheFileURL = cacheFileURL
         self.httpTransport = httpTransport
         self.dictionaryURL = dictionaryURL
+        self.log = log
     }
 
     public func restore() async {
@@ -152,8 +155,18 @@ public actor TagTranslationRepository {
         }
 
         try await preferencesStore.setString(.tagTranslationLastAttempt, Self.formatISO(now))
-        try await update(from: dictionaryURL, expectedSHA256: expectedSHA256)
-        return true
+        do {
+            try await update(from: dictionaryURL, expectedSHA256: expectedSHA256)
+            return true
+        } catch {
+            await log?.error(
+                tag: "tags",
+                message: "Automatic tag translation update failed",
+                error: "\(error)",
+                deduplicate: false
+            )
+            throw error
+        }
     }
 
     public func updateManually(
@@ -161,36 +174,46 @@ public actor TagTranslationRepository {
         now: Date = Date(),
         expectedSHA256: String? = nil
     ) async throws -> TagDictionaryUpdateResult {
-        if !restored {
-            await restore()
-        }
-        guard connectivity != .none else {
-            throw TagTranslationUpdateError.noNetwork
-        }
+        do {
+            if !restored {
+                await restore()
+            }
+            guard connectivity != .none else {
+                throw TagTranslationUpdateError.noNetwork
+            }
 
-        let previousHash: String? = {
-            guard let existing = try? Data(contentsOf: cacheFileURL) else { return nil }
-            return try? CryptoEncoding.decode(SHA256.hash(existing), encoding: .hex)
-        }()
+            let previousHash: String? = {
+                guard let existing = try? Data(contentsOf: cacheFileURL) else { return nil }
+                return try? CryptoEncoding.decode(SHA256.hash(existing), encoding: .hex)
+            }()
 
-        let data = try await fetchDictionaryData(from: dictionaryURL)
-        let newHash = try CryptoEncoding.decode(SHA256.hash(data), encoding: .hex)
-        try await preferencesStore.setString(.tagTranslationLastAttempt, Self.formatISO(now))
+            let data = try await fetchDictionaryData(from: dictionaryURL)
+            let newHash = try CryptoEncoding.decode(SHA256.hash(data), encoding: .hex)
+            try await preferencesStore.setString(.tagTranslationLastAttempt, Self.formatISO(now))
 
-        if let previousHash, previousHash == newHash, let existingDict = dictionary {
+            if let previousHash, previousHash == newHash, let existingDict = dictionary {
+                return TagDictionaryUpdateResult(
+                    wasUnchanged: true,
+                    entryCount: existingDict.totalEntryCount,
+                    sha256: newHash
+                )
+            }
+
+            try loadDictionaryData(data, expectedSHA256: expectedSHA256)
             return TagDictionaryUpdateResult(
-                wasUnchanged: true,
-                entryCount: existingDict.totalEntryCount,
+                wasUnchanged: false,
+                entryCount: dictionary?.totalEntryCount ?? 0,
                 sha256: newHash
             )
+        } catch {
+            await log?.error(
+                tag: "tags",
+                message: "Manual tag translation update failed",
+                error: "\(error)",
+                deduplicate: false
+            )
+            throw error
         }
-
-        try loadDictionaryData(data, expectedSHA256: expectedSHA256)
-        return TagDictionaryUpdateResult(
-            wasUnchanged: false,
-            entryCount: dictionary?.totalEntryCount ?? 0,
-            sha256: newHash
-        )
     }
 
     public func update(from url: URL, expectedSHA256: String? = nil) async throws {

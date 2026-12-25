@@ -743,6 +743,53 @@ struct BackupRepositoryTests {
         #expect(try await sources2.listInstalled().map(\.manifest.id) == ["fl-src"])
         await sources2.close()
     }
+
+    @Test("logs backup export, restore, and failure events to AppLog")
+    func backupLogsEventsAndFailures() async throws {
+        struct FailingRestoreBackupStore: BackupStoreProtocol {
+            func exportAll() async throws -> DatabaseBackupPayload {
+                DatabaseBackupPayload()
+            }
+
+            func restoreAll(_ payload: DatabaseBackupPayload, mode: BackupRestoreMode) async throws {
+                throw PersistenceError("SQLite exec failed: simulated error")
+            }
+        }
+
+        let log = AppLog(directory: nil, isVerbose: false)
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let backup = BackupRepository(backupStore: db.backup, preferencesStore: prefs, log: log)
+
+        let favData = try await backup.export(kind: .favorites)
+        _ = try await backup.restore(data: favData, mode: .overwrite)
+
+        let failingBackup = BackupRepository(
+            backupStore: FailingRestoreBackupStore(),
+            preferencesStore: prefs,
+            log: log
+        )
+        await #expect(throws: PersistenceError.self) {
+            _ = try await failingBackup.restore(data: favData, mode: .overwrite)
+        }
+
+        let entries = await log.snapshot().entries
+        #expect(entries.contains { $0.tag == "backup" && $0.level == .info && $0.message.contains("Exported favorites backup") })
+        #expect(entries.contains { $0.tag == "backup" && $0.level == .info && $0.message.contains("Restored favorites backup") })
+        #expect(
+            entries.contains {
+                $0.tag == "backup"
+                    && $0.level == .error
+                    && $0.message == "Restore backup failed"
+                    && ($0.error?.contains("simulated error") ?? false)
+            })
+        #expect(
+            entries.contains {
+                $0.tag == "backup"
+                    && $0.level == .error
+                    && $0.message == "Rollback database failed"
+            })
+    }
 }
 
 // MARK: - TagTranslationRepository Tests

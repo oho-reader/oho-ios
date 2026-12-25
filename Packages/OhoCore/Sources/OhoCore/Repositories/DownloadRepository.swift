@@ -64,6 +64,7 @@ public actor DownloadRepository {
     private let chapterLoader: DownloadChapterLoader?
     private let retryDelay: DownloadRetryDelay
     private let validatePage: DownloadPageValidator?
+    public let log: AppLog?
 
     private static let rateLimitBackoffMs: [UInt64] = [2_000, 4_000, 8_000, 16_000, 30_000]
     private static let maxTransientAttempts = 3
@@ -92,7 +93,8 @@ public actor DownloadRepository {
         chapterLoader: DownloadChapterLoader? = nil,
         initialConnectivity: NetworkConnectivity = .wifi,
         retryDelay: @escaping DownloadRetryDelay = { try await Task.sleep(nanoseconds: $0) },
-        validatePage: DownloadPageValidator? = nil
+        validatePage: DownloadPageValidator? = nil,
+        log: AppLog? = nil
     ) {
         self.store = store
         self.fileStore = fileStore
@@ -103,6 +105,7 @@ public actor DownloadRepository {
         self.connectivity = initialConnectivity
         self.retryDelay = retryDelay
         self.validatePage = validatePage
+        self.log = log
     }
 
     public func initialize() async throws {
@@ -540,6 +543,18 @@ public actor DownloadRepository {
             }
         } catch {
             let message = "\(error)"
+            await log?.error(
+                tag: "download",
+                message: "Download task failed: \(task.content.comic.title) / \(task.content.chapter.title)",
+                sourceId: task.content.comic.sourceId,
+                fields: [
+                    "taskId": task.id,
+                    "comicId": task.content.comic.id,
+                    "chapterId": task.content.chapter.id,
+                ],
+                error: message,
+                deduplicate: false
+            )
             updateCachedTask(id: task.id) { current in
                 current.update(state: .failed, error: message)
             }

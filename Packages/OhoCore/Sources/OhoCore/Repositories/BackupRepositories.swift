@@ -142,6 +142,7 @@ public actor BackupRepository {
     public let preferencesStore: any PreferencesStore
     public let sourceRepository: SourceRepository?
     public let remoteSourceRepository: RemoteSourceRepository?
+    public let log: AppLog?
     private let deflateCodec: (any DeflateCodec)?
 
     public init(
@@ -149,13 +150,15 @@ public actor BackupRepository {
         preferencesStore: any PreferencesStore,
         sourceRepository: SourceRepository? = nil,
         remoteSourceRepository: RemoteSourceRepository? = nil,
-        deflateCodec: (any DeflateCodec)? = nil
+        deflateCodec: (any DeflateCodec)? = nil,
+        log: AppLog? = nil
     ) {
         self.backupStore = backupStore
         self.preferencesStore = preferencesStore
         self.sourceRepository = sourceRepository
         self.remoteSourceRepository = remoteSourceRepository
         self.deflateCodec = deflateCodec
+        self.log = log
     }
 
     public func export(
@@ -164,76 +167,92 @@ public actor BackupRepository {
         iterations: Int = BackupEncryption.defaultIterations,
         now: Date = Date()
     ) async throws -> Data {
-        let fullDatabase = try await backupStore.exportAll()
-        let database: DatabaseBackupPayload
-        let preferences: [String: JSONValue]
-        let sourceEntries: [SourceBackupEntry]
-        let sourceRepoEntries: [SourceRepositoryConfig]
+        do {
+            let fullDatabase = try await backupStore.exportAll()
+            let database: DatabaseBackupPayload
+            let preferences: [String: JSONValue]
+            let sourceEntries: [SourceBackupEntry]
+            let sourceRepoEntries: [SourceRepositoryConfig]
 
-        switch kind {
-        case .app:
-            guard let password, !password.isEmpty else {
-                throw BackupError.missingPassword
-            }
-            database = fullDatabase
-            preferences = await preferencesStore.exportBackup()
-            if let sourceRepository {
-                sourceEntries = try await sourceRepository.exportBackups()
-            } else {
+            switch kind {
+            case .app:
+                guard let password, !password.isEmpty else {
+                    throw BackupError.missingPassword
+                }
+                database = fullDatabase
+                preferences = await preferencesStore.exportBackup()
+                if let sourceRepository {
+                    sourceEntries = try await sourceRepository.exportBackups()
+                } else {
+                    sourceEntries = []
+                }
+                if let remoteSourceRepository {
+                    sourceRepoEntries = try await remoteSourceRepository.exportBackups()
+                } else {
+                    sourceRepoEntries = fullDatabase.sourceRepositories
+                }
+            case .favorites:
+                let favKeys = Set(fullDatabase.favoriteComics.map { $0.identity.key })
+                let favSources = Set(fullDatabase.favoriteComics.map(\.source))
+                database = DatabaseBackupPayload(
+                    schemaVersion: fullDatabase.schemaVersion,
+                    snapshots: fullDatabase.snapshots.filter { favKeys.contains($0.key) },
+                    displays: fullDatabase.displays.filter { favSources.contains($0.key) },
+                    favoriteLists: fullDatabase.favoriteLists,
+                    favoriteComics: fullDatabase.favoriteComics,
+                    favoriteMemberships: fullDatabase.favoriteMemberships,
+                    favoriteCustomOrders: fullDatabase.favoriteCustomOrders,
+                    favoriteViews: fullDatabase.favoriteViews,
+                    lastVisitedListId: fullDatabase.lastVisitedListId
+                )
+                preferences = [:]
                 sourceEntries = []
+                sourceRepoEntries = []
             }
-            if let remoteSourceRepository {
-                sourceRepoEntries = try await remoteSourceRepository.exportBackups()
-            } else {
-                sourceRepoEntries = fullDatabase.sourceRepositories
-            }
-        case .favorites:
-            let favKeys = Set(fullDatabase.favoriteComics.map { $0.identity.key })
-            let favSources = Set(fullDatabase.favoriteComics.map(\.source))
-            database = DatabaseBackupPayload(
-                schemaVersion: fullDatabase.schemaVersion,
-                snapshots: fullDatabase.snapshots.filter { favKeys.contains($0.key) },
-                displays: fullDatabase.displays.filter { favSources.contains($0.key) },
-                favoriteLists: fullDatabase.favoriteLists,
-                favoriteComics: fullDatabase.favoriteComics,
-                favoriteMemberships: fullDatabase.favoriteMemberships,
-                favoriteCustomOrders: fullDatabase.favoriteCustomOrders,
-                favoriteViews: fullDatabase.favoriteViews,
-                lastVisitedListId: fullDatabase.lastVisitedListId
+
+            let payload = try Self.encodePortableBackup(
+                kind: kind,
+                createdAt: now,
+                database: database,
+                preferences: preferences,
+                sources: sourceEntries,
+                sourceRepositories: sourceRepoEntries
             )
-            preferences = [:]
-            sourceEntries = []
-            sourceRepoEntries = []
-        }
+            let jsonData = try payload.encodeData()
+            let zipData = try ZIPArchive.write(
+                entries: [(path: Self.manifestEntryPath, data: jsonData)],
+                codec: deflateCodec
+            )
 
-        let payload = try Self.encodePortableBackup(
-            kind: kind,
-            createdAt: now,
-            database: database,
-            preferences: preferences,
-            sources: sourceEntries,
-            sourceRepositories: sourceRepoEntries
-        )
-        let jsonData = try payload.encodeData()
-        let zipData = try ZIPArchive.write(
-            entries: [(path: Self.manifestEntryPath, data: jsonData)],
-            codec: deflateCodec
-        )
-
-        let output: Data
-        if kind == .app {
-            guard let password else {
-                throw BackupError.missingPassword
+            let output: Data
+            if kind == .app {
+                guard let password else {
+                    throw BackupError.missingPassword
+                }
+                output = try BackupEncryption.encrypt(zipData, password: password, iterations: iterations)
+            } else {
+                output = zipData
             }
-            output = try BackupEncryption.encrypt(zipData, password: password, iterations: iterations)
-        } else {
-            output = zipData
-        }
 
-        if output.count > Self.maxArchiveBytes {
-            throw BackupError.archiveTooLarge(limitBytes: Self.maxArchiveBytes, actualBytes: output.count)
+            if output.count > Self.maxArchiveBytes {
+                throw BackupError.archiveTooLarge(limitBytes: Self.maxArchiveBytes, actualBytes: output.count)
+            }
+            await log?.info(
+                tag: "backup",
+                message: "Exported \(kind.rawValue) backup (\(output.count) bytes)",
+                fields: ["kind": kind.rawValue, "bytes": "\(output.count)"]
+            )
+            return output
+        } catch {
+            await log?.error(
+                tag: "backup",
+                message: "Export backup failed",
+                fields: ["kind": kind.rawValue],
+                error: "\(error)",
+                deduplicate: false
+            )
+            throw error
         }
-        return output
     }
 
     public func inspect(
@@ -241,8 +260,18 @@ public actor BackupRepository {
         password: String? = nil,
         iterations: Int = BackupEncryption.defaultIterations
     ) async throws -> BackupSummary {
-        let envelope = try decodeEnvelope(data: data, password: password, iterations: iterations)
-        return envelope.makeSummary()
+        do {
+            let envelope = try decodeEnvelope(data: data, password: password, iterations: iterations)
+            return envelope.makeSummary()
+        } catch {
+            await log?.error(
+                tag: "backup",
+                message: "Inspect backup failed",
+                error: "\(error)",
+                deduplicate: false
+            )
+            throw error
+        }
     }
 
     @discardableResult
@@ -252,22 +281,48 @@ public actor BackupRepository {
         mode: BackupRestoreMode,
         iterations: Int = BackupEncryption.defaultIterations
     ) async throws -> BackupSummary {
-        let envelope = try decodeEnvelope(data: data, password: password, iterations: iterations)
+        let modeLabel = mode == .overwrite ? "overwrite" : "merge"
+        let envelope: BackupEnvelope
+        do {
+            envelope = try decodeEnvelope(data: data, password: password, iterations: iterations)
+        } catch {
+            await log?.error(
+                tag: "backup",
+                message: "Restore backup failed",
+                fields: ["mode": modeLabel],
+                error: "\(error)",
+                deduplicate: false
+            )
+            throw error
+        }
 
         // Capture rollback snapshots before mutating any state.
-        let previousDatabase = try await backupStore.exportAll()
-        let previousPreferences = await preferencesStore.exportBackup()
+        let previousDatabase: DatabaseBackupPayload
+        let previousPreferences: [String: JSONValue]
         let previousSources: [SourceBackupEntry]?
-        if let sourceRepository, envelope.kind == .app {
-            previousSources = try await sourceRepository.exportBackups()
-        } else {
-            previousSources = nil
-        }
         let previousSourceRepos: [SourceRepositoryConfig]?
-        if let remoteSourceRepository, envelope.kind == .app {
-            previousSourceRepos = try await remoteSourceRepository.exportBackups()
-        } else {
-            previousSourceRepos = nil
+        do {
+            previousDatabase = try await backupStore.exportAll()
+            previousPreferences = await preferencesStore.exportBackup()
+            if let sourceRepository, envelope.kind == .app {
+                previousSources = try await sourceRepository.exportBackups()
+            } else {
+                previousSources = nil
+            }
+            if let remoteSourceRepository, envelope.kind == .app {
+                previousSourceRepos = try await remoteSourceRepository.exportBackups()
+            } else {
+                previousSourceRepos = nil
+            }
+        } catch {
+            await log?.error(
+                tag: "backup",
+                message: "Restore backup failed while capturing rollback snapshot",
+                fields: ["kind": envelope.kind.rawValue, "mode": modeLabel],
+                error: "\(error)",
+                deduplicate: false
+            )
+            throw error
         }
 
         do {
@@ -287,21 +342,75 @@ public actor BackupRepository {
                 }
             }
         } catch {
+            await log?.error(
+                tag: "backup",
+                message: "Restore backup failed",
+                fields: ["kind": envelope.kind.rawValue, "mode": modeLabel],
+                error: "\(error)",
+                deduplicate: false
+            )
             // Best-effort rollback on failure.
-            try? await backupStore.restoreAll(previousDatabase, mode: .overwrite)
+            do {
+                try await backupStore.restoreAll(previousDatabase, mode: .overwrite)
+            } catch let rollbackError {
+                await log?.error(
+                    tag: "backup",
+                    message: "Rollback database failed",
+                    error: "\(rollbackError)",
+                    deduplicate: false
+                )
+            }
             if envelope.kind == .app {
-                try? await preferencesStore.importBackup(previousPreferences)
+                do {
+                    try await preferencesStore.importBackup(previousPreferences)
+                } catch let rollbackError {
+                    await log?.error(
+                        tag: "backup",
+                        message: "Rollback preferences failed",
+                        error: "\(rollbackError)",
+                        deduplicate: false
+                    )
+                }
                 if let sourceRepository, let previousSources {
-                    try? await sourceRepository.restoreBackups(previousSources, mode: .overwrite)
+                    do {
+                        try await sourceRepository.restoreBackups(previousSources, mode: .overwrite)
+                    } catch let rollbackError {
+                        await log?.error(
+                            tag: "backup",
+                            message: "Rollback sources failed",
+                            error: "\(rollbackError)",
+                            deduplicate: false
+                        )
+                    }
                 }
                 if let remoteSourceRepository, let previousSourceRepos {
-                    try? await remoteSourceRepository.restoreBackups(previousSourceRepos, mode: .overwrite)
+                    do {
+                        try await remoteSourceRepository.restoreBackups(previousSourceRepos, mode: .overwrite)
+                    } catch let rollbackError {
+                        await log?.error(
+                            tag: "backup",
+                            message: "Rollback source repositories failed",
+                            error: "\(rollbackError)",
+                            deduplicate: false
+                        )
+                    }
                 }
             }
             throw error
         }
 
-        return envelope.makeSummary()
+        let summary = envelope.makeSummary()
+        await log?.info(
+            tag: "backup",
+            message: "Restored \(envelope.kind.rawValue) backup",
+            fields: [
+                "kind": envelope.kind.rawValue,
+                "mode": modeLabel,
+                "comics": "\(summary.comics)",
+                "sources": "\(summary.sources)",
+            ]
+        )
+        return summary
     }
 
     // MARK: - Helpers

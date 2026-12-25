@@ -69,17 +69,20 @@ public actor ImportedComicsRepository {
     private let files: ImportedComicFileStore
     private let historyStore: any HistoryStoreProtocol
     public let deflateCodec: (any DeflateCodec)?
+    public let log: AppLog?
 
     public init(
         store: any ImportedComicsStoreProtocol,
         files: ImportedComicFileStore,
         historyStore: any HistoryStoreProtocol,
-        deflateCodec: (any DeflateCodec)? = nil
+        deflateCodec: (any DeflateCodec)? = nil,
+        log: AppLog? = nil
     ) {
         self.store = store
         self.files = files
         self.historyStore = historyStore
         self.deflateCodec = deflateCodec
+        self.log = log
     }
 
     public func list() async throws -> [ImportedComic] {
@@ -324,6 +327,13 @@ public actor ImportedComicsRepository {
                 existing.removeAll { $0.id == comicId }
                 existing.append(comic)
             } catch {
+                await log?.error(
+                    tag: "local",
+                    message: "Import comic failed: \(candidate.title)",
+                    fields: ["title": candidate.title],
+                    error: "\(error)",
+                    deduplicate: false
+                )
                 failed.append((candidate.title, String(describing: error)))
             }
         }
