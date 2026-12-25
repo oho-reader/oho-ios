@@ -12,10 +12,14 @@ public struct SourcesView: View {
 
     @State private var viewModel: SourcesViewModel?
     @State private var sources: [InstalledSource] = []
+    @State private var availableUpdates: [String: RemoteSourceEntry] = [:]
+    @State private var hasRepositories: Bool = false
     @State private var errorMessage: String?
     @State private var isLoading: Bool = true
+    @State private var isUpdating: Bool = false
 
     @State private var showFileImporter: Bool = false
+    @State private var showRepositories: Bool = false
     @State private var pendingInstallData: Data?
     @State private var pendingInstallManifest: SourceManifest?
     @State private var showReplaceConfirm: Bool = false
@@ -59,6 +63,14 @@ public struct SourcesView: View {
             }
         }
         .navigationTitle("漫画源")
+        .navigationDestination(isPresented: $showRepositories) {
+            SourceRepositoriesView(onSourcesChanged: {
+                Task {
+                    await reload()
+                    await container.displayMetadata.refresh()
+                }
+            })
+        }
         .navigationDestination(item: $selectedSource) { source in
             SourceSettingsView(
                 source: source,
@@ -74,13 +86,35 @@ public struct SourcesView: View {
             )
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !availableUpdates.isEmpty {
+                    Button {
+                        Task { await updateAllSources() }
+                    } label: {
+                        Text("全部更新(\(availableUpdates.count))")
+                    }
+                    .disabled(isUpdating)
+                } else if hasRepositories {
+                    Button {
+                        Task { await checkForUpdates() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(isUpdating)
+                    .accessibilityLabel("检查更新")
+                }
+                Button {
+                    showRepositories = true
+                } label: {
+                    Image(systemName: "icloud.and.arrow.down")
+                }
+                .accessibilityLabel("漫画源仓库")
                 Button {
                     showFileImporter = true
                 } label: {
                     Image(systemName: "plus")
                 }
-                .accessibilityLabel("安装漫画源")
+                .accessibilityLabel("导入本地漫画源")
             }
         }
         .task {
@@ -133,7 +167,10 @@ public struct SourcesView: View {
 
     private func initializeIfNeeded() async {
         guard viewModel == nil else { return }
-        viewModel = SourcesViewModel(sourceRepository: container.sourceRepository)
+        viewModel = SourcesViewModel(
+            sourceRepository: container.sourceRepository,
+            remoteSourceRepository: container.remoteSourceRepository
+        )
     }
 
     private func reload() async {
@@ -143,7 +180,39 @@ public struct SourcesView: View {
         defer { isLoading = false }
         await viewModel.load()
         sources = await viewModel.sources
+        availableUpdates = await viewModel.availableUpdates
+        hasRepositories = await viewModel.hasRepositories
         errorMessage = await viewModel.error
+    }
+
+    private func checkForUpdates() async {
+        await initializeIfNeeded()
+        guard let viewModel else { return }
+        isUpdating = true
+        defer { isUpdating = false }
+        await viewModel.checkForUpdates()
+        availableUpdates = await viewModel.availableUpdates
+        if availableUpdates.isEmpty {
+            showStatus("所有已关联漫画源均为最新版本")
+        } else {
+            showStatus("发现 \(availableUpdates.count) 个漫画源可更新", kind: .info)
+        }
+    }
+
+    private func updateAllSources() async {
+        guard let viewModel else { return }
+        isUpdating = true
+        defer { isUpdating = false }
+        do {
+            let count = try await viewModel.updateAll()
+            sources = await viewModel.sources
+            availableUpdates = await viewModel.availableUpdates
+            await container.displayMetadata.refresh()
+            showStatus("已更新 \(count) 个漫画源", kind: .success)
+            errorMessage = nil
+        } catch {
+            errorMessage = "\(error)"
+        }
     }
 
     private func setEnabled(sourceId: String, enabled: Bool) async {
