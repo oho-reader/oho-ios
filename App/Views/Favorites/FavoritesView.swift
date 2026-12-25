@@ -1052,7 +1052,7 @@ struct FavoritesView: View {
             MultiSelectAction(title: "导出", systemImage: "square.and.arrow.up", isDisabled: disabled) {
                 Task { await exportSelected() }
             },
-            MultiSelectAction(title: "加入收藏", systemImage: "bookmark.badge.plus", isDisabled: disabled) {
+            MultiSelectAction(title: "加入收藏", systemImage: "bookmark", isDisabled: disabled) {
                 Task { await copySelectedToLocal() }
             },
             MultiSelectAction(title: "刷新信息", systemImage: "arrow.clockwise", isDisabled: disabled) {
