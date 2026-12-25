@@ -1474,7 +1474,7 @@ public actor SQLiteDatabase {
         bindText(stmt, index: 3, value: source.scriptName)
         bindInt(stmt, index: 4, value: source.enabled ? 1 : 0)
         bindInt(stmt, index: 5, value: Int64(source.sortOrder))
-        bindOptionalText(stmt, index: 6, value: source.repositoryUrl)
+        bindText(stmt, index: 6, value: source.repositoryUrl)
         try stepDone(stmt)
     }
 
@@ -1657,8 +1657,8 @@ public actor SQLiteDatabase {
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: config.url)
         bindText(stmt, index: 2, value: config.name)
-        bindOptionalText(stmt, index: 3, value: config.description)
-        bindOptionalText(stmt, index: 4, value: config.homepage)
+        bindText(stmt, index: 3, value: config.description)
+        bindText(stmt, index: 4, value: config.homepage)
         bindInt(stmt, index: 5, value: config.addedAt)
         try stepDone(stmt)
     }
