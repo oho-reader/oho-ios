@@ -781,7 +781,23 @@ public struct ComicDetailView: View {
                 container.notifications.error("下载失败: \(error)")
             }
         } else {
-            showChapterDownloads = true
+            let chapters = state.details?.chapters ?? state.allChapters
+            if chapters.count == 1, let singleChapter = chapters.first {
+                do {
+                    let result = try await vm.enqueueChapterDownload(singleChapter)
+                    if result.added > 0 {
+                        container.notifications.success("已加入下载队列")
+                    } else if result.alreadyDownloaded > 0 {
+                        container.notifications.notify("该章节已下载")
+                    } else {
+                        container.notifications.notify("已在下载队列中")
+                    }
+                } catch {
+                    container.notifications.error("下载失败: \(error)")
+                }
+            } else {
+                showChapterDownloads = true
+            }
         }
     }
 
