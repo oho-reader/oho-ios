@@ -25,6 +25,7 @@ public struct LocalChaptersView: View {
 
     private struct ChapterRow: Identifiable {
         let id: String
+        let chapterId: String
         let title: String
         let pageCount: Int
     }
@@ -32,9 +33,13 @@ public struct LocalChaptersView: View {
     private var chapterRows: [ChapterRow] {
         switch item {
         case .imported(let comic):
-            return comic.chapters.map { ChapterRow(id: $0.id, title: $0.title, pageCount: $0.pageCount) }
+            return comic.chapters.map {
+                ChapterRow(id: $0.id, chapterId: $0.id, title: $0.title, pageCount: $0.pageCount)
+            }
         case .downloaded(_, let chapters):
-            return chapters.map { ChapterRow(id: $0.id, title: $0.chapter.title, pageCount: $0.pageCount) }
+            return chapters.map {
+                ChapterRow(id: $0.id, chapterId: $0.chapter.id, title: $0.chapter.title, pageCount: $0.pageCount)
+            }
         }
     }
 
@@ -71,7 +76,7 @@ public struct LocalChaptersView: View {
                         value: OhoRoute.reader(
                             ReaderRoutePayload(
                                 comic: item.summary,
-                                initialChapterId: row.id,
+                                initialChapterId: row.chapterId,
                                 isOffline: true
                             )
                         )

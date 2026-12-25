@@ -232,7 +232,11 @@ struct HomeView: View {
                                 }
                                 .buttonStyle(.plain)
                             case .downloaded(let comic, _):
-                                NavigationLink(value: OhoRoute.localChapters(comic.identity)) {
+                                NavigationLink(
+                                    value: OhoRoute.reader(
+                                        ReaderRoutePayload(comic: comic, isOffline: true)
+                                    )
+                                ) {
                                     HomePreviewThumbnail(comic: comic)
                                 }
                                 .buttonStyle(.plain)
