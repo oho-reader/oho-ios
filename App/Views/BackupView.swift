@@ -14,16 +14,8 @@ public struct BackupView: View {
     @State private var isBusy: Bool = false
     @State private var busyMessage: String = "正在处理..."
 
-    @State private var showExportPasswordSheet: Bool = false
-    @State private var pendingExportKind: BackupKind = .app
-    @State private var exportPassword: String = ""
-    @State private var exportConfirmPassword: String = ""
-
     @State private var showFileImporter: Bool = false
-    @State private var pendingImportKind: BackupKind = .app
     @State private var pendingImportData: Data?
-    @State private var importPassword: String = ""
-    @State private var showImportPasswordSheet: Bool = false
 
     @State private var inspectedSummary: BackupSummary?
     @State private var showRestoreSummarySheet: Bool = false
@@ -44,16 +36,12 @@ public struct BackupView: View {
                 if !favoritesOnly {
                     Section {
                         Button {
-                            pendingExportKind = .app
-                            exportPassword = ""
-                            exportConfirmPassword = ""
-                            showExportPasswordSheet = true
+                            Task { await exportAppData() }
                         } label: {
                             Label("导出 App 数据", systemImage: "square.and.arrow.up")
                         }
 
                         Button {
-                            pendingImportKind = .app
                             showFileImporter = true
                         } label: {
                             Label("导入 App 数据", systemImage: "square.and.arrow.down")
@@ -61,20 +49,18 @@ public struct BackupView: View {
                     } header: {
                         Text("完整备份 (.ohobackup)")
                     } footer: {
-                        Text("使用 8–1024 位密码加密导出，包含收藏、历史、追更、漫画源及设置。")
+                        Text("包含收藏、历史、追更、漫画源及设置。不包含登录凭据和密钥，恢复后需重新登录。")
                     }
                 }
 
                 Section {
                     Button {
-                        pendingExportKind = .favorites
                         Task { await exportFavorites() }
                     } label: {
                         Label("导出全部本地收藏", systemImage: "star.square.on.square")
                     }
 
                     Button {
-                        pendingImportKind = .favorites
                         showFileImporter = true
                     } label: {
                         Label("导入本地收藏", systemImage: "square.and.arrow.down.on.square")
@@ -110,66 +96,6 @@ public struct BackupView: View {
                 )
             }
         }
-        .sheet(isPresented: $showExportPasswordSheet) {
-            NavigationStack {
-                Form {
-                    Section {
-                        SecureField("输入密码（8–1024 个字符）", text: $exportPassword)
-                        SecureField("确认密码", text: $exportConfirmPassword)
-                    } header: {
-                        Text("设置备份加密密码")
-                    } footer: {
-                        Text("请妥善保存密码。没有密码将无法解密恢复此备份。")
-                    }
-                }
-                .navigationTitle("导出密码")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { showExportPasswordSheet = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("导出") {
-                            let password = exportPassword
-                            showExportPasswordSheet = false
-                            Task { await exportAppData(password: password) }
-                        }
-                        .disabled(!isValidExportPassword)
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showImportPasswordSheet) {
-            NavigationStack {
-                Form {
-                    Section {
-                        SecureField("输入备份密码", text: $importPassword)
-                    } header: {
-                        Text("需要解密密码")
-                    }
-                }
-                .navigationTitle("解锁备份")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") {
-                            showImportPasswordSheet = false
-                            pendingImportData = nil
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("继续") {
-                            let pwd = importPassword
-                            showImportPasswordSheet = false
-                            if let data = pendingImportData {
-                                Task { await inspectImport(data: data, password: pwd) }
-                            }
-                        }
-                        .disabled(importPassword.isEmpty)
-                    }
-                }
-            }
-        }
         .sheet(isPresented: $showRestoreSummarySheet) {
             if let summary = inspectedSummary {
                 restoreSummarySheet(summary)
@@ -196,7 +122,6 @@ public struct BackupView: View {
                     Task {
                         await executeRestore(
                             data: data,
-                            password: pendingImportKind == .app ? importPassword : nil,
                             mode: .overwrite
                         )
                     }
@@ -204,13 +129,8 @@ public struct BackupView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("覆盖恢复将清空当前对应的本地数据，并替换为备份文件中的内容。此操作无法撤销。")
+            Text("覆盖恢复将清空当前对应的本地数据，并替换为备份文件中的内容（不包含登录凭据，恢复后需重新登录）。此操作无法撤销。")
         }
-    }
-
-    private var isValidExportPassword: Bool {
-        let count = exportPassword.count
-        return count >= 8 && count <= 1024 && exportPassword == exportConfirmPassword
     }
 
     @ViewBuilder
@@ -239,7 +159,6 @@ public struct BackupView: View {
                             Task {
                                 await executeRestore(
                                     data: data,
-                                    password: summary.kind == .app ? importPassword : nil,
                                     mode: .merge
                                 )
                             }
@@ -274,17 +193,14 @@ public struct BackupView: View {
         }
     }
 
-    private func exportAppData(password: String) async {
+    private func exportAppData() async {
         guard let viewModel else { return }
         isBusy = true
-        busyMessage = "正在加密导出..."
+        busyMessage = "正在导出 App 数据..."
         defer { isBusy = false }
         let data: Data
         do {
-            data = try await viewModel.exportBackup(
-                kind: .app,
-                password: password
-            )
+            data = try await viewModel.exportBackup(kind: .app)
         } catch {
             container.notifications.error("\(error)", logToAppLog: false)
             return
@@ -316,10 +232,7 @@ public struct BackupView: View {
         defer { isBusy = false }
         let data: Data
         do {
-            data = try await viewModel.exportBackup(
-                kind: .favorites,
-                password: nil
-            )
+            data = try await viewModel.exportBackup(kind: .favorites)
         } catch {
             container.notifications.error("\(error)", logToAppLog: false)
             return
@@ -369,31 +282,17 @@ public struct BackupView: View {
                 return
             }
             pendingImportData = data
-            importPassword = ""
-            let ext = url.pathExtension.lowercased()
-            if BackupEncryption.isEncrypted(data) || pendingImportKind == .app || ext == "ohobackup" {
-                if BackupEncryption.isEncrypted(data) {
-                    pendingImportKind = .app
-                    showImportPasswordSheet = true
-                } else {
-                    await inspectImport(data: data, password: nil)
-                }
-            } else {
-                await inspectImport(data: data, password: nil)
-            }
+            await inspectImport(data: data)
         }
     }
 
-    private func inspectImport(data: Data, password: String?) async {
+    private func inspectImport(data: Data) async {
         guard let viewModel else { return }
         isBusy = true
         busyMessage = "正在读取备份..."
         defer { isBusy = false }
         do {
-            let summary = try await viewModel.inspectBackup(
-                data: data,
-                password: password
-            )
+            let summary = try await viewModel.inspectBackup(data: data)
             inspectedSummary = summary
             showRestoreSummarySheet = true
         } catch {
@@ -401,7 +300,7 @@ public struct BackupView: View {
         }
     }
 
-    private func executeRestore(data: Data, password: String?, mode: BackupRestoreMode) async {
+    private func executeRestore(data: Data, mode: BackupRestoreMode) async {
         guard let viewModel else { return }
         isBusy = true
         busyMessage = mode == .merge ? "正在合并恢复..." : "正在覆盖恢复..."
@@ -409,7 +308,6 @@ public struct BackupView: View {
         do {
             let summary = try await viewModel.restoreBackup(
                 data: data,
-                password: password,
                 mode: mode
             )
             await container.annotations.refresh()

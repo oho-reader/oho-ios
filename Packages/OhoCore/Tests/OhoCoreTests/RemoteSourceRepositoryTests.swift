@@ -221,10 +221,10 @@ struct RemoteSourceRepositoryTests {
             sourceRepository: sourceRepo,
             remoteSourceRepository: remoteRepo
         )
-        let archive = try await backupRepo.export(kind: .app, password: "secret-password", iterations: 1000)
+        let archive = try await backupRepo.export(kind: .app)
         try await remoteRepo.removeRepository(url: repoURL)
         #expect(try await remoteRepo.listRepositories().isEmpty)
-        _ = try await backupRepo.restore(data: archive, password: "secret-password", mode: .overwrite, iterations: 1000)
+        _ = try await backupRepo.restore(data: archive, mode: .overwrite)
         let restoredRepos = try await remoteRepo.listRepositories()
         #expect(restoredRepos.map(\.url) == [repoURL])
         let restoredInstalled = try await sourceRepo.listInstalled()

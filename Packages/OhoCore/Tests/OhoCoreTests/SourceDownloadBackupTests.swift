@@ -535,7 +535,7 @@ struct DownloadRepositoryTests {
 
 @Suite("BackupRepository")
 struct BackupRepositoryTests {
-    @Test("encrypted .ohobackup and plain .ohofavorites export, inspect, merge, and overwrite")
+    @Test("plain .ohobackup and .ohofavorites export, inspect, merge, and overwrite without credentials")
     func backupRoundtrip() async throws {
         let rootA = try makeTempDir("backup-a")
         let rootB = try makeTempDir("backup-b")
@@ -544,7 +544,7 @@ struct BackupRepositoryTests {
             try? FileManager.default.removeItem(at: rootB)
         }
 
-        // Source environment A.
+        // Source environment A with non-secret setting, secret setting, secret credential, cookie, and auth/shared state.
         let dbA = try InMemoryOhoDatabase()
         let prefsA = InMemoryPreferencesStore()
         try await prefsA.setBool(.downloadsWifiOnly, true)
@@ -560,6 +560,17 @@ struct BackupRepositoryTests {
             httpTransport: transport
         )
         _ = try await sourcesA.install(scriptData: sampleSourceScript(id: "src1", name: "Src 1"))
+        try await dbA.sources.saveSetting(
+            sourceId: "src1", key: "server", value: .string("https://a.example"), secret: false
+        )
+        try await dbA.sources.saveSetting(sourceId: "src1", key: "password", value: nil, secret: true)
+        try await registryA.secretsStore.set(sourceId: "src1", key: "password", value: "old-secret-pw")
+        try await registryA.secretsStore.set(sourceId: "src1", key: "credentials", value: "old-token")
+        try await registryA.saveState(sourceId: "src1", key: "uid", value: .string("old-uid"))
+        try await registryA.saveSharedFilters(sourceId: "src1", filters: ["lang": .string("zh")])
+        await sourcesA.cookieJar(for: "src1").importCookies([
+            StoredCookie(name: "sid", value: "old-cookie", domain: "a.example", path: "/")
+        ])
 
         let listId = try await dbA.favorites.createList(name: "Favs")
         let comic1 = ComicSummary(sourceId: "src1", id: "100", title: "Book One")
@@ -569,30 +580,37 @@ struct BackupRepositoryTests {
         let backupA = BackupRepository(backupStore: dbA.backup, preferencesStore: prefsA, sourceRepository: sourcesA)
         let coordinatorA = BackupCoordinator(repository: backupA)
 
-        // Export encrypted app backup with low iterations for fast test.
-        let appData = try await coordinatorA.exportBackup(kind: .app, password: "correct-password", iterations: 100)
-        #expect(BackupEncryption.isEncrypted(appData))
+        // Export unencrypted app backup.
+        let appData = try await coordinatorA.exportBackup(kind: .app)
+        let entries = try ZIPArchive.read(appData)
+        let manifestData = try #require(entries.first(where: { $0.path == BackupRepository.manifestEntryPath })?.data)
+        let manifestText = String(decoding: manifestData, as: UTF8.self)
+        #expect(!manifestText.contains("old-secret-pw"))
+        #expect(!manifestText.contains("old-token"))
+        #expect(!manifestText.contains("old-uid"))
+        #expect(!manifestText.contains("old-cookie"))
+        #expect(manifestText.contains("a.example"))
 
-        let summary = try await coordinatorA.inspectBackup(data: appData, password: "correct-password", iterations: 100)
+        let summary = try await coordinatorA.inspectBackup(data: appData)
         #expect(summary.kind == .app)
         #expect(summary.comics == 1)
         #expect(summary.lists == 1)
         #expect(summary.sources == 1)
 
-        // Wrong password fails.
-        await #expect(throws: BackupEncryptionError.self) {
-            _ = try await coordinatorA.inspectBackup(data: appData, password: "wrong-password", iterations: 100)
+        // Legacy encrypted archive is rejected cleanly.
+        let legacyEncrypted = Data([0x4F, 0x48, 0x4F, 0x45, 0x4E, 0x43, 0x01]) + Data(repeating: 0, count: 64)
+        await #expect(throws: BackupError.self) {
+            _ = try await coordinatorA.inspectBackup(data: legacyEncrypted)
         }
 
         // Export plain favorites backup.
         let favData = try await coordinatorA.exportBackup(kind: .favorites)
-        #expect(!BackupEncryption.isEncrypted(favData))
         let favSummary = try await coordinatorA.inspectBackup(data: favData)
         #expect(favSummary.kind == .favorites)
         #expect(favSummary.comics == 1)
         #expect(favSummary.sources == 0)
 
-        // Target environment B with pre-existing comic.
+        // Target environment B with pre-existing comic and newer credentials for src1.
         let dbB = try InMemoryOhoDatabase()
         let prefsB = InMemoryPreferencesStore()
         let registryB = SourceRegistry(sourcesStore: dbB.sources, snapshotsStore: dbB.snapshots)
@@ -602,6 +620,15 @@ struct BackupRepositoryTests {
             runtimeFactory: factory,
             httpTransport: transport
         )
+        _ = try await sourcesB.install(scriptData: sampleSourceScript(id: "src1", name: "Src 1"))
+        try await dbB.sources.saveSetting(sourceId: "src1", key: "password", value: nil, secret: true)
+        try await registryB.secretsStore.set(sourceId: "src1", key: "password", value: "new-secret-pw")
+        try await registryB.secretsStore.set(sourceId: "src1", key: "credentials", value: "new-token")
+        try await registryB.saveState(sourceId: "src1", key: "uid", value: .string("new-uid"))
+        await sourcesB.cookieJar(for: "src1").importCookies([
+            StoredCookie(name: "sid", value: "new-cookie", domain: "a.example", path: "/")
+        ])
+
         let existingList = try await dbB.favorites.createList(name: "Existing")
         let comic2 = ComicSummary(sourceId: "src2", id: "200", title: "Book Two")
         try await dbB.favorites.addComic(
@@ -611,14 +638,28 @@ struct BackupRepositoryTests {
 
         let backupB = BackupRepository(backupStore: dbB.backup, preferencesStore: prefsB, sourceRepository: sourcesB)
 
-        // Merge keeps existing comic and adds backed-up comic + source.
-        _ = try await backupB.restore(data: appData, password: "correct-password", mode: .merge, iterations: 100)
+        // Merge keeps existing comic + existing credentials, and merges backed-up non-secret settings & shared filters.
+        _ = try await backupB.restore(data: appData, mode: .merge)
         let afterMerge = try await dbB.favorites.loadSnapshot()
         #expect(afterMerge.comics.count == 2)
         #expect(try await sourcesB.listInstalled().map(\.manifest.id) == ["src1"])
         #expect(await prefsB.getBool(.downloadsWifiOnly) == true)
+        #expect(try await registryB.loadSettings(sourceId: "src1")["server"] == .string("https://a.example"))
+        #expect(try await registryB.secretsStore.get(sourceId: "src1", key: "password") == "new-secret-pw")
+        #expect(try await registryB.secretsStore.get(sourceId: "src1", key: "credentials") == "new-token")
+        #expect(try await registryB.loadState(sourceId: "src1")["uid"] == .string("new-uid"))
+        #expect(try await registryB.loadSharedFilters(sourceId: "src1") == ["lang": .string("zh")])
+        #expect(await sourcesB.cookieJar(for: "src1").exportCookies().first?.value == "new-cookie")
 
-        // Overwrite replaces everything with backup contents.
+        // Overwrite replaces sources and clears old credentials so user must re-login; never restores old credentials.
+        _ = try await backupB.restore(data: appData, mode: .overwrite)
+        #expect(try await registryB.loadSettings(sourceId: "src1")["server"] == .string("https://a.example"))
+        #expect(try await registryB.secretsStore.exportSource(sourceId: "src1").isEmpty)
+        #expect(try await registryB.loadState(sourceId: "src1")["uid"] == nil)
+        #expect(try await registryB.loadSharedFilters(sourceId: "src1") == ["lang": .string("zh")])
+        #expect(await sourcesB.cookieJar(for: "src1").exportCookies().isEmpty)
+
+        // Overwrite with favorites-only backup replaces favorites.
         _ = try await backupB.restore(data: favData, mode: .overwrite)
         let afterOverwrite = try await dbB.favorites.loadSnapshot()
         #expect(afterOverwrite.comics.count == 1)
@@ -687,7 +728,7 @@ struct BackupRepositoryTests {
         #expect(restored.comics.count == 1)
         #expect(restored.comics.first?.title == "Flutter Comic")
 
-        // Also test encrypted Flutter app backup with preferences and source script.
+        // Also test portable app backup with preferences and source script; credentials & auth state are ignored.
         let flutterAppPayload: JSONValue = .object([
             "type": .string("oho-app-backup"),
             "createdAt": .string("2026-12-19T12:00:00Z"),
@@ -702,9 +743,14 @@ struct BackupRepositoryTests {
                     "order": .int(0),
                     "state": .object([
                         "settings": .array([
-                            .object(["key": .string("server"), "value": .string("https://fl.example"), "secret": .bool(false)])
+                            .object(["key": .string("server"), "value": .string("https://fl.example"), "secret": .bool(false)]),
+                            .object(["key": .string("apiKey"), "value": .string("should-ignore"), "secret": .bool(true)]),
                         ]),
-                        "state": .object(["cursor": .string("abc")]),
+                        "state": .object([
+                            "cursor": .string("abc"),
+                            "uid": .string("stale-uid"),
+                            SourceRegistry.sharedFiltersKey: .object(["sort": .string("new")]),
+                        ]),
                     ]),
                     "secrets": .object(["token": .string("tok123")]),
                     "cookies": .object([:]),
@@ -714,7 +760,6 @@ struct BackupRepositoryTests {
         let appZip = try ZIPArchive.write(entries: [
             (path: "backup.json", data: try flutterAppPayload.encodeData())
         ])
-        let appEnc = try BackupEncryption.encrypt(appZip, password: "flutter-password", iterations: 100)
 
         let db2 = try InMemoryOhoDatabase()
         let prefs2 = InMemoryPreferencesStore()
@@ -731,16 +776,20 @@ struct BackupRepositoryTests {
         )
         let backup2 = BackupRepository(backupStore: db2.backup, preferencesStore: prefs2, sourceRepository: sources2)
         let appSummary = try await backup2.restore(
-            data: appEnc,
-            password: "flutter-password",
-            mode: .overwrite,
-            iterations: 100
+            data: appZip,
+            mode: .overwrite
         )
         #expect(appSummary.kind == .app)
         #expect(appSummary.comics == 1)
         #expect(appSummary.sources == 1)
         #expect(await prefs2.getBool(.downloadsWifiOnly) == true)
         #expect(try await sources2.listInstalled().map(\.manifest.id) == ["fl-src"])
+        #expect(try await registry2.loadSettings(sourceId: "fl-src")["server"] == .string("https://fl.example"))
+        #expect(try await registry2.loadSettings(sourceId: "fl-src")["apiKey"] == nil)
+        #expect(try await registry2.secretsStore.exportSource(sourceId: "fl-src").isEmpty)
+        #expect(try await registry2.loadState(sourceId: "fl-src")["uid"] == nil)
+        #expect(try await registry2.loadState(sourceId: "fl-src")["cursor"] == nil)
+        #expect(try await registry2.loadSharedFilters(sourceId: "fl-src") == ["sort": .string("new")])
         await sources2.close()
     }
 

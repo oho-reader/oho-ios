@@ -3,7 +3,7 @@ import Testing
 
 @testable import OhoCore
 
-@Suite("Crypto, BackupEncryption, ZIPArchive & ComicInfoXML")
+@Suite("Crypto, ZIPArchive & ComicInfoXML")
 struct CryptoArchiveTests {
     private func hex(_ data: Data) throws -> String {
         try CryptoEncoding.decode(data, encoding: .hex)
@@ -178,35 +178,6 @@ struct CryptoArchiveTests {
             try CryptoEncoding.encode("YWJj==", encoding: .base64)
         }
         #expect(try CryptoEncoding.encode("YWJj", encoding: .base64) == Data("abc".utf8))
-    }
-
-    // MARK: - BackupEncryption
-
-    @Test("BackupEncryption roundtrip, header check, and tamper rejection")
-    func backupEncryptionRoundtrip() throws {
-        let payload = Data("{\"comics\":[1,2,3]}".utf8)
-        let password = "correct-horse-battery"
-        let encrypted = try BackupEncryption.encrypt(payload, password: password, iterations: 100)
-
-        #expect(BackupEncryption.isEncrypted(encrypted))
-        #expect(encrypted.prefix(7) == Data([0x4F, 0x48, 0x4F, 0x45, 0x4E, 0x43, 0x01]))
-        #expect(encrypted.count == 35 + payload.count + 16)
-
-        let decrypted = try BackupEncryption.decrypt(encrypted, password: password, iterations: 100)
-        #expect(decrypted == payload)
-
-        #expect(throws: BackupEncryptionError.invalidPasswordLength) {
-            try BackupEncryption.encrypt(payload, password: "short", iterations: 100)
-        }
-        #expect(throws: BackupEncryptionError.authenticationFailed) {
-            try BackupEncryption.decrypt(encrypted, password: "wrong-password-123", iterations: 100)
-        }
-
-        var tampered = encrypted
-        tampered[40] ^= 0xFF
-        #expect(throws: BackupEncryptionError.authenticationFailed) {
-            try BackupEncryption.decrypt(tampered, password: password, iterations: 100)
-        }
     }
 
     // MARK: - ZIPArchive

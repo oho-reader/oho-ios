@@ -53,7 +53,6 @@ public struct BackupSummary: Sendable, Codable, Equatable, Hashable {
 
 public enum BackupError: Error, Sendable, Equatable, CustomStringConvertible {
     case archiveTooLarge(limitBytes: Int, actualBytes: Int)
-    case missingPassword
     case invalidArchive(String)
     case unsupportedVersion(Int)
 
@@ -61,8 +60,6 @@ public enum BackupError: Error, Sendable, Equatable, CustomStringConvertible {
         switch self {
         case .archiveTooLarge(let limit, let actual):
             return "Backup size \(actual) exceeds limit \(limit)"
-        case .missingPassword:
-            return "Password is required for encrypted backup"
         case .invalidArchive(let message):
             return "Invalid backup archive: \(message)"
         case .unsupportedVersion(let version):
@@ -133,10 +130,11 @@ private struct BackupEnvelope: Sendable, Codable {
 
 // MARK: - BackupRepository
 
-/// Exports, inspects, and restores `.ohobackup` (encrypted ZIP) and `.ohofavorites` (plain ZIP) archives.
+/// Exports, inspects, and restores `.ohobackup` and `.ohofavorites` (plain ZIP) archives.
 public actor BackupRepository {
     public static let maxArchiveBytes = 32 * 1024 * 1024
     public static let manifestEntryPath = "backup.json"
+    private static let legacyEncryptedMagic = Data([0x4F, 0x48, 0x4F, 0x45, 0x4E, 0x43, 0x01])
 
     public let backupStore: any BackupStoreProtocol
     public let preferencesStore: any PreferencesStore
@@ -163,8 +161,6 @@ public actor BackupRepository {
 
     public func export(
         kind: BackupKind,
-        password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations,
         now: Date = Date()
     ) async throws -> Data {
         do {
@@ -176,9 +172,6 @@ public actor BackupRepository {
 
             switch kind {
             case .app:
-                guard let password, !password.isEmpty else {
-                    throw BackupError.missingPassword
-                }
                 database = fullDatabase
                 preferences = await preferencesStore.exportBackup()
                 if let sourceRepository {
@@ -219,20 +212,10 @@ public actor BackupRepository {
                 sourceRepositories: sourceRepoEntries
             )
             let jsonData = try payload.encodeData()
-            let zipData = try ZIPArchive.write(
+            let output = try ZIPArchive.write(
                 entries: [(path: Self.manifestEntryPath, data: jsonData)],
                 codec: deflateCodec
             )
-
-            let output: Data
-            if kind == .app {
-                guard let password else {
-                    throw BackupError.missingPassword
-                }
-                output = try BackupEncryption.encrypt(zipData, password: password, iterations: iterations)
-            } else {
-                output = zipData
-            }
 
             if output.count > Self.maxArchiveBytes {
                 throw BackupError.archiveTooLarge(limitBytes: Self.maxArchiveBytes, actualBytes: output.count)
@@ -256,12 +239,10 @@ public actor BackupRepository {
     }
 
     public func inspect(
-        data: Data,
-        password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations
+        data: Data
     ) async throws -> BackupSummary {
         do {
-            let envelope = try decodeEnvelope(data: data, password: password, iterations: iterations)
+            let envelope = try decodeEnvelope(data: data)
             return envelope.makeSummary()
         } catch {
             await log?.error(
@@ -277,14 +258,12 @@ public actor BackupRepository {
     @discardableResult
     public func restore(
         data: Data,
-        password: String? = nil,
-        mode: BackupRestoreMode,
-        iterations: Int = BackupEncryption.defaultIterations
+        mode: BackupRestoreMode
     ) async throws -> BackupSummary {
         let modeLabel = mode == .overwrite ? "overwrite" : "merge"
         let envelope: BackupEnvelope
         do {
-            envelope = try decodeEnvelope(data: data, password: password, iterations: iterations)
+            envelope = try decodeEnvelope(data: data)
         } catch {
             await log?.error(
                 tag: "backup",
@@ -416,24 +395,16 @@ public actor BackupRepository {
     // MARK: - Helpers
 
     private func decodeEnvelope(
-        data: Data,
-        password: String?,
-        iterations: Int
+        data: Data
     ) throws -> BackupEnvelope {
         if data.count > Self.maxArchiveBytes {
             throw BackupError.archiveTooLarge(limitBytes: Self.maxArchiveBytes, actualBytes: data.count)
         }
-        let zipData: Data
-        if BackupEncryption.isEncrypted(data) {
-            guard let password, !password.isEmpty else {
-                throw BackupError.missingPassword
-            }
-            zipData = try BackupEncryption.decrypt(data, password: password, iterations: iterations)
-        } else {
-            zipData = data
+        if data.starts(with: Self.legacyEncryptedMagic) {
+            throw BackupError.invalidArchive("不再支持旧版加密备份，请重新导出备份")
         }
         let entries = try ZIPArchive.read(
-            zipData,
+            data,
             codec: deflateCodec,
             maxTotalUncompressedBytes: Self.maxArchiveBytes,
             maxEntries: 64
@@ -446,7 +417,7 @@ public actor BackupRepository {
             let root = parsed.objectValue,
             root["type"]?.stringValue != nil
         {
-            return try Self.decodePortableBackup(root: root, encrypted: BackupEncryption.isEncrypted(data))
+            return try Self.decodePortableBackup(root: root)
         }
 
         let decoder = JSONDecoder()
@@ -617,21 +588,12 @@ public actor BackupRepository {
 
         if kind == .app {
             let sourcesJSON: [JSONValue] = sources.map { entry in
-                var settingRows: [JSONValue] = entry.settings.map { key, value in
+                let settingRows: [JSONValue] = entry.settings.map { key, value in
                     .object([
                         "key": .string(key),
                         "value": value,
                         "secret": .bool(false),
                     ])
-                }
-                for secretKey in entry.secrets.keys where entry.settings[secretKey] == nil {
-                    settingRows.append(
-                        .object([
-                            "key": .string(secretKey),
-                            "value": .null,
-                            "secret": .bool(true),
-                        ])
-                    )
                 }
                 var sourceObj: [String: JSONValue] = [
                     "script": .string(entry.script),
@@ -641,8 +603,6 @@ public actor BackupRepository {
                         "settings": .array(settingRows),
                         "state": .object(entry.state),
                     ]),
-                    "secrets": .object(entry.secrets.mapValues { .string($0) }),
-                    "cookies": .object([:]),
                 ]
                 if let repositoryUrl = entry.repositoryUrl {
                     sourceObj["repositoryUrl"] = .string(repositoryUrl)
@@ -659,8 +619,7 @@ public actor BackupRepository {
     }
 
     private static func decodePortableBackup(
-        root: [String: JSONValue],
-        encrypted: Bool
+        root: [String: JSONValue]
     ) throws -> BackupEnvelope {
         let kind: BackupKind
         switch root["type"]?.stringValue {
@@ -686,9 +645,6 @@ public actor BackupRepository {
         let preferences = root["preferences"]?.objectValue ?? [:]
         let rawSources = root["sources"]?.arrayValue ?? []
         let rawSourceRepos = root["sourceRepositories"]?.arrayValue ?? []
-        if !encrypted && !rawSources.isEmpty {
-            throw BackupError.invalidArchive("漫画源和登录信息必须使用加密备份")
-        }
         if kind == .favorites && (!preferences.isEmpty || !rawSources.isEmpty || !rawSourceRepos.isEmpty) {
             throw BackupError.invalidArchive("收藏文件不能包含应用设置或漫画源")
         }
@@ -932,17 +888,10 @@ public actor BackupRepository {
                         settingsMap[key] = value
                     }
                 }
-                if let rawStateValues = stateContainer["state"]?.objectValue {
-                    stateMap = rawStateValues
-                }
-            }
-
-            var secretsMap: [String: String] = [:]
-            if let rawSecrets = obj["secrets"]?.objectValue {
-                for (k, v) in rawSecrets {
-                    if let str = v.stringValue {
-                        secretsMap[k] = str
-                    }
+                if let rawStateValues = stateContainer["state"]?.objectValue,
+                    let sharedFilters = rawStateValues[SourceRegistry.sharedFiltersKey]
+                {
+                    stateMap[SourceRegistry.sharedFiltersKey] = sharedFilters
                 }
             }
 
@@ -969,9 +918,7 @@ public actor BackupRepository {
                     sortOrder: order,
                     repositoryUrl: repositoryUrl,
                     settings: settingsMap,
-                    state: stateMap,
-                    secrets: secretsMap,
-                    cookies: []
+                    state: stateMap
                 )
             )
         }
@@ -1026,8 +973,6 @@ public actor BackupCoordinator {
 
     public func exportBackup(
         kind: BackupKind,
-        password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations,
         now: Date = Date()
     ) async throws -> Data {
         if let onBeforeExport {
@@ -1035,39 +980,27 @@ public actor BackupCoordinator {
         }
         return try await repository.export(
             kind: kind,
-            password: password,
-            iterations: iterations,
             now: now
         )
     }
 
     public func inspectBackup(
-        data: Data,
-        password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations
+        data: Data
     ) async throws -> BackupSummary {
-        try await repository.inspect(
-            data: data,
-            password: password,
-            iterations: iterations
-        )
+        try await repository.inspect(data: data)
     }
 
     @discardableResult
     public func restoreBackup(
         data: Data,
-        password: String? = nil,
-        mode: BackupRestoreMode,
-        iterations: Int = BackupEncryption.defaultIterations
+        mode: BackupRestoreMode
     ) async throws -> BackupSummary {
         if let onBeforeRestore {
             await onBeforeRestore()
         }
         let summary = try await repository.restore(
             data: data,
-            password: password,
-            mode: mode,
-            iterations: iterations
+            mode: mode
         )
         if let onAfterRestore {
             await onAfterRestore(summary)

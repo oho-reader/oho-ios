@@ -48,8 +48,6 @@ public struct SourceBackupEntry: Sendable, Codable, Equatable {
     public let repositoryUrl: String?
     public let settings: [String: JSONValue]
     public let state: [String: JSONValue]
-    public let secrets: [String: String]
-    public let cookies: [StoredCookie]
 
     public init(
         id: String,
@@ -59,9 +57,7 @@ public struct SourceBackupEntry: Sendable, Codable, Equatable {
         sortOrder: Int = 0,
         repositoryUrl: String? = nil,
         settings: [String: JSONValue] = [:],
-        state: [String: JSONValue] = [:],
-        secrets: [String: String] = [:],
-        cookies: [StoredCookie] = []
+        state: [String: JSONValue] = [:]
     ) {
         self.id = id
         self.manifestJson = manifestJson
@@ -71,8 +67,6 @@ public struct SourceBackupEntry: Sendable, Codable, Equatable {
         self.repositoryUrl = repositoryUrl
         self.settings = settings
         self.state = state
-        self.secrets = secrets
-        self.cookies = cookies
     }
 }
 
@@ -711,10 +705,18 @@ public actor SourceRepository {
             let scriptURL = try validatedScriptURL(name: record.scriptName)
             let scriptData = (try? Data(contentsOf: scriptURL)) ?? Data()
             let script = String(data: scriptData, encoding: .utf8) ?? ""
-            let settings = try await registry.loadSettings(sourceId: record.id)
-            let state = try await registry.loadState(sourceId: record.id)
-            let secrets = try await registry.secretsStore.exportSource(sourceId: record.id)
-            let cookies = await cookieJar(for: record.id).exportCookies()
+            let storedSettings = try await registry.sourcesStore.loadSettings(sourceId: record.id)
+            var settings: [String: JSONValue] = [:]
+            for item in storedSettings where !item.secret {
+                if let raw = item.valueJson {
+                    settings[item.key] = (try? JSONValue.parse(string: raw)) ?? .string(raw)
+                }
+            }
+            let fullState = try await registry.loadState(sourceId: record.id)
+            var state: [String: JSONValue] = [:]
+            if let sharedFilters = fullState[SourceRegistry.sharedFiltersKey] {
+                state[SourceRegistry.sharedFiltersKey] = sharedFilters
+            }
             entries.append(
                 SourceBackupEntry(
                     id: record.id,
@@ -724,9 +726,7 @@ public actor SourceRepository {
                     sortOrder: record.sortOrder,
                     repositoryUrl: record.repositoryUrl,
                     settings: settings,
-                    state: state,
-                    secrets: secrets,
-                    cookies: cookies
+                    state: state
                 )
             )
         }
@@ -736,9 +736,11 @@ public actor SourceRepository {
     public func restoreBackups(_ entries: [SourceBackupEntry], mode: BackupRestoreMode) async throws {
         try await initialize()
         if mode == .overwrite {
-            let current = try await registry.listSources()
-            for record in current {
-                try await remove(sourceId: record.id)
+            var idsToClear = Set(try await registry.listSources().map(\.id))
+            idsToClear.formUnion(entries.map(\.id))
+            idsToClear.formUnion(cookieJars.keys)
+            for id in idsToClear {
+                try await remove(sourceId: id)
             }
         }
         for entry in entries {
@@ -772,27 +774,22 @@ public actor SourceRepository {
             if let instance = instances.removeValue(forKey: entry.id) {
                 await instance.close()
             }
-            for (key, value) in entry.settings {
-                let isSecret = entry.secrets[key] != nil
-                if !isSecret {
-                    try await registry.sourcesStore.saveSetting(
-                        sourceId: entry.id,
-                        key: key,
-                        value: value,
-                        secret: false
-                    )
-                }
+            let existingSettings = try await registry.sourcesStore.loadSettings(sourceId: entry.id)
+            let secretSettingKeys = Set(existingSettings.filter(\.secret).map(\.key))
+            for (key, value) in entry.settings where !secretSettingKeys.contains(key) {
+                try await registry.sourcesStore.saveSetting(
+                    sourceId: entry.id,
+                    key: key,
+                    value: value,
+                    secret: false
+                )
             }
-            for (key, value) in entry.secrets {
-                try await registry.secretsStore.set(sourceId: entry.id, key: key, value: value)
-                try await registry.sourcesStore.saveSetting(sourceId: entry.id, key: key, value: nil, secret: true)
-            }
-            for (key, value) in entry.state {
-                try await registry.saveState(sourceId: entry.id, key: key, value: value)
-            }
-            if !entry.cookies.isEmpty {
-                let jar = cookieJar(for: entry.id)
-                await jar.importCookies(entry.cookies)
+            if let sharedFilters = entry.state[SourceRegistry.sharedFiltersKey] {
+                try await registry.saveState(
+                    sourceId: entry.id,
+                    key: SourceRegistry.sharedFiltersKey,
+                    value: sharedFilters
+                )
             }
         }
     }
@@ -820,7 +817,7 @@ public actor SourceRepository {
         return cookiesDirectory.appendingPathComponent("\(safeName).json")
     }
 
-    private func cookieJar(for sourceId: String) -> CookieJar {
+    func cookieJar(for sourceId: String) -> CookieJar {
         if let existing = cookieJars[sourceId] {
             return existing
         }

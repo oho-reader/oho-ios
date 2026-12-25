@@ -613,8 +613,6 @@ public actor BackupViewModel {
 
     public func exportBackup(
         kind: BackupKind,
-        password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations,
         now: Date = Date()
     ) async throws -> Data {
         isBusy = true
@@ -625,15 +623,11 @@ public actor BackupViewModel {
             if let backupCoordinator {
                 data = try await backupCoordinator.exportBackup(
                     kind: kind,
-                    password: password,
-                    iterations: iterations,
                     now: now
                 )
             } else {
                 data = try await backupRepository.export(
                     kind: kind,
-                    password: password,
-                    iterations: iterations,
                     now: now
                 )
             }
@@ -646,9 +640,7 @@ public actor BackupViewModel {
     }
 
     public func inspectBackup(
-        data: Data,
-        password: String? = nil,
-        iterations: Int = BackupEncryption.defaultIterations
+        data: Data
     ) async throws -> BackupSummary {
         isBusy = true
         lastError = nil
@@ -656,17 +648,9 @@ public actor BackupViewModel {
         do {
             let summary: BackupSummary
             if let backupCoordinator {
-                summary = try await backupCoordinator.inspectBackup(
-                    data: data,
-                    password: password,
-                    iterations: iterations
-                )
+                summary = try await backupCoordinator.inspectBackup(data: data)
             } else {
-                summary = try await backupRepository.inspect(
-                    data: data,
-                    password: password,
-                    iterations: iterations
-                )
+                summary = try await backupRepository.inspect(data: data)
             }
             lastSummary = summary
             return summary
@@ -679,9 +663,7 @@ public actor BackupViewModel {
     @discardableResult
     public func restoreBackup(
         data: Data,
-        password: String? = nil,
-        mode: BackupRestoreMode,
-        iterations: Int = BackupEncryption.defaultIterations
+        mode: BackupRestoreMode
     ) async throws -> BackupSummary {
         isBusy = true
         lastError = nil
@@ -691,16 +673,12 @@ public actor BackupViewModel {
             if let backupCoordinator {
                 summary = try await backupCoordinator.restoreBackup(
                     data: data,
-                    password: password,
-                    mode: mode,
-                    iterations: iterations
+                    mode: mode
                 )
             } else {
                 summary = try await backupRepository.restore(
                     data: data,
-                    password: password,
-                    mode: mode,
-                    iterations: iterations
+                    mode: mode
                 )
             }
             lastSummary = summary
