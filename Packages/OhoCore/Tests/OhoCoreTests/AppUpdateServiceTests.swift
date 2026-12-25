@@ -25,7 +25,7 @@ struct AppUpdateServiceTests {
         let payload = """
             {
               "tag_name": "v0.0.2",
-              "html_url": "https://github.com/windytiany/oho-ios/releases/tag/v0.0.2",
+              "html_url": "https://github.com/oho-reader/oho-ios/releases/tag/v0.0.2",
               "body": "Bug fixes and improvements"
             }
             """

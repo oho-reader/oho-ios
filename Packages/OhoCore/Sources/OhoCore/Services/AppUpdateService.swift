@@ -138,10 +138,10 @@ public enum AppUpdateError: Error, LocalizedError, Sendable, Equatable {
 /// Checks GitHub Releases for newer versions of Oho iOS.
 public actor AppUpdateService {
     public static let defaultLatestReleaseAPIURL = URL(
-        string: "https://api.github.com/repos/windytiany/oho-ios/releases/latest"
+        string: "https://api.github.com/repos/oho-reader/oho-ios/releases/latest"
     )!
     public static let defaultLatestReleasePageURL = URL(
-        string: "https://github.com/windytiany/oho-ios/releases/latest"
+        string: "https://github.com/oho-reader/oho-ios/releases/latest"
     )!
     public static let maxResponseBytes = 1024 * 1024
 
