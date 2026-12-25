@@ -32,39 +32,51 @@ public struct ComicDetailView: View {
         _state = State(initialValue: ComicDetailViewModel.State(identity: identity, initialSummary: initialSummary))
     }
 
+    private var shouldShowSkeleton: Bool {
+        !state.hasLoaded && state.error == nil
+    }
+
     public var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                headerSection
-                if state.areActionsReady {
-                    actionButtonsRow
-                } else {
-                    Color.clear
-                        .frame(height: 36)
-                        .accessibilityHidden(true)
+            if shouldShowSkeleton {
+                ComicDetailSkeletonView(isLocal: identity.source == "local")
+                    .padding(16)
+                    .transition(.opacity)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    headerSection
+                    if state.areActionsReady {
+                        actionButtonsRow
+                    } else {
+                        Color.clear
+                            .frame(height: 36)
+                            .accessibilityHidden(true)
+                    }
+                    primaryButtonsRow
+                    if let historyEntry = state.historyEntry {
+                        lastReadPill(historyEntry)
+                    }
+                    if let description = state.details?.description,
+                        !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    {
+                        descriptionSection(description)
+                    }
+                    metadataSection
+                    chaptersSection
+                    if state.canThumbnails && (!state.thumbnails.isEmpty || state.hasMoreThumbnails) {
+                        thumbnailsSection
+                    }
+                    if state.canRecommendations && !state.recommendations.isEmpty {
+                        recommendationsSection
+                    }
                 }
-                primaryButtonsRow
-                if let historyEntry = state.historyEntry {
-                    lastReadPill(historyEntry)
-                }
-                if let description = state.details?.description,
-                    !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                {
-                    descriptionSection(description)
-                }
-                metadataSection
-                chaptersSection
-                if state.canThumbnails && (!state.thumbnails.isEmpty || state.hasMoreThumbnails) {
-                    thumbnailsSection
-                }
-                if state.canRecommendations && !state.recommendations.isEmpty {
-                    recommendationsSection
-                }
+                .padding(16)
+                .transition(.opacity)
             }
-            .padding(16)
         }
+        .animation(.easeInOut(duration: 0.2), value: shouldShowSkeleton)
         .background(Color(.systemBackground))
-        .navigationTitle(showNavTitle ? state.summary.title : "")
+        .navigationTitle(showNavTitle && !shouldShowSkeleton ? state.summary.title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -896,6 +908,167 @@ private struct ThumbnailTileView: View {
             CoverMemoryCache.shared.store(decoded, forKey: key)
             image = decoded
             loadedKey = key
+        }
+    }
+}
+
+// MARK: - Detail Skeleton
+
+private struct ComicDetailSkeletonView: View {
+    let isLocal: Bool
+
+    private let actionChipWidths: [CGFloat] = [84, 72, 72, 68]
+    private let metadataChipWidths: [CGFloat] = [68, 86, 74, 94, 62, 80]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Header: cover + title / subtitle / source lines
+            HStack(alignment: .top, spacing: 16) {
+                skeletonBlock(cornerRadius: 12)
+                    .frame(width: 104, height: 148)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    skeletonBlock(cornerRadius: 6)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 22)
+                    skeletonBlock(cornerRadius: 6)
+                        .frame(width: 150, height: 22)
+                    skeletonBlock(cornerRadius: 5)
+                        .frame(width: 116, height: 15)
+                        .padding(.top, 2)
+                    skeletonBlock(cornerRadius: 4)
+                        .frame(width: 72, height: 13)
+                }
+                Spacer(minLength: 0)
+            }
+
+            // Action capsules
+            JustifiedFlowLayout(spacing: 8, justifyRows: false) {
+                ForEach(Array(actionChipWidths.enumerated()), id: \.offset) { _, width in
+                    Capsule()
+                        .fill(Color(.secondarySystemFill))
+                        .frame(width: width, height: 34)
+                }
+            }
+
+            // Primary buttons
+            HStack(spacing: 12) {
+                if !isLocal {
+                    Capsule()
+                        .fill(Color(.secondarySystemFill))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                }
+                Capsule()
+                    .fill(Color(.secondarySystemFill))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+            }
+
+            // Description section
+            VStack(alignment: .leading, spacing: 8) {
+                Divider()
+                    .padding(.top, 4)
+                skeletonBlock(cornerRadius: 6)
+                    .frame(width: 48, height: 22)
+                skeletonBlock(cornerRadius: 5)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 14)
+                skeletonBlock(cornerRadius: 5)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 14)
+                skeletonBlock(cornerRadius: 5)
+                    .frame(width: 210, height: 14)
+            }
+
+            // Metadata section
+            VStack(alignment: .leading, spacing: 10) {
+                Divider()
+                    .padding(.top, 4)
+                skeletonBlock(cornerRadius: 6)
+                    .frame(width: 48, height: 22)
+                skeletonBlock(cornerRadius: 4)
+                    .frame(width: 44, height: 14)
+                JustifiedFlowLayout(spacing: 8, runSpacing: 8, justifyRows: false) {
+                    ForEach(Array(metadataChipWidths.enumerated()), id: \.offset) { _, width in
+                        skeletonBlock(cornerRadius: 10)
+                            .frame(width: width, height: 32)
+                    }
+                }
+            }
+
+            // Chapters section
+            VStack(alignment: .leading, spacing: 10) {
+                Divider()
+                    .padding(.top, 4)
+                HStack {
+                    skeletonBlock(cornerRadius: 6)
+                        .frame(width: 96, height: 22)
+                    Spacer()
+                    skeletonBlock(cornerRadius: 5)
+                        .frame(width: 24, height: 20)
+                }
+                VStack(spacing: 8) {
+                    ForEach(0..<4, id: \.self) { _ in
+                        HStack(spacing: 8) {
+                            skeletonBlock(cornerRadius: 10)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 40)
+                            skeletonBlock(cornerRadius: 10)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 40)
+                        }
+                    }
+                }
+            }
+        }
+        .modifier(SkeletonShimmerModifier())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在加载漫画详情")
+    }
+
+    private func skeletonBlock(cornerRadius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Color(.secondarySystemFill))
+    }
+}
+
+private struct SkeletonShimmerModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isAnimating = false
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content
+                .overlay {
+                    GeometryReader { proxy in
+                        let width = max(proxy.size.width, 1)
+                        let highlight = Color.white.opacity(colorScheme == .dark ? 0.16 : 0.55)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: highlight, location: 0.5),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(width: width * 0.75)
+                        .offset(x: isAnimating ? width * 1.25 : -width * 0.9)
+                        .animation(
+                            .linear(duration: 1.35).repeatForever(autoreverses: false),
+                            value: isAnimating
+                        )
+                    }
+                    .allowsHitTesting(false)
+                }
+                .mask(content)
+                .onAppear {
+                    isAnimating = true
+                }
         }
     }
 }

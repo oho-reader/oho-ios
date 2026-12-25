@@ -33,6 +33,7 @@ public actor ComicDetailViewModel {
         public var sourceName: String
         public var sourceDisplay: SourceDisplay?
         public var isLoading: Bool
+        public var hasLoaded: Bool
         public var error: String?
 
         public init(
@@ -65,6 +66,7 @@ public actor ComicDetailViewModel {
             self.sourceName = ""
             self.sourceDisplay = nil
             self.isLoading = false
+            self.hasLoaded = false
             self.error = nil
         }
 
@@ -155,7 +157,10 @@ public actor ComicDetailViewModel {
             try await applyDetails(loaded)
             await refreshMembershipFlags()
             await refreshHistory()
-            updateState { $0.isLoading = false }
+            updateState {
+                $0.isLoading = false
+                $0.hasLoaded = true
+            }
         } catch {
             updateState {
                 $0.error = "\(error)"
@@ -175,7 +180,10 @@ public actor ComicDetailViewModel {
             try await applyDetails(loaded)
             await refreshMembershipFlags()
             await refreshHistory()
-            updateState { $0.isLoading = false }
+            updateState {
+                $0.isLoading = false
+                $0.hasLoaded = true
+            }
         } catch {
             updateState {
                 $0.error = "\(error)"

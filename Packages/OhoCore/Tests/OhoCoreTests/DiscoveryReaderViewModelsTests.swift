@@ -653,9 +653,11 @@ struct DiscoveryReaderViewModelsTests {
         var iterator = stream.makeAsyncIterator()
         let initialSnapshot = await iterator.next()
         #expect(initialSnapshot?.allChapters.isEmpty == true)
+        #expect(initialSnapshot?.hasLoaded == false)
 
         await vm.load()
         let loadedState = await vm.state
+        #expect(loadedState.hasLoaded == true)
         #expect(loadedState.allChapters.count == 12)
         #expect(loadedState.visibleChapters.count == 10)
         #expect(loadedState.canExpandChapters == true)
