@@ -69,7 +69,7 @@ struct RemoteSourceRepositoryTests {
     @Test("URL, relative path, and SemVer validation")
     func validationRules() throws {
         let https = try RemoteSourceValidation.validateRepositoryIndexURL(
-            "https://raw.githubusercontent.com/windytiany/oho-sources/main/index.json"
+            "https://raw.githubusercontent.com/oho-reader/oho-sources/main/index.json"
         )
         #expect(https.scheme == "https")
         _ = try RemoteSourceValidation.validateRepositoryIndexURL("http://localhost:8080/index.json")
