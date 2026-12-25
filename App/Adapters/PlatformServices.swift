@@ -125,8 +125,12 @@ public actor KeychainSourceSecrets: SourceSecretsStore {
 /// Combined `AppPrivacyService` and `BiometricAuthService` using `LocalAuthentication`
 /// and `UserDefaults` for the device-local lock flag.
 public actor BiometricAppPrivacy: AppPrivacyService, BiometricAuthService {
-    private static let enabledKey = "oho.privacy.appLockEnabled"
+    public static let enabledKey = "oho.privacy.appLockEnabled"
     private let defaults: UserDefaults
+
+    public static var isPersistedEnabled: Bool {
+        UserDefaults.standard.bool(forKey: enabledKey)
+    }
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

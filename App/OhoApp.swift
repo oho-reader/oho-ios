@@ -40,6 +40,9 @@ final class AppBootstrapController: ObservableObject {
     }
 
     init() {
+        let persistedLock = BiometricAppPrivacy.isPersistedEnabled
+        isPrivacyLockEnabled = persistedLock
+        isLocked = persistedLock
         createContainer()
     }
 
@@ -94,11 +97,17 @@ final class AppBootstrapController: ObservableObject {
                 startForegroundTasks(container: container)
             }
         case .inactive:
+            isPrivacyLockEnabled = BiometricAppPrivacy.isPersistedEnabled
             Task {
                 await refreshLockState()
             }
         case .background:
             stopForegroundTasks()
+            let lockEnabled = BiometricAppPrivacy.isPersistedEnabled
+            isPrivacyLockEnabled = lockEnabled
+            if lockEnabled {
+                isLocked = true
+            }
             Task {
                 await container.appLockRepository.setBackgrounded(true)
                 await refreshLockState()
@@ -202,7 +211,7 @@ struct AppBootstrapView: View {
     var body: some View {
         let accent = OhoTheme.accentColor(for: bootstrap.themeState.palette)
         Group {
-            if let container = bootstrap.container, container.isReady {
+            if let container = bootstrap.container, container.isReady, !bootstrap.isStarting {
                 AppLockGateView(bootstrap: bootstrap) {
                     AppShellView()
                         .environmentObject(container)
@@ -290,24 +299,26 @@ struct AppLockGateView<Content: View>: View {
     @ObservedObject var bootstrap: AppBootstrapController
     @ViewBuilder let content: () -> Content
 
+    private var isObscured: Bool {
+        bootstrap.isLocked || shouldShowPrivacyVeil
+    }
+
     var body: some View {
         ZStack {
             content()
-                .allowsHitTesting(!bootstrap.isLocked)
-                .accessibilityHidden(bootstrap.isLocked || shouldShowPrivacyVeil)
+                .opacity(isObscured ? 0 : 1)
+                .allowsHitTesting(!isObscured)
+                .accessibilityHidden(isObscured)
 
             if shouldShowPrivacyVeil {
                 privacyVeil
-                    .transition(.opacity)
             }
 
             if bootstrap.isLocked {
                 lockScreen
-                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: bootstrap.isLocked)
-        .animation(.easeInOut(duration: 0.15), value: shouldShowPrivacyVeil)
+        .animation(isObscured ? nil : .easeInOut(duration: 0.2), value: isObscured)
         .task(id: bootstrap.isLocked) {
             if bootstrap.isLocked && scenePhase == .active && !bootstrap.isAuthenticating {
                 await bootstrap.unlock()
