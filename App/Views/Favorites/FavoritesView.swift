@@ -185,10 +185,20 @@ struct FavoritesView: View {
                 }
             }
         }
-        .sheet(isPresented: $showComicOrderSheet) {
+        .navigationDestination(isPresented: $showComicOrderSheet) {
             if case .local(let listId?) = mode {
-                let items = snapshot.inList(listId).map { ($0.identity.key, $0.title) }
-                FavoriteOrderView(title: "自定义排序", items: items) { orderedKeys in
+                let orderItems = snapshot.inList(listId).map { item -> FavoriteComicOrderItem in
+                    let summary = snapshot.summary(for: item)
+                    let history = historyByKey[item.identity.key]
+                    return FavoriteComicOrderItem(
+                        key: item.identity.key,
+                        summary: summary,
+                        addedDateText: Self.formatAddedDate(item.addedAt),
+                        sourceBadge: sourceNames[summary.sourceId] ?? summary.sourceId,
+                        progressBadge: history?.progressLabel
+                    )
+                }
+                FavoriteComicOrderView(title: "自定义排序", items: orderItems) { orderedKeys in
                     Task {
                         try? await localVM?.reorderComics(listId: listId, keys: orderedKeys)
                         await refreshLocalState()
