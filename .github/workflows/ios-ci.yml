@@ -164,7 +164,8 @@ jobs:
 
           git add project.yml
           git commit -m "chore(release): bump version to ${NEW_VERSION}"
-          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git checkout -- .
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
           git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
