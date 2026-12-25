@@ -419,7 +419,7 @@ struct FavoritesView: View {
     @ViewBuilder
     private var contentList: some View {
         switch mode {
-        case .local:
+        case .local(let listId):
             if displayedLocal.isEmpty && (!hasLoadedLocal || isLoading) {
                 ProgressView("加载中...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -430,6 +430,7 @@ struct FavoritesView: View {
                     localRow(item: item, summary: summary, history: history)
                 }
                 .listStyle(.plain)
+                .id(listId.map { "local:\($0)" } ?? "local:all")
             }
         case .network(let sourceId, _):
             if isShowingNetworkFolders {
@@ -985,7 +986,7 @@ struct FavoritesView: View {
                                 set: { _ in
                                     Task {
                                         try? await localVM?.toggleReadState(state)
-                                        await refreshLocalState()
+                                        await syncLocalStateFromViewModel()
                                     }
                                 }
                             ))
@@ -997,7 +998,7 @@ struct FavoritesView: View {
                         Button {
                             Task {
                                 try? await localVM?.setSort(sort)
-                                await refreshLocalState()
+                                await syncLocalStateFromViewModel()
                             }
                         } label: {
                             HStack {
@@ -1083,9 +1084,25 @@ struct FavoritesView: View {
         mode = .local(listId: listId)
         isSelecting = false
         selectedKeys.removeAll()
+        errorMessage = nil
         Task {
-            try? await localVM?.selectList(listId)
-            await refreshLocalState()
+            guard let localVM else { return }
+            if hasLoadedLocal {
+                let switched = await localVM.selectListInMemory(listId)
+                guard case .local(let activeListId) = mode, activeListId == listId else { return }
+                displayedLocal = switched.displayed
+                viewSettings = switched.viewSettings
+                try? await localVM.persistSelectedList(listId)
+                guard case .local(let latestListId) = mode, latestListId == listId else { return }
+                let refreshedView = await localVM.viewSettings
+                if refreshedView != viewSettings {
+                    displayedLocal = await localVM.displayedComics
+                    viewSettings = refreshedView
+                }
+            } else {
+                try? await localVM.selectList(listId)
+                await refreshLocalState()
+            }
         }
     }
 
@@ -1159,15 +1176,20 @@ struct FavoritesView: View {
         await networkVM?.loadSources()
     }
 
-    private func refreshLocalState() async {
+    private func syncLocalStateFromViewModel() async {
         guard let localVM else { return }
-        await localVM.load()
         snapshot = await localVM.snapshot
         displayedLocal = await localVM.displayedComics
         historyByKey = await localVM.historyByKey
         viewSettings = await localVM.viewSettings
         errorMessage = await localVM.error
         hasLoadedLocal = true
+    }
+
+    private func refreshLocalState() async {
+        guard let localVM else { return }
+        await localVM.load()
+        await syncLocalStateFromViewModel()
     }
 
     private func loadNetworkSource(sourceId: String) async {

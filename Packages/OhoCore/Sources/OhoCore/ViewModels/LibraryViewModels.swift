@@ -166,6 +166,7 @@ public actor FavoritesViewModel {
     public private(set) var historyByKey: [String: HistoryEntry] = [:]
     public private(set) var displays: [String: SourceDisplay] = [:]
     public private(set) var error: String?
+    private var viewSettingsByKey: [String: FavoriteViewSettings] = [:]
 
     public init(
         favoritesRepository: FavoritesRepository,
@@ -192,19 +193,47 @@ public actor FavoritesViewModel {
             if let currentId = selectedListId, !snapshot.lists.contains(where: { $0.id == currentId }) {
                 selectedListId = nil
             }
-            viewSettings = try await favoritesRepository.view(key: currentViewKey())
+            var cachedViews: [String: FavoriteViewSettings] = [:]
+            cachedViews["all"] = try await favoritesRepository.view(key: "all")
+            for list in snapshot.lists {
+                let key = "list:\(list.id)"
+                cachedViews[key] = try await favoritesRepository.view(key: key)
+            }
+            viewSettingsByKey = cachedViews
+            viewSettings = cachedViews[currentViewKey()] ?? FavoriteViewSettings()
             recomputeDisplayed()
         } catch {
             self.error = String(describing: error)
         }
     }
 
-    public func selectList(_ listId: Int?) async throws {
+    /// Switches the active folder purely in memory using cached snapshot and view settings
+    /// so UI folder switches render immediately without waiting on SQLite I/O.
+    public func selectListInMemory(_ listId: Int?) -> (displayed: [FavoriteComic], viewSettings: FavoriteViewSettings) {
         selectedListId = listId
-        try await favoritesRepository.rememberList(id: listId)
-        viewSettings = try await favoritesRepository.view(key: currentViewKey())
+        viewSettings = viewSettingsByKey[currentViewKey()] ?? FavoriteViewSettings()
         selection.clear()
         recomputeDisplayed()
+        return (displayedComics, viewSettings)
+    }
+
+    /// Persists the last-visited folder and ensures its view settings are hydrated if not cached.
+    public func persistSelectedList(_ listId: Int?) async throws {
+        try await favoritesRepository.rememberList(id: listId)
+        let key = listId.map { "list:\($0)" } ?? "all"
+        if viewSettingsByKey[key] == nil {
+            let loaded = try await favoritesRepository.view(key: key)
+            viewSettingsByKey[key] = loaded
+            if selectedListId == listId, viewSettings != loaded {
+                viewSettings = loaded
+                recomputeDisplayed()
+            }
+        }
+    }
+
+    public func selectList(_ listId: Int?) async throws {
+        _ = selectListInMemory(listId)
+        try await persistSelectedList(listId)
     }
 
     public func setSearchQuery(_ query: String) {
@@ -214,7 +243,9 @@ public actor FavoritesViewModel {
 
     public func setViewSettings(_ settings: FavoriteViewSettings) async throws {
         viewSettings = settings
-        try await favoritesRepository.saveView(key: currentViewKey(), settings: settings)
+        let key = currentViewKey()
+        viewSettingsByKey[key] = settings
+        try await favoritesRepository.saveView(key: key, settings: settings)
         recomputeDisplayed()
     }
 
