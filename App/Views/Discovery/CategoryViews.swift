@@ -202,6 +202,8 @@ public struct CategoryListView: View {
 
     @State private var showFilterSheet = false
     @State private var showSeekSheet = false
+    @State private var showJumpAlert = false
+    @State private var scrollToTopToken = 0
     @State private var isInlinePaginationVisible = false
     @State private var selectedComic: ComicSummary?
     @State private var openSearchQuery: String?
@@ -211,64 +213,73 @@ public struct CategoryListView: View {
     }
 
     public var body: some View {
-        List {
-            if (!hasLoaded || isLoading || pagination.isLoading) && items.isEmpty {
-                HStack {
-                    Spacer()
-                    ProgressView("加载中...")
-                    Spacer()
-                }
-                .listRowSeparator(.hidden)
-            } else if let errorMessage, items.isEmpty {
-                ContentUnavailableView {
-                    Label("加载失败", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("重试") {
-                        Task { await refresh() }
+        ScrollViewReader { proxy in
+            List {
+                if (!hasLoaded || isLoading || pagination.isLoading) && items.isEmpty {
+                    HStack {
+                        Spacer()
+                        ProgressView("加载中...")
+                        Spacer()
                     }
-                    .buttonStyle(.borderedProminent)
-                }
-                .listRowSeparator(.hidden)
-            } else {
-                ForEach(items, id: \.identity.key) { comic in
-                    Button {
-                        selectedComic = comic
-                    } label: {
-                        ComicRowView(comic: comic)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if pagination.shouldShowPaginationBar {
-                    ComicPaginationBarView(
-                        state: pagination,
-                        onPrevious: { Task { await previousPage() } },
-                        onNext: { Task { await nextPage() } },
-                        onJumpToPage: { page in Task { await jumpToPage(page) } },
-                        onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
-                    )
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .onAppear { isInlinePaginationVisible = true }
-                    .onDisappear { isInlinePaginationVisible = false }
+                } else if let errorMessage, items.isEmpty {
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(errorMessage)
+                    } actions: {
+                        Button("重试") {
+                            Task { await refresh() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(items, id: \.identity.key) { comic in
+                        Button {
+                            selectedComic = comic
+                        } label: {
+                            ComicRowView(comic: comic)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if pagination.shouldShowPaginationBar {
+                        ComicPaginationBarView(
+                            state: pagination,
+                            onPrevious: { Task { await previousPage() } },
+                            onNext: { Task { await nextPage() } },
+                            onJumpToPage: { page in Task { await jumpToPage(page) } },
+                            onRequestJump: { showJumpAlert = true },
+                            onOpenSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
+                        )
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear { isInlinePaginationVisible = true }
+                        .onDisappear { isInlinePaginationVisible = false }
+                    }
                 }
             }
+            .listStyle(.plain)
+            .refreshable {
+                await refresh()
+            }
+            .onChange(of: scrollToTopToken) { _, _ in
+                if let firstId = items.first?.identity.key {
+                    proxy.scrollTo(firstId, anchor: .top)
+                }
+            }
+            .smartFloatingPagination(
+                pagination: pagination,
+                isInlineBarVisible: isInlinePaginationVisible,
+                isJumpPresented: $showJumpAlert,
+                onPrevious: { Task { await previousPage() } },
+                onNext: { Task { await nextPage() } },
+                onJumpPage: { page in Task { await jumpToPage(page) } },
+                onSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
+            )
         }
-        .listStyle(.plain)
-        .refreshable {
-            await refresh()
-        }
-        .smartFloatingPagination(
-            pagination: pagination,
-            isInlineBarVisible: isInlinePaginationVisible,
-            onPrevious: { Task { await previousPage() } },
-            onNext: { Task { await nextPage() } },
-            onJumpPage: { page in Task { await jumpToPage(page) } },
-            onSeek: pagination.seek != nil ? { showSeekSheet = true } : nil
-        )
         .navigationTitle(entry.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -331,11 +342,7 @@ public struct CategoryListView: View {
                 ComicSeekSheet(
                     capabilities: seek,
                     onSeek: { request in
-                        Task {
-                            guard let vm = viewModel else { return }
-                            await vm.seek(request)
-                            await syncState(from: vm)
-                        }
+                        Task { await performSeek(request) }
                     }
                 )
             }
@@ -403,21 +410,39 @@ public struct CategoryListView: View {
     }
 
     private func nextPage() async {
-        guard let vm = viewModel else { return }
-        await vm.nextPage()
-        await syncState(from: vm)
+        await performPageTurn { vm in
+            await vm.nextPage()
+        }
     }
 
     private func previousPage() async {
-        guard let vm = viewModel else { return }
-        await vm.previousPage()
-        await syncState(from: vm)
+        await performPageTurn { vm in
+            await vm.previousPage()
+        }
     }
 
     private func jumpToPage(_ page: Int) async {
-        guard let vm = viewModel else { return }
-        await vm.jumpToPage(page)
+        await performPageTurn { vm in
+            await vm.jumpToPage(page)
+        }
+    }
+
+    private func performSeek(_ request: ComicSeekRequest) async {
+        await performPageTurn { vm in
+            await vm.seek(request)
+        }
+    }
+
+    private func performPageTurn(_ action: (CategoryListViewModel) async -> Void) async {
+        guard let vm = viewModel, !pagination.isLoading else { return }
+        pagination.isLoading = true
+        await action(vm)
         await syncState(from: vm)
+        if let err = errorMessage, !items.isEmpty {
+            container.notifications.error(err)
+        } else if errorMessage == nil {
+            scrollToTopToken += 1
+        }
     }
 
     private func syncState(from vm: CategoryListViewModel) async {

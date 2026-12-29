@@ -75,6 +75,8 @@ struct FavoritesView: View {
     @State private var isLoading = true
     @State private var hasLoadedLocal = false
     @State private var isInlineNetworkPaginationVisible = false
+    @State private var showNetworkJumpAlert = false
+    @State private var networkScrollToTopToken = 0
     @State private var pendingOpenAction: PendingFavoriteAction?
     @State private var isOpeningComic = false
 
@@ -510,33 +512,42 @@ struct FavoritesView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List {
-                        ForEach(filtered, id: \.key) { item in
-                            networkRow(item: item)
-                        }
+                    ScrollViewReader { proxy in
+                        List {
+                            ForEach(filtered, id: \.key) { item in
+                                networkRow(item: item)
+                            }
 
-                        if networkPagination.shouldShowPaginationBar {
-                            ComicPaginationBarView(
-                                pagination: networkPagination,
-                                onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
-                                onNext: { Task { await loadNetworkPage(direction: .next) } },
-                                onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
-                            )
-                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .onAppear { isInlineNetworkPaginationVisible = true }
-                            .onDisappear { isInlineNetworkPaginationVisible = false }
+                            if networkPagination.shouldShowPaginationBar {
+                                ComicPaginationBarView(
+                                    pagination: networkPagination,
+                                    onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
+                                    onNext: { Task { await loadNetworkPage(direction: .next) } },
+                                    onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } },
+                                    onRequestJump: { showNetworkJumpAlert = true }
+                                )
+                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .onAppear { isInlineNetworkPaginationVisible = true }
+                                .onDisappear { isInlineNetworkPaginationVisible = false }
+                            }
                         }
+                        .listStyle(.plain)
+                        .onChange(of: networkScrollToTopToken) { _, _ in
+                            if let firstId = filteredNetworkItems.first?.key {
+                                proxy.scrollTo(firstId, anchor: .top)
+                            }
+                        }
+                        .smartFloatingPagination(
+                            pagination: networkPagination,
+                            isInlineBarVisible: isInlineNetworkPaginationVisible,
+                            isJumpPresented: $showNetworkJumpAlert,
+                            onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
+                            onNext: { Task { await loadNetworkPage(direction: .next) } },
+                            onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
+                        )
                     }
-                    .listStyle(.plain)
-                    .smartFloatingPagination(
-                        pagination: networkPagination,
-                        isInlineBarVisible: isInlineNetworkPaginationVisible,
-                        onPrevious: { Task { await loadNetworkPage(direction: .previous) } },
-                        onNext: { Task { await loadNetworkPage(direction: .next) } },
-                        onJumpPage: { page in Task { await loadNetworkPage(direction: .jump(page)) } }
-                    )
                 }
             }
         }
@@ -1306,6 +1317,11 @@ struct FavoritesView: View {
             await networkVM.jumpToPage(page)
         }
         errorMessage = await networkVM.state.error
+        if let err = errorMessage, !filteredNetworkItems.isEmpty {
+            container.notifications.error(err)
+        } else if errorMessage == nil {
+            networkScrollToTopToken += 1
+        }
     }
 
     private func convertNetworkFolderToLocal(sourceId: String, folderId: String?, name: String) async {
