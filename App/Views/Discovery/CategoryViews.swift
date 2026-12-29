@@ -215,6 +215,14 @@ public struct CategoryListView: View {
     public var body: some View {
         ScrollViewReader { proxy in
             List {
+                if filteredCount > 0 && isLocalFilterEnabled {
+                    Section {
+                        FilteredItemsBannerView(count: filteredCount) {
+                            Task { await setLocalFilterEnabled(false) }
+                        }
+                    }
+                }
+
                 if (!hasLoaded || isLoading || pagination.isLoading) && items.isEmpty {
                     HStack {
                         Spacer()
@@ -323,7 +331,7 @@ public struct CategoryListView: View {
                 initialValues: filterValues,
                 showsLocalFilterToggle: true,
                 initialLocalFilterEnabled: isLocalFilterEnabled,
-                matchCount: filteredCount,
+                showsMatchCount: false,
                 onApply: { updated, localEnabled in
                     Task {
                         guard let vm = viewModel else { return }
@@ -443,6 +451,12 @@ public struct CategoryListView: View {
         } else if errorMessage == nil {
             scrollToTopToken += 1
         }
+    }
+
+    private func setLocalFilterEnabled(_ enabled: Bool) async {
+        guard let vm = viewModel else { return }
+        await vm.setLocalSearchFilterEnabled(enabled)
+        await syncState(from: vm)
     }
 
     private func syncState(from vm: CategoryListViewModel) async {

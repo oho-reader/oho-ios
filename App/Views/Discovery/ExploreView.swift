@@ -48,7 +48,7 @@ public struct ExploreView: View {
         .navigationTitle("探索")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarLeading) {
                 Button {
                     Task {
                         if let vm = viewModel, let key = selectedKey {
@@ -73,7 +73,7 @@ public struct ExploreView: View {
                     initialValues: entry.hasHome ? [:] : filterValues,
                     showsLocalFilterToggle: true,
                     initialLocalFilterEnabled: isLocalFilterEnabled,
-                    matchCount: filteredCount,
+                    showsMatchCount: false,
                     onApply: { updated, localEnabled in
                         Task {
                             await applyFilterSheet(
@@ -221,6 +221,13 @@ public struct ExploreView: View {
                 .padding(.top, 32)
             } else {
                 LazyVStack(alignment: .leading, spacing: 20) {
+                    if filteredCount > 0 && isLocalFilterEnabled {
+                        FilteredItemsBannerView(count: filteredCount) {
+                            Task { await setLocalFilterEnabled(false) }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+
                     ForEach(sections, id: \.id) { section in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
@@ -278,6 +285,14 @@ public struct ExploreView: View {
     private var listModeView: some View {
         ScrollViewReader { proxy in
             List {
+                if filteredCount > 0 && isLocalFilterEnabled {
+                    Section {
+                        FilteredItemsBannerView(count: filteredCount) {
+                            Task { await setLocalFilterEnabled(false) }
+                        }
+                    }
+                }
+
                 if (!hasLoadedPage || isLoading || pagination.isLoading) && items.isEmpty {
                     HStack {
                         Spacer()
@@ -420,6 +435,15 @@ public struct ExploreView: View {
             hasLoadedPage = true
             isLoading = pagination.isLoading
         }
+    }
+
+    private func setLocalFilterEnabled(_ enabled: Bool) async {
+        guard let vm = viewModel else { return }
+        await vm.setLocalSearchFilterEnabled(enabled)
+        isLocalFilterEnabled = await vm.isLocalSearchFilterEnabled
+        sections = await vm.currentSections
+        items = await vm.currentItems
+        filteredCount = await vm.currentFilteredCount
     }
 
     private func applyFilterSheet(

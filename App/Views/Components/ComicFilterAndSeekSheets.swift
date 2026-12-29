@@ -72,14 +72,34 @@ struct SourceFilterGroupsView: View {
     }
 }
 
-/// Renders local search-filter toggle and match count (matching Flutter's `ComicFilterOptions`).
-struct ComicFilterOptionsView: View {
-    @Binding var enabled: Bool
-    /// `nil` while the draft toggle no longer matches the currently applied state.
-    let matchCount: Int?
+/// Inline banner shown at the top of a filtered list (matching `ComicCommentsView`).
+struct FilteredItemsBannerView: View {
+    let count: Int
+    let onTemporarilyDisable: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .foregroundStyle(.secondary)
+            Text("已过滤 \(count) 项")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("暂时关闭", action: onTemporarilyDisable)
+                .font(.caption)
+        }
+    }
+}
+
+/// Renders local search-filter toggle, optional match count, and direct link to search filter settings.
+struct ComicFilterOptionsView: View {
+    @Binding var enabled: Bool
+    /// `nil` while the draft toggle no longer matches the currently applied state or when hidden.
+    let matchCount: Int?
+    var showsSettingsLink: Bool = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text("过滤")
                 .font(.headline)
             Toggle("启用", isOn: $enabled)
@@ -88,13 +108,32 @@ struct ComicFilterOptionsView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            if showsSettingsLink {
+                NavigationLink(destination: SearchFilterSettingsView()) {
+                    HStack {
+                        Label("搜索过滤规则", systemImage: "line.3.horizontal.decrease.circle")
+                            .font(.subheadline)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(.secondarySystemBackground))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }
 
 // MARK: - Source Filter Sheet
 
-/// Sheet rendering source-declared `SearchFilter` chip groups and local filter toggle (matching Flutter's `SourceFilterDialog`).
+/// Sheet rendering local filter controls (at top) and source-declared `SearchFilter` chip groups.
 struct SourceFilterSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -104,6 +143,7 @@ struct SourceFilterSheet: View {
     var showsLocalFilterToggle: Bool = true
     var initialLocalFilterEnabled: Bool = true
     var matchCount: Int = 0
+    var showsMatchCount: Bool = true
     let onApply: ([String: JSONValue], Bool) -> Void
 
     @State private var values: [String: JSONValue] = [:]
@@ -116,6 +156,7 @@ struct SourceFilterSheet: View {
         showsLocalFilterToggle: Bool = true,
         initialLocalFilterEnabled: Bool = true,
         matchCount: Int = 0,
+        showsMatchCount: Bool = true,
         onApply: @escaping ([String: JSONValue], Bool) -> Void
     ) {
         self.title = title
@@ -124,6 +165,7 @@ struct SourceFilterSheet: View {
         self.showsLocalFilterToggle = showsLocalFilterToggle
         self.initialLocalFilterEnabled = initialLocalFilterEnabled
         self.matchCount = matchCount
+        self.showsMatchCount = showsMatchCount
         self.onApply = onApply
         self._values = State(initialValue: initialValues)
         self._localFilterEnabled = State(initialValue: initialLocalFilterEnabled)
@@ -141,6 +183,7 @@ struct SourceFilterSheet: View {
         self.showsLocalFilterToggle = false
         self.initialLocalFilterEnabled = true
         self.matchCount = 0
+        self.showsMatchCount = false
         self.onApply = { updated, _ in onApply(updated) }
         self._values = State(initialValue: values)
         self._localFilterEnabled = State(initialValue: true)
@@ -150,6 +193,14 @@ struct SourceFilterSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if showsLocalFilterToggle {
+                        ComicFilterOptionsView(
+                            enabled: $localFilterEnabled,
+                            matchCount: showsMatchCount && localFilterEnabled == initialLocalFilterEnabled
+                                ? matchCount : nil
+                        )
+                    }
+
                     if !filters.isEmpty {
                         SourceFilterGroupsView(
                             filters: filters,
@@ -157,13 +208,6 @@ struct SourceFilterSheet: View {
                             onChanged: { key, value in
                                 values[key] = value
                             }
-                        )
-                    }
-
-                    if showsLocalFilterToggle {
-                        ComicFilterOptionsView(
-                            enabled: $localFilterEnabled,
-                            matchCount: localFilterEnabled == initialLocalFilterEnabled ? matchCount : nil
                         )
                     }
                 }
@@ -195,10 +239,6 @@ struct SourceFilterSheet: View {
                         }
                     }
                 }
-            }
-            .onAppear {
-                values = initialValues
-                localFilterEnabled = initialLocalFilterEnabled
             }
         }
     }

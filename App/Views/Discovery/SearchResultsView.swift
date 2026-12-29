@@ -25,6 +25,7 @@ public struct SearchResultsView: View {
     @State private var errorMessage: String?
 
     @State private var showConditionsSheet = false
+    @State private var showFilterSheet = false
     @State private var showSeekSheet = false
     @State private var showJumpAlert = false
     @State private var scrollToTopToken = 0
@@ -80,6 +81,14 @@ public struct SearchResultsView: View {
 
             ScrollViewReader { proxy in
                 List {
+                    if filteredCount > 0 && applyLocalFilters {
+                        Section {
+                            FilteredItemsBannerView(count: filteredCount) {
+                                Task { await setLocalFilterEnabled(false) }
+                            }
+                        }
+                    }
+
                     if (!hasLoaded || isSearching || pagination.isLoading) && results.isEmpty {
                         HStack {
                             Spacer()
@@ -148,32 +157,40 @@ public struct SearchResultsView: View {
         }
         .navigationTitle("搜索结果")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showFilterSheet = true
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                }
+                .accessibilityLabel("过滤")
+            }
+        }
+        .sheet(isPresented: $showFilterSheet) {
+            SourceFilterSheet(
+                title: "过滤",
+                filters: [],
+                initialValues: [:],
+                showsLocalFilterToggle: true,
+                initialLocalFilterEnabled: applyLocalFilters,
+                showsMatchCount: false,
+                onApply: { _, localEnabled in
+                    Task { await setLocalFilterEnabled(localEnabled) }
+                }
+            )
+        }
         .sheet(isPresented: $showConditionsSheet) {
             SearchConditionsSheet(
                 sources: sources,
                 initialSourceId: selectedSourceId,
                 savedFiltersBySource: savedFiltersBySource,
                 initialFilterValues: filterValues,
-                initialApplyLocalFilters: applyLocalFilters,
-                matchCount: filteredCount,
                 canSubmit: { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
-                onApply: { newSourceId, newFilters, newLocalEnabled in
+                onApply: { newSourceId, newFilters in
                     Task {
                         guard let vm = viewModel else { return }
                         let prevSourceId = await vm.selectedSourceId
-                        let prevFilters = await vm.filterValues
-                        let prevQuery = await vm.query
-                        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let onlyFilterChanged =
-                            newLocalEnabled != applyLocalFilters
-                            && trimmedQuery == prevQuery
-                            && newSourceId == prevSourceId
-                            && newFilters == prevFilters
-                        await vm.setApplyLocalFilters(newLocalEnabled)
-                        if onlyFilterChanged {
-                            await syncState(from: vm)
-                            return
-                        }
                         if newSourceId != prevSourceId {
                             await vm.selectSource(newSourceId)
                         }
@@ -295,6 +312,12 @@ public struct SearchResultsView: View {
         }
     }
 
+    private func setLocalFilterEnabled(_ enabled: Bool) async {
+        guard let vm = viewModel else { return }
+        await vm.setApplyLocalFilters(enabled)
+        await syncState(from: vm)
+    }
+
     private func syncState(from vm: SearchViewModel) async {
         results = await vm.results
         filteredCount = await vm.filteredCount
@@ -308,22 +331,19 @@ public struct SearchResultsView: View {
 // MARK: - SearchConditionsSheet
 
 /// Sheet matching original `oho`'s `SearchConditionsDialog`: justified source chips,
-/// justified source filter groups, local filter toggle with filtered count, and search settings shortcut.
+/// justified source filter groups, and search settings shortcut.
 public struct SearchConditionsSheet: View {
     public let sources: [SearchSource]
     public let initialSourceId: String?
     public let savedFiltersBySource: [String: [String: JSONValue]]
     public let initialFilterValues: [String: JSONValue]
-    public let initialApplyLocalFilters: Bool
-    public let matchCount: Int
     public let canSubmit: () -> Bool
-    public let onApply: (String, [String: JSONValue], Bool) -> Void
+    public let onApply: (String, [String: JSONValue]) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     @State private var draftSourceId: String?
     @State private var drafts: [String: [String: JSONValue]] = [:]
-    @State private var draftApplyLocalFilters: Bool = true
     @State private var validationError: String?
 
     public init(
@@ -331,21 +351,16 @@ public struct SearchConditionsSheet: View {
         initialSourceId: String?,
         savedFiltersBySource: [String: [String: JSONValue]] = [:],
         initialFilterValues: [String: JSONValue] = [:],
-        initialApplyLocalFilters: Bool = true,
-        matchCount: Int = 0,
         canSubmit: @escaping () -> Bool = { true },
-        onApply: @escaping (String, [String: JSONValue], Bool) -> Void
+        onApply: @escaping (String, [String: JSONValue]) -> Void
     ) {
         self.sources = sources
         self.initialSourceId = initialSourceId
         self.savedFiltersBySource = savedFiltersBySource
         self.initialFilterValues = initialFilterValues
-        self.initialApplyLocalFilters = initialApplyLocalFilters
-        self.matchCount = matchCount
         self.canSubmit = canSubmit
         self.onApply = onApply
         self._draftSourceId = State(initialValue: initialSourceId)
-        self._draftApplyLocalFilters = State(initialValue: initialApplyLocalFilters)
         if let initialSourceId {
             self._drafts = State(initialValue: [initialSourceId: initialFilterValues])
         }
@@ -413,11 +428,6 @@ public struct SearchConditionsSheet: View {
                         )
                     }
 
-                    ComicFilterOptionsView(
-                        enabled: $draftApplyLocalFilters,
-                        matchCount: draftApplyLocalFilters == initialApplyLocalFilters ? matchCount : nil
-                    )
-
                     if let validationError {
                         Text(validationError)
                             .font(.subheadline)
@@ -446,7 +456,7 @@ public struct SearchConditionsSheet: View {
                             validationError = "请输入搜索关键词"
                             return
                         }
-                        onApply(source.id, values(for: source.id), draftApplyLocalFilters)
+                        onApply(source.id, values(for: source.id))
                         dismiss()
                     }
                     .fontWeight(.semibold)
