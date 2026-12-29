@@ -282,6 +282,79 @@ struct ComicCoverImageView: View {
     }
 }
 
+// MARK: - Source Avatar View
+
+/// Resolves comment/user avatars with source cookies and headers, retaining a fixed circular slot
+/// (matching Flutter `oho`'s `SourceAvatar`).
+struct SourceAvatarView: View {
+    @EnvironmentObject private var container: OhoAppContainer
+
+    let sourceId: String
+    let url: String?
+    var size: CGFloat = 40
+
+    @State private var image: UIImage?
+    @State private var loadedKey: String?
+
+    private var trimmedUrl: String? {
+        guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private var cacheKey: String? {
+        guard let trimmedUrl else { return nil }
+        return "avatar::\(sourceId)::\(trimmedUrl)"
+    }
+
+    var body: some View {
+        let resolvedImage: UIImage? = {
+            guard let cacheKey else { return nil }
+            if loadedKey == cacheKey, let image {
+                return image
+            }
+            return CoverMemoryCache.shared.image(forKey: cacheKey)
+        }()
+
+        ZStack {
+            Circle()
+                .fill(Color(.tertiarySystemFill))
+
+            if let resolvedImage {
+                Image(uiImage: resolvedImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "person")
+                    .font(.system(size: size * 0.45))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: cacheKey) {
+            await loadAvatar()
+        }
+    }
+
+    private func loadAvatar() async {
+        guard let trimmedUrl, let cacheKey else { return }
+        if let cached = CoverMemoryCache.shared.image(forKey: cacheKey) {
+            image = cached
+            loadedKey = cacheKey
+            return
+        }
+        if let data = try? await container.comicRepository.sourceImage(sourceId: sourceId, url: trimmedUrl),
+            let decoded = await decodeCoverThumbnail(data: data, maxPixelSize: max(120, size * 3))
+        {
+            CoverMemoryCache.shared.store(decoded, forKey: cacheKey)
+            image = decoded
+            loadedKey = cacheKey
+        }
+    }
+}
+
 // MARK: - Chevronless Navigation Row
 
 /// Wraps a `List` row with `NavigationLink(value:)` while hiding the trailing disclosure chevron.

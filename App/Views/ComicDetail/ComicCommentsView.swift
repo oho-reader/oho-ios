@@ -59,32 +59,36 @@ public struct ComicCommentsView: View {
                 .listRowSeparator(.hidden)
             } else {
                 ForEach(state.comments, id: \.id) { comment in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(comment.author)
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            if let timeText = comment.timeText, !timeText.isEmpty {
-                                Text(timeText)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                    HStack(alignment: .top, spacing: 12) {
+                        SourceAvatarView(sourceId: identity.source, url: comment.avatarUrl)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(comment.author)
+                                    .font(.subheadline.weight(.semibold))
+                                if let timeText = displayTime(for: comment) {
+                                    Text(timeText)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            Text(comment.content)
+                                .font(.body)
+                                .textSelection(.enabled)
+
+                            if commentId == nil && state.canReadReplies && comment.replyCount > 0 {
+                                Button {
+                                    selectedReplyComment = comment
+                                } label: {
+                                    Text("\(comment.replyCount) 条回复")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.tint)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
-
-                        Text(comment.content)
-                            .font(.body)
-                            .textSelection(.enabled)
-
-                        if commentId == nil && state.canReadReplies && comment.replyCount > 0 {
-                            Button {
-                                selectedReplyComment = comment
-                            } label: {
-                                Text("\(comment.replyCount) 条回复")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.tint)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, 4)
                     .onAppear {
@@ -197,6 +201,28 @@ public struct ComicCommentsView: View {
         }
     }
 
+    @MainActor
+    private static let commentDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter
+    }()
+
+    private func displayTime(for comment: ComicComment) -> String? {
+        if let createdAt = comment.createdAt {
+            return Self.commentDateFormatter.string(from: createdAt)
+        }
+        if let timeText = comment.timeText?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !timeText.isEmpty
+        {
+            return timeText
+        }
+        return nil
+    }
+
     private func runViewModel() async {
         let vm: CommentsViewModel
         if let existing = viewModel {
@@ -214,11 +240,18 @@ public struct ComicCommentsView: View {
         let stream = await vm.stateStream()
         let observer = Task {
             for await snapshot in stream {
-                state = snapshot
+                if state != snapshot {
+                    state = snapshot
+                }
             }
         }
         defer { observer.cancel() }
-        await vm.refresh()
+        let alreadyLoaded = await vm.state.hasLoaded
+        if !alreadyLoaded {
+            await vm.refresh()
+        } else {
+            await vm.reloadKeywords()
+        }
         await observer.value
     }
 }

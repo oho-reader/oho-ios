@@ -89,6 +89,7 @@ public actor ComicRepository {
     private let coverRetryDelay: CoverRetryDelay
     private var inFlightDetails: [String: Task<ComicDetails, Error>] = [:]
     private var inFlightCovers: [String: Task<Data?, Error>] = [:]
+    private var inFlightSourceImages: [String: Task<Data?, Error>] = [:]
     private var explicitNoCoverKeys: Set<String> = []
     private static let maxThumbnailSprites = 16
     private static let maxThumbnailSpriteBytes = 24 * 1024 * 1024
@@ -240,6 +241,25 @@ public actor ComicRepository {
         return await coverCache.get(key: key)
     }
 
+    /// Fetches an auxiliary source-authenticated image (such as a comment avatar) using
+    /// the source's HTTP client, cookies, and `resolveCover` hook when supported.
+    public func sourceImage(sourceId: String, url rawUrl: String) async throws -> Data? {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, sourceId != "local" else { return nil }
+
+        let key = "\(sourceId)\n\(trimmed)"
+        if let existing = inFlightSourceImages[key] {
+            return try await existing.value
+        }
+
+        let task = Task<Data?, Error> {
+            try await self.fetchRemoteCoverBytes(sourceId: sourceId, comicId: nil, coverUrl: trimmed)
+        }
+        inFlightSourceImages[key] = task
+        defer { inFlightSourceImages.removeValue(forKey: key) }
+        return try await task.value
+    }
+
     public func cover(for comic: ComicSummary) async throws -> Data? {
         if comic.sourceId == "local" {
             return try await importedComicsRepository?.cover(id: comic.id)
@@ -302,17 +322,29 @@ public actor ComicRepository {
             return nil
         }
 
-        let data = try await fetchRemoteCoverBytes(comic: resolvedComic, coverUrl: coverUrl)
+        let data = try await fetchRemoteCoverBytes(
+            sourceId: resolvedComic.sourceId,
+            comicId: resolvedComic.id,
+            coverUrl: coverUrl
+        )
         try? await coverCache.put(key: key, data: data)
         return data
     }
 
-    private func fetchRemoteCoverBytes(comic: ComicSummary, coverUrl: String) async throws -> Data {
+    private func fetchRemoteCoverBytes(
+        sourceId: String,
+        comicId: String?,
+        coverUrl: String
+    ) async throws -> Data {
         for attempt in 0..<Self.maxCoverRetryAttempts {
             try Task.checkCancellation()
             do {
                 return try await coverLimiter.run {
-                    try await self.fetchRemoteCoverOnce(comic: comic, coverUrl: coverUrl)
+                    try await self.fetchRemoteCoverOnce(
+                        sourceId: sourceId,
+                        comicId: comicId,
+                        coverUrl: coverUrl
+                    )
                 }
             } catch is CancellationError {
                 throw CancellationError()
@@ -328,13 +360,17 @@ public actor ComicRepository {
         throw SourceException(code: "requestFailed", message: "Cover fetch failed")
     }
 
-    private func fetchRemoteCoverOnce(comic: ComicSummary, coverUrl: String) async throws -> Data {
+    private func fetchRemoteCoverOnce(
+        sourceId: String,
+        comicId: String?,
+        coverUrl: String
+    ) async throws -> Data {
         if let sourceRepository {
             do {
-                let instance = try await sourceRepository.load(sourceId: comic.sourceId)
+                let instance = try await sourceRepository.load(sourceId: sourceId)
                 let spec: ImageRequestSpec
                 if await instance.supports(.resolveCover) {
-                    spec = try await instance.resolveCover(coverUrl: coverUrl, comicId: comic.id)
+                    spec = try await instance.resolveCover(coverUrl: coverUrl, comicId: comicId)
                 } else {
                     spec = ImageRequestSpec(url: coverUrl)
                 }

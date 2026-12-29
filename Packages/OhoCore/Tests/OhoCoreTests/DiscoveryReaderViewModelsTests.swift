@@ -755,6 +755,66 @@ struct DiscoveryReaderViewModelsTests {
         #expect(await vm.state.comments.count == 1)
     }
 
+    @Test("CommentsViewModel deduplicates paginated comments and skips redundant keyword reloads")
+    func commentsPaginationAndReloadKeywords() async throws {
+        let root = try makeTempDir("comments-paging")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let filterPrefs = CommentFilterPreferences(store: prefs)
+
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["alpha": makeDescriptor()],
+            handlers: [
+                "alpha": { method, args in
+                    if method == "getComments" {
+                        let page = args.objectValue?["page"]?.intValue ?? 1
+                        if page == 1 {
+                            return .object([
+                                "items": .array([
+                                    .object(["id": .string("1"), "author": .string("A"), "content": .string("First")]),
+                                    .object(["id": .string("2"), "author": .string("B"), "content": .string("Second")]),
+                                ]),
+                                "totalPages": .int(2),
+                            ])
+                        }
+                        return .object([
+                            "items": .array([
+                                .object(["id": .string("2"), "author": .string("B"), "content": .string("Second")]),
+                                .object(["id": .string("3"), "author": .string("C"), "content": .string("Third")]),
+                            ]),
+                            "totalPages": .int(2),
+                        ])
+                    }
+                    return .null
+                }
+            ]
+        )
+
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "alpha", name: "Alpha"))
+
+        let vm = CommentsViewModel(
+            identity: ComicIdentity("alpha", "c1"),
+            comicRepository: ComicRepository(sourceRepository: sourceRepo),
+            filterPreferences: filterPrefs
+        )
+
+        await vm.refresh()
+        await vm.loadNext()
+        #expect(await vm.state.allComments.map(\.id) == ["1", "2", "3"])
+        #expect(await vm.state.hasLoaded == true)
+
+        await vm.reloadKeywords()
+        #expect(await vm.state.comments.map(\.id) == ["1", "2", "3"])
+    }
+
     // MARK: - ChapterDownloadsViewModel
 
     @Test("ChapterDownloadsViewModel disables downloaded/queued chapters, selects group, and enqueues")

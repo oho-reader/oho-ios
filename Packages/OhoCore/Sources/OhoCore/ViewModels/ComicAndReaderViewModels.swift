@@ -596,7 +596,10 @@ public actor CommentsViewModel {
         do {
             let page = try await fetchPage(page: nextPage)
             updateState {
-                $0.allComments.append(contentsOf: page.items)
+                var existingIds = Set($0.allComments.map(\.id))
+                for item in page.items where existingIds.insert(item.id).inserted {
+                    $0.allComments.append(item)
+                }
                 $0.canReadReplies = page.canReadReplies
                 Self.recomputeFiltered(in: &$0)
                 $0.pagination.finishLoad(
@@ -643,6 +646,7 @@ public actor CommentsViewModel {
 
     public func reloadKeywords() async {
         let keywords = await filterPreferences.loadKeywords()
+        guard keywords != state.keywords else { return }
         updateState {
             $0.keywords = keywords
             Self.recomputeFiltered(in: &$0)
