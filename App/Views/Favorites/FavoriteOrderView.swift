@@ -22,11 +22,7 @@ struct FavoriteOrderView: View {
         NavigationStack {
             List {
                 ForEach(items, id: \.id) { item in
-                    HStack {
-                        Image(systemName: "line.3.horizontal")
-                            .foregroundStyle(.secondary)
-                        Text(item.title)
-                    }
+                    Text(item.title)
                 }
                 .onMove { source, destination in
                     items.move(fromOffsets: source, toOffset: destination)
