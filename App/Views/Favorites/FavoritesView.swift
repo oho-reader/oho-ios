@@ -202,7 +202,7 @@ struct FavoritesView: View {
         }
         .navigationDestination(isPresented: $showComicOrderSheet) {
             if case .local(let listId?) = mode {
-                let orderItems = snapshot.inList(listId).map { item -> FavoriteComicOrderItem in
+                let orderItems = snapshot.customOrdered(inList: listId).map { item -> FavoriteComicOrderItem in
                     let summary = snapshot.summary(for: item)
                     let history = historyByKey[item.identity.key]
                     return FavoriteComicOrderItem(

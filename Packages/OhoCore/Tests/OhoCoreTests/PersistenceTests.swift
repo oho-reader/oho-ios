@@ -46,11 +46,15 @@ struct PersistenceTests {
         try await favs.addComic(item1, to: [listA, listB])
         try await favs.addComic(item2, to: [listA])
 
+        let initialSnapshot = try await favs.loadSnapshot()
+        #expect(initialSnapshot.customOrdered(inList: listA).map(\.identity.key) == [c1.identity.key, c2.identity.key])
+
         try await favs.reorderComics(listId: listA, keys: [c2.identity.key, c1.identity.key])
         var snapshot = try await favs.loadSnapshot()
         #expect(snapshot.lists.map(\.name) == ["A", "B-Renamed"])
         #expect(snapshot.lastVisitedListId == listA)
         #expect(snapshot.customOrders[listA] == [c2.identity.key, c1.identity.key])
+        #expect(snapshot.customOrdered(inList: listA).map(\.identity.key) == [c2.identity.key, c1.identity.key])
 
         try await favs.reorderLists(ids: [listB, listA])
         snapshot = try await favs.loadSnapshot()

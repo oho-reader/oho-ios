@@ -107,6 +107,29 @@ public struct FavoritesSnapshot: Sendable, Equatable {
             .filter { order[$0.identity.key] != nil }
             .sorted { (order[$0.identity.key] ?? 0) > (order[$1.identity.key] ?? 0) }
     }
+
+    public func customOrdered(inList listId: Int) -> [FavoriteComic] {
+        let base = inList(listId)
+        guard let order = customOrders[listId], !order.isEmpty else {
+            return base
+        }
+        let ranks = Dictionary(
+            order.enumerated().map { ($0.element, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let membershipTime = Dictionary(
+            memberships.filter { $0.listId == listId }.map { ($0.identity.key, $0.addedAt) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        return base.sorted { lhs, rhs in
+            let leftKey = lhs.identity.key
+            let rightKey = rhs.identity.key
+            let leftRank = ranks[leftKey] ?? Int.max
+            let rightRank = ranks[rightKey] ?? Int.max
+            if leftRank != rightRank { return leftRank < rightRank }
+            return (membershipTime[leftKey] ?? lhs.addedAt) > (membershipTime[rightKey] ?? rhs.addedAt)
+        }
+    }
 }
 
 public enum FavoriteReadState: String, CaseIterable, Sendable, Codable, Hashable {
