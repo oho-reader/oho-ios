@@ -1416,6 +1416,96 @@ struct DiscoveryReaderViewModelsTests {
         #expect(sent["id"] == .string("100"))
         #expect(sent["type"] == .string("manga"))
     }
+
+    @Test("Dynamic getSearchFilters populate defaults and keep overrides session-scoped")
+    func dynamicSearchFilterDefaultsAndSessionScope() async throws {
+        let root = try makeTempDir("dynamic-search-filters")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = try InMemoryOhoDatabase()
+        let prefs = InMemoryPreferencesStore()
+        let receivedFilters = LockedRecorder<[String: JSONValue]>()
+        let descriptor: JSONValue = .object([
+            "methods": .array(["getComic", "getGallery", "resolveImage", "search", "getSearchFilters"].map { .string($0) }),
+            "readingMode": .string("gallery"),
+            "filterScope": .string("page"),
+            "pagination": .string("page"),
+        ])
+        let registry = SourceRegistry(sourcesStore: db.sources, snapshotsStore: db.snapshots)
+        let factory = ScriptedJSRuntimeFactory(
+            descriptors: ["eh": descriptor],
+            handlers: [
+                "eh": { method, args in
+                    switch method {
+                    case "getSearchFilters":
+                        return .array([
+                            .object([
+                                "key": .string("language"),
+                                "type": .string("dropdown"),
+                                "label": .string("语言"),
+                                "default": .string("chinese"),
+                                "options": .array([
+                                    .object(["value": .string("none"), "label": .string("不限")]),
+                                    .object(["value": .string("chinese"), "label": .string("中文")]),
+                                ]),
+                            ]),
+                            .object([
+                                "key": .string("bypassSiteFilters"),
+                                "type": .string("multiselect"),
+                                "label": .string("忽略站点过滤"),
+                                "default": .array([]),
+                                "options": .array([
+                                    .object(["value": .string("tags"), "label": .string("标签过滤")]),
+                                ]),
+                            ]),
+                        ])
+                    case "search":
+                        let filters = args.objectValue?["filters"]?.objectValue ?? [:]
+                        receivedFilters.append(filters)
+                        return .object(["items": .array([]), "totalPages": .int(1)])
+                    default:
+                        return .null
+                    }
+                }
+            ]
+        )
+        let sourceRepo = SourceRepository(
+            rootDirectory: root.appendingPathComponent("sources"),
+            registry: registry,
+            runtimeFactory: factory
+        )
+        try await sourceRepo.install(scriptData: makeScriptData(id: "eh", name: "EH"))
+
+        let searchPrefs = SearchPreferences(store: prefs)
+        let searchRepo = SearchRepository(
+            sourceRepository: sourceRepo,
+            preferences: searchPrefs,
+            filterPreferences: SearchFilterPreferences(store: prefs),
+            tagTranslationRepository: TagTranslationRepository(store: db.tags)
+        )
+
+        let firstVM = SearchViewModel(searchRepository: searchRepo)
+        await firstVM.loadSources()
+        let initialValues = await firstVM.filterValues
+        #expect(initialValues["language"] == .string("chinese"))
+        #expect(initialValues["bypassSiteFilters"] == .array([]))
+
+        await firstVM.setFilterValues([
+            "language": .string("none"),
+            "bypassSiteFilters": .array([.string("tags")]),
+        ])
+        await firstVM.search("test", recordHistory: false)
+        let firstSent = try #require(receivedFilters.snapshot().first)
+        #expect(firstSent["language"] == .string("none"))
+        #expect(firstSent["bypassSiteFilters"] == .array([.string("tags")]))
+
+        // Opening a new SearchViewModel resets to configured defaults instead of persisting overrides.
+        let secondVM = SearchViewModel(searchRepository: searchRepo)
+        await secondVM.loadSources()
+        let resetValues = await secondVM.filterValues
+        #expect(resetValues["language"] == .string("chinese"))
+        #expect(resetValues["bypassSiteFilters"] == .array([]))
+    }
 }
 
 private final class LockedRecorder<T>: @unchecked Sendable {

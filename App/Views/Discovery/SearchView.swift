@@ -84,7 +84,11 @@ public struct SearchView: View {
             Button("取消", role: .cancel) {}
         }
         .navigationDestination(item: $submittedSearch) { target in
-            SearchResultsView(initialQuery: target.query, initialSourceId: target.sourceId)
+            SearchResultsView(
+                initialQuery: target.query,
+                initialSourceId: target.sourceId,
+                initialFilterValues: target.filterValues
+            )
         }
         .navigationDestination(item: $selectedComic) { comic in
             ComicDetailView(identity: comic.identity, initialSummary: comic)
@@ -480,7 +484,12 @@ public struct SearchView: View {
                 history = await vm.history
             }
         }
-        submittedSearch = SearchNavigationTarget(query: trimmed, sourceId: selectedSourceId)
+        let initialFilters = selectedSource?.dynamicFilters == true ? filterValues : nil
+        submittedSearch = SearchNavigationTarget(
+            query: trimmed,
+            sourceId: selectedSourceId,
+            filterValues: initialFilters
+        )
     }
 
     private func copyToPasteboard(_ text: String) {
@@ -494,4 +503,5 @@ private struct SearchNavigationTarget: Identifiable, Hashable {
     var id: String { "\(sourceId ?? "")|\(query)" }
     let query: String
     let sourceId: String?
+    let filterValues: [String: JSONValue]?
 }

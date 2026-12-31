@@ -232,6 +232,7 @@ public struct SearchSource: Sendable, Codable, Equatable, Hashable {
     public let filters: [SearchFilter]
     public let pagination: String
     public let tagSystem: String?
+    public let dynamicFilters: Bool
 
     public init(
         id: String,
@@ -239,7 +240,8 @@ public struct SearchSource: Sendable, Codable, Equatable, Hashable {
         revision: String,
         filters: [SearchFilter] = [],
         pagination: String = "page",
-        tagSystem: String? = nil
+        tagSystem: String? = nil,
+        dynamicFilters: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -247,6 +249,7 @@ public struct SearchSource: Sendable, Codable, Equatable, Hashable {
         self.filters = filters
         self.pagination = pagination
         self.tagSystem = tagSystem
+        self.dynamicFilters = dynamicFilters
     }
 }
 

@@ -578,6 +578,27 @@ public actor SearchViewModel {
 
     private var filterRules: [SearchFilterRule] = []
     private var sourceDisplays: [String: SourceDisplay] = [:]
+    private var sessionDynamicFilters: [String: [String: JSONValue]] = [:]
+
+    private static func defaultFilterValues(for groups: [SearchFilter]) -> [String: JSONValue] {
+        var defaults: [String: JSONValue] = [:]
+        for group in groups {
+            if let value = group.defaultValue {
+                defaults[group.key] = value
+            }
+        }
+        return defaults
+    }
+
+    private func resolvedDynamicValues(for source: SearchSource) -> [String: JSONValue] {
+        var merged = Self.defaultFilterValues(for: source.filters)
+        if let overrides = sessionDynamicFilters[source.id] {
+            for (k, v) in overrides {
+                merged[k] = v
+            }
+        }
+        return merged
+    }
 
     public init(searchRepository: SearchRepository, comicRepository: ComicRepository? = nil) {
         self.searchRepository = searchRepository
@@ -631,6 +652,8 @@ public actor SearchViewModel {
                     groups: source.filters
                 ) {
                     mergedFilters[source.id] = shared
+                } else if source.dynamicFilters {
+                    mergedFilters[source.id] = resolvedDynamicValues(for: source)
                 }
             }
             savedFiltersBySource = mergedFilters
@@ -676,6 +699,8 @@ public actor SearchViewModel {
             groups: source.filters
         ) {
             mergedFilters[sourceId] = shared
+        } else if source.dynamicFilters {
+            mergedFilters[sourceId] = resolvedDynamicValues(for: source)
         }
         savedFiltersBySource = mergedFilters
         filterValues = mergedFilters[sourceId] ?? [:]
@@ -689,7 +714,8 @@ public actor SearchViewModel {
 
     public func setFilterValues(_ values: [String: JSONValue]) async {
         if let selectedSourceId {
-            let groups = sources.first(where: { $0.id == selectedSourceId })?.filters ?? []
+            let source = sources.first(where: { $0.id == selectedSourceId })
+            let groups = source?.filters ?? []
             if await searchRepository.sourceRepository.saveSharedFilters(
                 sourceId: selectedSourceId,
                 groups: groups,
@@ -702,6 +728,10 @@ public actor SearchViewModel {
                     ) ?? values
                 filterValues = synced
                 savedFiltersBySource[selectedSourceId] = synced
+            } else if source?.dynamicFilters == true {
+                sessionDynamicFilters[selectedSourceId] = values
+                filterValues = values
+                savedFiltersBySource[selectedSourceId] = values
             } else {
                 filterValues = values
                 savedFiltersBySource[selectedSourceId] = values

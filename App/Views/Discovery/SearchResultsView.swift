@@ -7,6 +7,7 @@ import SwiftUI
 public struct SearchResultsView: View {
     public let initialQuery: String
     public let initialSourceId: String?
+    public let initialFilterValues: [String: JSONValue]?
 
     @EnvironmentObject private var container: OhoAppContainer
 
@@ -32,9 +33,14 @@ public struct SearchResultsView: View {
     @State private var isInlinePaginationVisible = false
     @State private var selectedComic: ComicSummary?
 
-    public init(initialQuery: String, initialSourceId: String? = nil) {
+    public init(
+        initialQuery: String,
+        initialSourceId: String? = nil,
+        initialFilterValues: [String: JSONValue]? = nil
+    ) {
         self.initialQuery = initialQuery
         self.initialSourceId = initialSourceId
+        self.initialFilterValues = initialFilterValues
         _query = State(initialValue: initialQuery)
     }
 
@@ -254,6 +260,9 @@ public struct SearchResultsView: View {
         await vm.loadSources()
         if let initialSourceId {
             await vm.selectSource(initialSourceId)
+        }
+        if let initialFilterValues {
+            await vm.setFilterValues(initialFilterValues)
         }
         sources = await vm.sources
         selectedSourceId = await vm.selectedSourceId

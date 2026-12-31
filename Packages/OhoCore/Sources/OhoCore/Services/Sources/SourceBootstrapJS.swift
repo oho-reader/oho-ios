@@ -85,7 +85,7 @@ public enum SourceBootstrapJS {
             const required = ['getComic', 'resolveImage', ...(readingMode === 'gallery' ? ['getGallery'] : ['getChapter'])];
             const optional = [
               'getRecommendations', 'getChapter', 'getGallery', 'getThumbnails', 'onImageError',
-              'getHome', 'getListFilters', 'getComments', 'getCommentReplies', 'setLike',
+              'getHome', 'getSearchFilters', 'getListFilters', 'getComments', 'getCommentReplies', 'setLike',
               'resolveInput', 'formatTagQuery', 'getFavoriteStates', 'setFavorite', 'resolveCover',
               'transformImage', 'search', 'getList', 'getCategories', 'getFavoriteFolders',
               'getFavoriteComics', 'createFavoriteFolder', 'renameFavoriteFolder',

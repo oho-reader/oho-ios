@@ -13,6 +13,7 @@ public enum SourceMethod: String, CaseIterable, Sendable, Codable, Hashable {
     case getThumbnails
     case onImageError
     case getHome
+    case getSearchFilters
     case getListFilters
     case getComments
     case getCommentReplies
@@ -507,6 +508,15 @@ public actor SourceInstance {
         let list = raw.arrayValue ?? raw.objectValue?["sections"]?.arrayValue ?? []
         return try list.map {
             try ExploreSection.fromJSON(sourceId: manifest.id, try SourceConstraints.sourceObject($0, label: "section"))
+        }
+    }
+
+    // 8b. getSearchFilters
+    public func getSearchFilters() async throws -> [SearchFilter] {
+        let raw = try await invokeJSON(.getSearchFilters, args: .object([:]))
+        let list = raw.arrayValue ?? raw.objectValue?["filters"]?.arrayValue ?? []
+        return try list.map {
+            try SearchFilter.fromJSON(try SourceConstraints.sourceObject($0, label: "filter"))
         }
     }
 

@@ -365,14 +365,22 @@ public actor SearchRepository {
             else {
                 continue
             }
+            let supportsDynamicFilters = await instance.supports(.getSearchFilters)
+            let resolvedFilters: [SearchFilter]
+            if supportsDynamicFilters, let dynamic = try? await instance.getSearchFilters() {
+                resolvedFilters = dynamic
+            } else {
+                resolvedFilters = instance.descriptor.searchFilters
+            }
             result.append(
                 SearchSource(
                     id: source.manifest.id,
                     name: source.manifest.name,
                     revision: source.manifest.version,
-                    filters: instance.descriptor.searchFilters,
+                    filters: resolvedFilters,
                     pagination: instance.descriptor.pagination,
-                    tagSystem: instance.descriptor.tagSystem?.stringValue
+                    tagSystem: instance.descriptor.tagSystem?.stringValue,
+                    dynamicFilters: supportsDynamicFilters
                 )
             )
         }
