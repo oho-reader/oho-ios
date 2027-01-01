@@ -1481,14 +1481,17 @@ struct DiscoveryReaderViewModelsTests {
             sourceRepository: sourceRepo,
             preferences: searchPrefs,
             filterPreferences: SearchFilterPreferences(store: prefs),
-            tagTranslationRepository: TagTranslationRepository(store: db.tags)
+            tagTranslationRepository: TagTranslationRepository(
+                preferencesStore: prefs,
+                cacheFileURL: root.appendingPathComponent("tags.json")
+            )
         )
 
         let firstVM = SearchViewModel(searchRepository: searchRepo)
         await firstVM.loadSources()
         let initialValues = await firstVM.filterValues
-        #expect(initialValues["language"] == .string("chinese"))
-        #expect(initialValues["bypassSiteFilters"] == .array([]))
+        #expect(initialValues["language"] == JSONValue.string("chinese"))
+        #expect(initialValues["bypassSiteFilters"] == JSONValue.array([]))
 
         await firstVM.setFilterValues([
             "language": .string("none"),
@@ -1496,15 +1499,15 @@ struct DiscoveryReaderViewModelsTests {
         ])
         await firstVM.search("test", recordHistory: false)
         let firstSent = try #require(receivedFilters.snapshot().first)
-        #expect(firstSent["language"] == .string("none"))
-        #expect(firstSent["bypassSiteFilters"] == .array([.string("tags")]))
+        #expect(firstSent["language"] == JSONValue.string("none"))
+        #expect(firstSent["bypassSiteFilters"] == JSONValue.array([.string("tags")]))
 
         // Opening a new SearchViewModel resets to configured defaults instead of persisting overrides.
         let secondVM = SearchViewModel(searchRepository: searchRepo)
         await secondVM.loadSources()
         let resetValues = await secondVM.filterValues
-        #expect(resetValues["language"] == .string("chinese"))
-        #expect(resetValues["bypassSiteFilters"] == .array([]))
+        #expect(resetValues["language"] == JSONValue.string("chinese"))
+        #expect(resetValues["bypassSiteFilters"] == JSONValue.array([]))
     }
 }
 

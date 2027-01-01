@@ -1,6 +1,6 @@
 import Foundation
 
-/// All 32 official `oho-sources` API v1 hook names.
+/// All 33 official `oho-sources` API v1 hook names.
 public enum SourceMethod: String, CaseIterable, Sendable, Codable, Hashable {
     // Required (3; chapters requires getChapter, gallery requires getGallery)
     case getComic
@@ -8,7 +8,7 @@ public enum SourceMethod: String, CaseIterable, Sendable, Codable, Hashable {
     case getChapter
     case getGallery
 
-    // Optional (28)
+    // Optional (29)
     case getRecommendations
     case getThumbnails
     case onImageError

@@ -439,9 +439,9 @@ struct SourceHostTests {
 
 @Suite("SourceInstance")
 struct SourceInstanceTests {
-    @Test("SourceMethod lists all 32 official hooks")
-    func all32MethodsPresent() {
-        #expect(SourceMethod.allCases.count == 32)
+    @Test("SourceMethod lists all 33 official hooks")
+    func all33MethodsPresent() {
+        #expect(SourceMethod.allCases.count == 33)
     }
 
     @Test("Rejects legacy getChapters hook")
