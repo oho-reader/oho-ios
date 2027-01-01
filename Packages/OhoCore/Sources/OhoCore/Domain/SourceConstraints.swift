@@ -138,7 +138,7 @@ public enum SourceConstraints {
 
     public static func validateSettingDeclarations(
         _ value: JSONValue?,
-        allowMultiselect: Bool = false
+        allowMultiselect: Bool = true
     ) throws {
         let items = try sourceList(value, label: "settings")
         var keys: Set<String> = []

@@ -244,6 +244,36 @@ public struct SourceSettingsView: View {
             .pickerStyle(.menu)
             .disabled(!isEnabled)
 
+        case "multiselect":
+            let options = entry["options"]?.arrayValue?.compactMap(\.objectValue) ?? []
+            let selected =
+                values[key]?.arrayValue?.compactMap(\.stringValue)
+                ?? entry["default"]?.arrayValue?.compactMap(\.stringValue)
+                ?? []
+            let summary = multiselectSummary(options: options, selected: selected)
+
+            NavigationLink {
+                SourceMultiselectSettingView(
+                    title: label,
+                    options: options,
+                    initialSelection: selected,
+                    isEnabled: isEnabled
+                ) { next in
+                    await saveSetting(key: key, value: .array(next.map { .string($0) }))
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Text(label)
+                        .foregroundStyle(isEnabled ? .primary : .secondary)
+                    Spacer()
+                    Text(summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .disabled(!isEnabled)
+
         case "button", "action":
             let role = entry["role"]?.stringValue
             let displayLabel: String = {
@@ -399,9 +429,10 @@ public struct SourceSettingsView: View {
         }
     }
 
-    private func saveSetting(key: String, value: JSONValue?) async {
+    @discardableResult
+    private func saveSetting(key: String, value: JSONValue?) async -> Bool {
         await initializeIfNeeded()
-        guard let viewModel else { return }
+        guard let viewModel else { return false }
         isBusy = true
         defer { isBusy = false }
         do {
@@ -410,9 +441,29 @@ public struct SourceSettingsView: View {
             declarations = await viewModel.selectedSettingDeclarations
             values = await viewModel.selectedSettings
             errorMessage = nil
+            return true
         } catch {
             showStatus("\(error)", kind: .warning)
+            return false
         }
+    }
+
+    private func multiselectSummary(options: [[String: JSONValue]], selected: [String]) -> String {
+        let selectedSet = Set(selected)
+        let labels = options.compactMap { opt -> String? in
+            guard let value = opt["value"]?.stringValue, selectedSet.contains(value) else { return nil }
+            return opt["label"]?.stringValue ?? value
+        }
+        if labels.isEmpty {
+            return "未选择"
+        }
+        if !options.isEmpty && labels.count == options.count {
+            return "全部"
+        }
+        if labels.count <= 2 {
+            return labels.joined(separator: "、")
+        }
+        return "已选 \(labels.count) 项"
     }
 
     private func runAction(key: String, values: [String: JSONValue]) async {
@@ -468,5 +519,83 @@ public struct SourceSettingsView: View {
 
     private func showStatus(_ message: String, kind: AppNotification.Kind = .info) {
         container.notifications.notify(message, kind: kind)
+    }
+}
+
+private struct SourceMultiselectSettingView: View {
+    let title: String
+    let options: [[String: JSONValue]]
+    let isEnabled: Bool
+    let onSave: ([String]) async -> Bool
+
+    @State private var selected: Set<String>
+    @State private var isSaving: Bool = false
+
+    init(
+        title: String,
+        options: [[String: JSONValue]],
+        initialSelection: [String],
+        isEnabled: Bool,
+        onSave: @escaping ([String]) async -> Bool
+    ) {
+        self.title = title
+        self.options = options
+        self.isEnabled = isEnabled
+        self.onSave = onSave
+        self._selected = State(initialValue: Set(initialSelection))
+    }
+
+    private var orderedOptionValues: [String] {
+        options.compactMap { $0["value"]?.stringValue }
+    }
+
+    var body: some View {
+        List {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
+                let value = opt["value"]?.stringValue ?? ""
+                let optionLabel = opt["label"]?.stringValue ?? value
+                let isSelected = selected.contains(value)
+
+                Button {
+                    toggle(value)
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(optionLabel)
+                            .foregroundStyle(isEnabled ? .primary : .secondary)
+                        Spacer()
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(TintShapeStyle.tint)
+                        }
+                    }
+                }
+                .disabled(!isEnabled || isSaving)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func toggle(_ value: String) {
+        guard !value.isEmpty else { return }
+        let previous = selected
+        var next = selected
+        if next.contains(value) {
+            next.remove(value)
+        } else {
+            next.insert(value)
+        }
+        selected = next
+        let ordered = orderedOptionValues.filter { next.contains($0) }
+        isSaving = true
+        Task {
+            let ok = await onSave(ordered)
+            if !ok {
+                selected = previous
+            }
+            isSaving = false
+        }
     }
 }

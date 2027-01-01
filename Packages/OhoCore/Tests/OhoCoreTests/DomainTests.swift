@@ -206,6 +206,83 @@ struct SourceManifestAndConstraintsTests {
             try SourceConstraints.normalizeSourceAddress("https://example.com/a/../b", allowPath: true)
         }
     }
+
+    @Test("SourceConstraints.validateSettingDeclarations accepts multiselect settings")
+    func multiselectSettings() throws {
+        let options: JSONValue = .array([
+            .object(["value": .string("doujinshi"), "label": .string("Doujinshi")]),
+            .object(["value": .string("manga"), "label": .string("Manga")]),
+        ])
+        let valid: JSONValue = .array([
+            .object([
+                "key": .string("defaultCategories"),
+                "type": .string("multiselect"),
+                "label": .string("默认分类"),
+                "default": .array([.string("doujinshi"), .string("manga")]),
+                "options": options,
+            ]),
+            .object([
+                "key": .string("emptyDefault"),
+                "type": .string("multiselect"),
+                "label": .string("空默认"),
+                "default": .array([]),
+                "options": options,
+            ]),
+        ])
+        try SourceConstraints.validateSettingDeclarations(valid)
+
+        let invalidDefault: JSONValue = .array([
+            .object([
+                "key": .string("badDefault"),
+                "type": .string("multiselect"),
+                "label": .string("错误默认"),
+                "default": .string("manga"),
+                "options": options,
+            ])
+        ])
+        #expect(throws: SourceException.self) {
+            try SourceConstraints.validateSettingDeclarations(invalidDefault)
+        }
+
+        let duplicateDefault: JSONValue = .array([
+            .object([
+                "key": .string("dupDefault"),
+                "type": .string("multiselect"),
+                "label": .string("重复默认"),
+                "default": .array([.string("manga"), .string("manga")]),
+                "options": options,
+            ])
+        ])
+        #expect(throws: SourceException.self) {
+            try SourceConstraints.validateSettingDeclarations(duplicateDefault)
+        }
+
+        let unknownDefault: JSONValue = .array([
+            .object([
+                "key": .string("unknownDefault"),
+                "type": .string("multiselect"),
+                "label": .string("未知默认"),
+                "default": .array([.string("other")]),
+                "options": options,
+            ])
+        ])
+        #expect(throws: SourceException.self) {
+            try SourceConstraints.validateSettingDeclarations(unknownDefault)
+        }
+
+        #expect(throws: SourceException.self) {
+            try SourceConstraints.validateSettingDeclarations(valid, allowMultiselect: false)
+        }
+
+        let descriptor = try SourceDescriptor.parse(
+            .object([
+                "methods": .array([.string("getComic"), .string("getGallery"), .string("resolveImage")]),
+                "readingMode": .string("gallery"),
+                "settings": valid,
+            ])
+        )
+        #expect(descriptor.settings.count == 2)
+    }
 }
 
 @Suite("Pagination & Following")
