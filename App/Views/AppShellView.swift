@@ -159,7 +159,7 @@ struct AppShellView: View {
                 }
                 .tag(ShellTab.favorites)
 
-                tabStack(path: $explorePath) {
+                tabStack(path: $explorePath, showsTrailingActions: false) {
                     ExploreView()
                 }
                 .tabItem {
@@ -193,21 +193,24 @@ struct AppShellView: View {
     @ViewBuilder
     private func tabStack<Root: View>(
         path: Binding<NavigationPath>,
+        showsTrailingActions: Bool = true,
         @ViewBuilder root: () -> Root
     ) -> some View {
         NavigationStack(path: path) {
             root()
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        NavigationLink(value: OhoRoute.search(SearchRoutePayload())) {
-                            Image(systemName: "magnifyingglass")
-                        }
-                        .accessibilityLabel("搜索")
+                    if showsTrailingActions {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            NavigationLink(value: OhoRoute.search(SearchRoutePayload())) {
+                                Image(systemName: "magnifyingglass")
+                            }
+                            .accessibilityLabel("搜索")
 
-                        NavigationLink(value: OhoRoute.settings) {
-                            Image(systemName: "gearshape")
+                            NavigationLink(value: OhoRoute.settings) {
+                                Image(systemName: "gearshape")
+                            }
+                            .accessibilityLabel("设置")
                         }
-                        .accessibilityLabel("设置")
                     }
                 }
                 .navigationDestination(for: OhoRoute.self) { route in

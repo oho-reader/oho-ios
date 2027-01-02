@@ -133,6 +133,13 @@ struct ComicFilterOptionsView: View {
 
 // MARK: - Source Filter Sheet
 
+extension SearchFilter {
+    /// Source-declared site-filter bypass controls belong in the filter sheet rather than search conditions.
+    var isFilterSheetGroup: Bool {
+        key == "bypassSiteFilters"
+    }
+}
+
 /// Sheet rendering local filter controls (at top) and source-declared `SearchFilter` chip groups.
 struct SourceFilterSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -202,8 +209,10 @@ struct SourceFilterSheet: View {
                     }
 
                     if !filters.isEmpty {
+                        let orderedFilters =
+                            filters.filter(\.isFilterSheetGroup) + filters.filter { !$0.isFilterSheetGroup }
                         SourceFilterGroupsView(
-                            filters: filters,
+                            filters: orderedFilters,
                             values: values,
                             onChanged: { key, value in
                                 values[key] = value

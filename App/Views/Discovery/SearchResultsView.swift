@@ -44,6 +44,11 @@ public struct SearchResultsView: View {
         _query = State(initialValue: initialQuery)
     }
 
+    private var currentSourceFilters: [SearchFilter] {
+        guard let selectedSourceId else { return [] }
+        return sources.first { $0.id == selectedSourceId }?.filters ?? []
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -78,6 +83,14 @@ public struct SearchResultsView: View {
                         .font(.body)
                 }
                 .accessibilityLabel("搜索条件")
+
+                Button {
+                    showFilterSheet = true
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.body)
+                }
+                .accessibilityLabel("过滤")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -163,26 +176,42 @@ public struct SearchResultsView: View {
         }
         .navigationTitle("搜索结果")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showFilterSheet = true
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                }
-                .accessibilityLabel("过滤")
-            }
-        }
         .sheet(isPresented: $showFilterSheet) {
+            let filterSheetGroups = currentSourceFilters.filter(\.isFilterSheetGroup)
             SourceFilterSheet(
                 title: "过滤",
-                filters: [],
-                initialValues: [:],
+                filters: filterSheetGroups,
+                initialValues: filterValues,
                 showsLocalFilterToggle: true,
                 initialLocalFilterEnabled: applyLocalFilters,
                 showsMatchCount: false,
-                onApply: { _, localEnabled in
-                    Task { await setLocalFilterEnabled(localEnabled) }
+                onApply: { updated, localEnabled in
+                    Task {
+                        guard let vm = viewModel else { return }
+                        let filterGroupKeys = Set(filterSheetGroups.map(\.key))
+                        var merged = filterValues
+                        var remoteFiltersChanged = false
+                        for key in filterGroupKeys {
+                            let next = updated[key]
+                            if next != merged[key] {
+                                remoteFiltersChanged = true
+                                if let next {
+                                    merged[key] = next
+                                } else {
+                                    merged.removeValue(forKey: key)
+                                }
+                            }
+                        }
+                        await vm.setApplyLocalFilters(localEnabled)
+                        if remoteFiltersChanged {
+                            await vm.setFilterValues(merged)
+                            filterValues = await vm.filterValues
+                            savedFiltersBySource = await vm.savedFiltersBySource
+                            await runSearch()
+                        } else {
+                            await syncState(from: vm)
+                        }
+                    }
                 }
             )
         }
@@ -197,10 +226,18 @@ public struct SearchResultsView: View {
                     Task {
                         guard let vm = viewModel else { return }
                         let prevSourceId = await vm.selectedSourceId
+                        var merged = newFilters
+                        if newSourceId == prevSourceId {
+                            for filter in currentSourceFilters where filter.isFilterSheetGroup {
+                                if let current = filterValues[filter.key] {
+                                    merged[filter.key] = current
+                                }
+                            }
+                        }
                         if newSourceId != prevSourceId {
                             await vm.selectSource(newSourceId)
                         }
-                        await vm.setFilterValues(newFilters)
+                        await vm.setFilterValues(merged)
                         selectedSourceId = await vm.selectedSourceId
                         filterValues = await vm.filterValues
                         savedFiltersBySource = await vm.savedFiltersBySource
@@ -425,16 +462,19 @@ public struct SearchConditionsSheet: View {
                         }
                     }
 
-                    if let source = currentSource, !source.filters.isEmpty {
-                        SourceFilterGroupsView(
-                            filters: source.filters,
-                            values: values(for: source.id),
-                            onChanged: { key, value in
-                                var updated = values(for: source.id)
-                                updated[key] = value
-                                drafts[source.id] = updated
-                            }
-                        )
+                    if let source = currentSource {
+                        let conditionFilters = source.filters.filter { !$0.isFilterSheetGroup }
+                        if !conditionFilters.isEmpty {
+                            SourceFilterGroupsView(
+                                filters: conditionFilters,
+                                values: values(for: source.id),
+                                onChanged: { key, value in
+                                    var updated = values(for: source.id)
+                                    updated[key] = value
+                                    drafts[source.id] = updated
+                                }
+                            )
+                        }
                     }
 
                     if let validationError {

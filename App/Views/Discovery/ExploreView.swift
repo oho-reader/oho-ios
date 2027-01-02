@@ -48,7 +48,7 @@ public struct ExploreView: View {
         .navigationTitle("探索")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     Task {
                         if let vm = viewModel, let key = selectedKey {
@@ -63,6 +63,16 @@ public struct ExploreView: View {
                 }
                 .disabled(selectedEntry == nil)
                 .accessibilityLabel("筛选")
+
+                NavigationLink(value: OhoRoute.search(SearchRoutePayload())) {
+                    Image(systemName: "magnifyingglass")
+                }
+                .accessibilityLabel("搜索")
+
+                NavigationLink(value: OhoRoute.settings) {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("设置")
             }
         }
         .sheet(isPresented: $showFilterSheet) {
